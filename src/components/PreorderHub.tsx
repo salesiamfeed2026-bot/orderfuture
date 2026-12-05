@@ -40,6 +40,7 @@ import {
   saveLocalApprovalAttachment,
 } from '../utils/aiDocumentClient';
 import { PriceApprovalMemoModal } from './PriceApprovalMemoModal';
+import { SignedNumberInput } from './SignedNumberInput';
 
 export const PreorderHub: React.FC = () => {
   const {
@@ -1134,17 +1135,16 @@ export const PreorderHub: React.FC = () => {
                               ปิดหยุด
                             </span>
                           ) : (
-                            <input
-                              type="number"
-                              min={0}
+                            <SignedNumberInput
+                              compact
                               value={entry.kg}
-                              onChange={(e) => {
-                                const val = Math.max(0, Math.round(Number(e.target.value) || 0));
+                              ariaLabel={`ยอดผลิต ${entry.product}`}
+                              onCommit={(val) => {
                                 setAiProdEntries((prev) =>
                                   prev.map((item, i) => (i === idx ? { ...item, kg: val } : item))
                                 );
                               }}
-                              className="col-span-3 text-right px-1.5 py-0.5 rounded-sm border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high"
+                              className="col-span-3 justify-end"
                             />
                           )}
                           <button
@@ -1348,20 +1348,28 @@ export const PreorderHub: React.FC = () => {
                     <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">
                       {prod}
                     </h3>
-                    <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      {isActiveShiftClosed ? 'กะปิดหยุด (ค่าเดิมเก็บไว้)' : 'น้ำหนักที่ได้มา (กก.)'}
+                    <span
+                      className={`font-label text-label-sm ${
+                        !isActiveShiftClosed && (currentShiftMap[prod] ?? 0) < 0
+                          ? 'text-light-error dark:text-dark-error font-semibold'
+                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                      }`}
+                    >
+                      {isActiveShiftClosed
+                        ? 'กะปิดหยุด (ค่าเดิมเก็บไว้)'
+                        : (currentShiftMap[prod] ?? 0) < 0
+                          ? 'ยอดติดลบ / ขาด (กก.)'
+                          : 'น้ำหนักที่ได้มา (กก. • ใส่ - ได้)'}
                     </span>
                   </div>
-                  <input
-                    type="number"
-                    min={0}
+                  <SignedNumberInput
+                    ariaLabel={prod}
                     disabled={isActiveShiftClosed}
                     value={currentShiftMap[prod] ?? 0}
-                    onChange={(e) => {
-                      updateShiftCell(activeShiftId, prod, Number(e.target.value));
+                    onCommit={(val) => {
+                      updateShiftCell(activeShiftId, prod, val);
                       showToast('บันทึกแล้ว');
                     }}
-                    className="w-28 min-h-[44px] px-3 text-right rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums disabled:cursor-not-allowed"
                   />
                 </article>
               ))}

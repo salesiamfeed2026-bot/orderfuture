@@ -2029,7 +2029,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateShiftCell = (shiftId: string, product: string, kg: number) => {
-    const cleanKg = Math.max(0, Math.round(kg || 0));
+    const cleanKg = Math.round(Number.isFinite(kg) ? kg : 0);
     setState((prev) => {
       const nextShiftProd = {
         ...prev.shiftProduction,
@@ -2108,7 +2108,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const sCode: ShiftCode = entry.shift === 'A' ? 'A' : 'B';
         const shiftId = `${dIdx}-${sCode}`;
         const prodKey = resolveProductKey(entry.product);
-        const cleanKg = Math.max(0, Math.round(Number(entry.kg) || 0));
+        const rawKg = Number(entry.kg);
+        const cleanKg = Math.round(Number.isFinite(rawKg) ? rawKg : 0);
 
         nextShiftProd[shiftId] = {
           ...(nextShiftProd[shiftId] || {}),
@@ -2116,7 +2117,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
         if (entry.isClosed) {
           nextClosed[shiftId] = true;
-        } else if (cleanKg > 0) {
+        } else if (cleanKg !== 0) {
           nextClosed[shiftId] = false;
         }
         updatedCount += 1;

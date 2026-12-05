@@ -125,6 +125,7 @@ export async function analyzeDocumentWithGemini(
       '- ถ้าเอกสารระบุเป็น "วันขาย" โดยไม่แยกกะ B/A ให้แบ่งลงกะ B และ A ตามสัดส่วนที่เหมาะสมหรือใส่หมายเหตุใน note',
       '- แปลงหน่วย "ตัน" เป็น "กิโลกรัม" (1 ตัน = 1000 กก.) เสมอ',
       '- ถ้าวันไหนหรือกะไหนระบุว่า "หยุด" หรือ "ปิด" หรือ "งดเชือด" ให้ตั้ง isClosed = true และ kg = 0',
+      '- ถ้าตัวเลขในตารางติดลบ (เช่น -204) ให้เก็บค่าติดลบไว้ตามจริง ห้ามตัดเครื่องหมายลบออก',
       '- จับคู่ชื่อสินค้าใกล้เคียง (เช่น อกไก่/อกล้วน -> อก, โครงไก่ -> โครง, น่องสะโพก -> น่องติดสะโพก)',
     ].join('\n');
 
@@ -181,7 +182,7 @@ export async function analyzeDocumentWithGemini(
                   ? ((Math.round(e.saleDayIndex) % 7) + 7) % 7
                   : computedSaleDay,
               product: String(e.product || productList[0]).trim().slice(0, 60),
-              kg: Math.max(0, Math.round(Number(e.kg) || 0)),
+              kg: Number.isFinite(Number(e.kg)) ? Math.round(Number(e.kg)) : 0,
               isClosed: Boolean(e.isClosed),
               note: String(e.note || '').slice(0, 120),
             };

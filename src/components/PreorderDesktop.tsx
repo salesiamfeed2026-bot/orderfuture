@@ -12,6 +12,7 @@ import {
   shiftWeekStartDate,
   useAppStore,
 } from '../store/useAppStore';
+import { SignedNumberInput } from './SignedNumberInput';
 
 export const PreorderDesktop: React.FC = () => {
   const {
@@ -348,16 +349,15 @@ export const PreorderDesktop: React.FC = () => {
                       </td>
                       {state.products.map((prod) => (
                         <td key={prod} className="py-2 px-2 text-right">
-                          <input
-                            type="number"
-                            min={0}
+                          <SignedNumberInput
+                            compact
+                            ariaLabel={`${shift.id}-${prod}`}
                             disabled={isClosed}
                             value={rowMap[prod] ?? 0}
-                            onChange={(e) => {
-                              updateShiftCell(shift.id, prod, Number(e.target.value));
+                            onCommit={(val) => {
+                              updateShiftCell(shift.id, prod, val);
                               showToast('บันทึกแล้ว');
                             }}
-                            className="w-24 text-right rounded-sm border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high py-1.5 px-2 disabled:opacity-50 disabled:cursor-not-allowed"
                           />
                         </td>
                       ))}
