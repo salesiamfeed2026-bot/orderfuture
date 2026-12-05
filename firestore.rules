@@ -370,7 +370,10 @@ service cloud.firestore {
     }
 
     match /workspaces/{workspaceId} {
-      allow get: if isValidId(workspaceId) && canAccessWorkspace(workspaceId);
+      allow get: if isValidId(workspaceId) && (
+        canAccessWorkspace(workspaceId) ||
+        (isVerifiedUser() && workspaceId == request.auth.uid && (resource == null || existing().ownerId == request.auth.uid))
+      );
       allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().ownerId == request.auth.uid);
 
       allow create: if isValidId(workspaceId) &&

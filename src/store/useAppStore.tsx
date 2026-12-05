@@ -458,7 +458,10 @@ interface AppContextValue {
   authReady: boolean;
   cloudStatus: CloudSyncStatus;
   workspaceId: string | null;
-  signInWithGoogle: () => Promise<void>;
+  authError: string | null;
+  isSigningInGoogle: boolean;
+  clearAuthError: () => void;
+  signInWithGoogle: () => Promise<boolean>;
   signOutGoogle: () => Promise<void>;
   // Customer confirm target
   selectedConfirmCustomer: string;
@@ -803,6 +806,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('local');
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isSigningInGoogle, setIsSigningInGoogle] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -1038,9 +1043,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 customerConfirmState: d.customerConfirmState || prev.customerConfirmState,
               }));
               setCloudStatus('synced');
+              setAuthError(null);
             },
             (err) => {
               setCloudStatus('error');
+              setAuthError('เชื่อมต่อฐานข้อมูลคลาวด์ไม่สำเร็จ (ตรวจสอบสิทธิ์การเข้าถึง Firebase)');
               handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`);
             }
           )
@@ -1240,6 +1247,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setCloudStatus('error');
+        setAuthError('เข้าสู่ระบบ Google แล้ว แต่ไม่สามารถอ่านข้อมูลคลาวด์ได้ (Permission หรือการเชื่อมต่อขัดข้อง)');
         handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`);
       }
     });
@@ -1256,22 +1264,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (!toastMessage) return;
-    const timer = setTimeout(() => setToastMessage(null), 2200);
+    const timer = setTimeout(() => setToastMessage(null), 3200);
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
-  const signInWithGoogle = async () => {
+  const clearAuthError = () => setAuthError(null);
+
+  const formatGoogleAuthError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    switch (code) {
+      case 'auth/popup-blocked':
+        return 'เบราว์เซอร์บล็อกหน้าต่างเข้าสู่ระบบ Google — กรุณากดอนุญาตป๊อปอัป (Pop-ups) หรือเปิดลิงก์ผ่าน Chrome / Safari โดยตรง';
+      case 'auth/popup-closed-by-user':
+        return 'หน้าต่างเข้าสู่ระบบ Google ถูกปิดก่อนเสร็จ — กรุณากดลองใหม่อีกครั้ง (หากเปิดใน LINE/Messenger แนะนำเปิดด้วย Chrome/Safari)';
+      case 'auth/cancelled-popup-request':
+        return 'มีหน้าต่างเข้าสู่ระบบเปิดค้างอยู่ กรุณารอสักครู่แล้วกดใหม่อีกครั้ง';
+      case 'auth/unauthorized-domain':
+        return `โดเมน "${hostname}" ยังไม่ได้รับอนุญาตใน Firebase Auth — ต้องเพิ่มโดเมนนี้ใน Firebase Console > Authentication > Settings > Authorized domains`;
+      case 'auth/operation-not-allowed':
+        return 'โปรเจกต์ Firebase นี้ยังไม่ได้เปิดใช้งาน Google Sign-In (Authentication > Sign-in method)';
+      case 'auth/network-request-failed':
+        return 'เชื่อมต่ออินเทอร์เน็ตไม่สำเร็จ กรุณาตรวจสอบสัญญาณแล้วลองใหม่';
+      case 'auth/internal-error':
+      case 'auth/web-storage-unsupported':
+        return 'เบราว์เซอร์จำกัดคุกกี้ข้ามเว็บไซต์ (Cross-site cookies) — แนะนำเปิดลิงก์ใน Chrome / Safari โหมดปกติ';
+      default:
+        return code
+          ? `ไม่สามารถเข้าสู่ระบบ Google ได้ (${code})`
+          : 'ไม่สามารถเข้าสู่ระบบ Google ได้ กรุณาลองเปิดใน Chrome / Safari โดยตรง';
+    }
+  };
+
+  const signInWithGoogle = async (): Promise<boolean> => {
+    if (isSigningInGoogle) return false;
+    setIsSigningInGoogle(true);
+    setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
       showToast('ซิงก์ข้อมูลคลาวด์ Firebase แล้ว');
+      return true;
     } catch (err) {
-      showToast('ไม่สามารถเข้าสู่ระบบ Google ได้');
-      console.error(err);
+      const msg = formatGoogleAuthError(err);
+      setAuthError(msg);
+      showToast(msg);
+      console.error('Google Sign-In failed:', err);
+      return false;
+    } finally {
+      setIsSigningInGoogle(false);
     }
   };
 
   const signOutGoogle = async () => {
     await signOut(auth);
+    setAuthError(null);
     showToast('ออกจากบัญชี Google แล้ว (โหมดในเครื่อง)');
   };
 
@@ -3159,6 +3209,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authReady,
     cloudStatus,
     workspaceId,
+    authError,
+    isSigningInGoogle,
+    clearAuthError,
     signInWithGoogle,
     signOutGoogle,
     selectedConfirmCustomer,

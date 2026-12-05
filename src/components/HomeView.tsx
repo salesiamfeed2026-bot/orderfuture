@@ -12,6 +12,10 @@ export const HomeView: React.FC = () => {
     lockApp,
     user,
     cloudStatus,
+    authError,
+    isSigningInGoogle,
+    clearAuthError,
+    toastMessage,
     signInWithGoogle,
     totalWeeklyProductionKg,
     totalSurplusRemainingKg,
@@ -51,6 +55,7 @@ export const HomeView: React.FC = () => {
         <div className="flex items-center gap-gutter-xs shrink-0">
           <button
             type="button"
+            disabled={isSigningInGoogle}
             onClick={() => {
               if (!user) {
                 void signInWithGoogle();
@@ -58,13 +63,30 @@ export const HomeView: React.FC = () => {
                 setScreen('settings');
               }
             }}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-light-on-primary font-label text-label-sm whitespace-nowrap transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-60 text-light-on-primary font-label text-label-sm whitespace-nowrap transition-colors"
             title={user ? `ซิงก์แล้ว: ${user.email}` : 'กดเพื่อเชื่อมต่อซิงก์ข้ามเครื่อง'}
           >
             <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              {cloudStatus === 'synced' ? 'cloud_done' : 'cloud_upload'}
+              {isSigningInGoogle
+                ? 'hourglass_top'
+                : cloudStatus === 'synced'
+                  ? 'cloud_done'
+                  : 'cloud_upload'}
             </span>
-            <span>{cloudStatus === 'synced' ? 'ซิงก์ข้ามเครื่องแล้ว' : 'ซิงก์ Google'}</span>
+            <span className="sm:hidden">
+              {isSigningInGoogle
+                ? 'กำลังเชื่อม...'
+                : cloudStatus === 'synced'
+                  ? 'ซิงก์แล้ว'
+                  : 'Google'}
+            </span>
+            <span className="hidden sm:inline">
+              {isSigningInGoogle
+                ? 'กำลังเปิด Google...'
+                : cloudStatus === 'synced'
+                  ? 'ซิงก์ข้ามเครื่องแล้ว'
+                  : 'ซิงก์ Google'}
+            </span>
           </button>
           <button
             type="button"
@@ -96,6 +118,47 @@ export const HomeView: React.FC = () => {
       </header>
 
       <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg flex flex-col gap-gutter-lg max-w-md md:max-w-3xl mx-auto w-full">
+        {authError && (
+          <section
+            role="alert"
+            className="rounded-lg bg-light-error-container dark:bg-dark-error-container border border-light-error dark:border-dark-error p-gutter-md flex items-start justify-between gap-gutter-sm"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <span className="material-symbols-outlined text-[20px] text-light-error dark:text-dark-error shrink-0">
+                error
+              </span>
+              <div className="flex flex-col gap-2 min-w-0">
+                <p className="font-body text-body-md text-light-on-error-container dark:text-dark-on-error-container break-words">
+                  {authError}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={isSigningInGoogle}
+                    onClick={() => void signInWithGoogle()}
+                    className="px-3 py-1 rounded-md bg-brand-red text-light-on-primary font-label text-label-sm"
+                  >
+                    ลองเข้าสู่ระบบใหม่
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearAuthError}
+                    className="px-3 py-1 rounded-md bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-label text-label-sm"
+                  >
+                    ปิดแจ้งเตือน
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {toastMessage && !authError && (
+          <div className="rounded-md bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 font-label text-label-sm text-center">
+            {toastMessage}
+          </div>
+        )}
+
         {/* Today's Quick Status */}
         <section className="grid grid-cols-2 gap-gutter-md">
           <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-1">

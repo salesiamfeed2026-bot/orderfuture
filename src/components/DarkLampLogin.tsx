@@ -2,7 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 
 export const DarkLampLogin: React.FC = () => {
-  const { state, unlockWithPin, user, signInWithGoogle } = useAppStore();
+  const {
+    state,
+    unlockWithPin,
+    user,
+    signInWithGoogle,
+    authError,
+    isSigningInGoogle,
+    clearAuthError,
+    toastMessage,
+  } = useAppStore();
   const [lampOn, setLampOn] = useState(false);
   const [pinValue, setPinValue] = useState('');
   const [hasError, setHasError] = useState(false);
@@ -218,24 +227,51 @@ export const DarkLampLogin: React.FC = () => {
 
           <button
             type="button"
+            disabled={isSigningInGoogle}
             onClick={async () => {
               if (!user) {
-                await signInWithGoogle();
+                const ok = await signInWithGoogle();
+                if (ok) unlockWithPin('');
               } else {
                 unlockWithPin('');
               }
             }}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] w-full px-4 py-2 rounded-md bg-dark-surface-container-high border border-dark-outline-variant text-dark-on-surface font-label text-label-sm hover:border-dark-primary transition-colors"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] w-full px-4 py-2 rounded-md bg-dark-surface-container-high border border-dark-outline-variant text-dark-on-surface font-label text-label-sm hover:border-dark-primary disabled:opacity-60 transition-colors"
           >
             <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              cloud_sync
+              {isSigningInGoogle ? 'hourglass_top' : 'cloud_sync'}
             </span>
             <span>
-              {user
-                ? `เชื่อม Google แล้ว (${user.email}) • เข้าใช้งาน`
-                : 'เข้าสู่ระบบ Google เพื่อซิงก์ข้ามเครื่อง'}
+              {isSigningInGoogle
+                ? 'กำลังเปิดหน้าต่าง Google...'
+                : user
+                  ? `เชื่อม Google แล้ว (${user.email}) • เข้าใช้งาน`
+                  : 'เข้าสู่ระบบ Google เพื่อซิงก์ข้ามเครื่อง'}
             </span>
           </button>
+
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-md bg-dark-error-container/30 border border-dark-error/60 px-3 py-2.5 flex items-start justify-between gap-2 text-left"
+            >
+              <p className="font-body text-label-sm text-dark-error break-words">{authError}</p>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                aria-label="ปิดข้อความแจ้งเตือน"
+                className="text-dark-on-surface-variant hover:text-dark-on-surface shrink-0"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+          )}
+
+          {!authError && toastMessage && (
+            <p className="text-center font-label text-label-sm text-dark-primary break-words">
+              {toastMessage}
+            </p>
+          )}
         </section>
       </div>
 

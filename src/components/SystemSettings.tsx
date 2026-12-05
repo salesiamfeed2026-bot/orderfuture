@@ -10,6 +10,9 @@ export const SystemSettings: React.FC = () => {
     toastMessage,
     user,
     cloudStatus,
+    authError,
+    isSigningInGoogle,
+    clearAuthError,
     signInWithGoogle,
     signOutGoogle,
     setWeekStartDate,
@@ -107,13 +110,31 @@ export const SystemSettings: React.FC = () => {
             ) : (
               <button
                 type="button"
+                disabled={isSigningInGoogle}
                 onClick={() => void signInWithGoogle()}
-                className="min-h-[40px] px-4 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm whitespace-nowrap shrink-0 hover:bg-light-primary transition-colors"
+                className="min-h-[40px] px-4 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm whitespace-nowrap shrink-0 hover:bg-light-primary disabled:opacity-60 transition-colors"
               >
-                เข้าสู่ระบบ Google
+                {isSigningInGoogle ? 'กำลังเชื่อมต่อ...' : 'เข้าสู่ระบบ Google'}
               </button>
             )}
           </div>
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-md bg-light-error-container dark:bg-dark-error-container border border-light-error dark:border-dark-error p-3 flex items-start justify-between gap-2"
+            >
+              <p className="font-body text-label-sm text-light-on-error-container dark:text-dark-on-error-container break-words">
+                {authError}
+              </p>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                className="px-2 py-1 rounded bg-light-surface dark:bg-dark-surface font-label text-label-sm shrink-0"
+              >
+                รับทราบ
+              </button>
+            </div>
+          )}
         </section>
 
         {/* 0.5 รอบสัปดาห์ & ประวัติรายสัปดาห์ */}
