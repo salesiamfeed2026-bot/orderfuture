@@ -19,6 +19,7 @@ export const SystemSettings: React.FC = () => {
     isSigningInGoogle,
     isSyncingTeamLink,
     clearAuthError,
+    retryCloudSync,
     signInWithGoogle,
     signOutGoogle,
     setTeamPasscode,
@@ -113,7 +114,13 @@ export const SystemSettings: React.FC = () => {
               </h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant break-words">
                 {user
-                  ? `เชื่อมต่อแล้ว: ${user.email} (${cloudStatus === 'synced' ? 'ข้อมูลตรงกันเรียลไทม์' : 'กำลังซิงก์'})`
+                  ? `เชื่อมต่อแล้ว: ${user.email} (${
+                      cloudStatus === 'synced'
+                        ? 'ข้อมูลตรงกันเรียลไทม์'
+                        : cloudStatus === 'error'
+                          ? 'เชื่อมต่อไม่สำเร็จ'
+                          : 'กำลังเชื่อมต่อฐานข้อมูล...'
+                    })`
                   : 'ตอนนี้เก็บเฉพาะในเครื่องนี้ • เข้าสู่ระบบ Google เพื่อซิงก์มือถือ–คอมพ์'}
               </p>
             </div>
@@ -148,19 +155,44 @@ export const SystemSettings: React.FC = () => {
                     <span>รหัสเชื่อมข้อมูลทีมข้ามเครื่อง (ใส่รหัสเดียวกันทุกเครื่อง)</span>
                   </h3>
                   <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    {isWorkspaceOwner
-                      ? 'ตั้งรหัสเชื่อมทีม (อย่างน้อย 6 ตัว) แล้วนำรหัสนี้ไปกรอกในมือถือ/คอมพ์เครื่องอื่น ไม่ว่าจะใช้ Gmail ใดก็เห็นข้อมูลชุดเดียวกันทันที'
-                      : 'เครื่องนี้เชื่อมต่ออยู่กับฐานข้อมูลร่วมของทีมแล้ว — ข้อมูลทุกหน้าจะซิงก์ตรงกันแบบเรียลไทม์'}
+                    {!workspaceId
+                      ? cloudStatus === 'error'
+                        ? 'ยังเชื่อมต่อฐานข้อมูลคลาวด์ไม่สำเร็จ — กด "เชื่อมต่อใหม่อีกครั้ง" เพื่อโหลดสิทธิ์เครื่องหลัก'
+                        : 'กำลังโหลดข้อมูลฐานข้อมูลหลักจากคลาวด์สักครู่...'
+                      : isWorkspaceOwner
+                        ? 'ตั้งรหัสเชื่อมทีม (อย่างน้อย 6 ตัว) แล้วนำรหัสนี้ไปกรอกในมือถือ/คอมพ์เครื่องอื่น ไม่ว่าจะใช้ Gmail ใดก็เห็นข้อมูลชุดเดียวกันทันที'
+                        : 'เครื่องนี้เชื่อมต่ออยู่กับฐานข้อมูลร่วมของทีมแล้ว — ข้อมูลทุกหน้าจะซิงก์ตรงกันแบบเรียลไทม์'}
                   </p>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-[11px] whitespace-nowrap">
-                  {workspaceId === 'main'
-                    ? 'ฐานข้อมูลหลัก (ส่วนกลาง)'
-                    : isWorkspaceOwner
-                      ? 'เจ้าของฐานข้อมูล'
-                      : 'สมาชิกทีมที่เชื่อมอยู่'}
+                  {!workspaceId
+                    ? cloudStatus === 'error'
+                      ? 'เชื่อมต่อไม่สำเร็จ'
+                      : 'กำลังเชื่อมต่อ...'
+                    : workspaceId === 'main'
+                      ? 'ฐานข้อมูลหลัก (เครื่องหลัก)'
+                      : isWorkspaceOwner
+                        ? 'เจ้าของฐานข้อมูล (เครื่องหลัก)'
+                        : 'สมาชิกทีมที่เชื่อมอยู่'}
                 </span>
               </div>
+
+              {!workspaceId && (
+                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {cloudStatus === 'error'
+                      ? 'ไม่สามารถเปิดฐานข้อมูลคลาวด์ได้ในรอบนี้'
+                      : 'กำลังตรวจสอบสิทธิ์เจ้าของข้อมูล (หากรอนานกดเชื่อมต่อใหม่ได้)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={retryCloudSync}
+                    className="min-h-[36px] px-3 rounded-sm bg-brand-red text-light-on-primary-container font-label text-label-sm"
+                  >
+                    เชื่อมต่อใหม่อีกครั้ง
+                  </button>
+                </div>
+              )}
 
               {isWorkspaceOwner && (
                 <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-3 flex flex-col gap-2">
@@ -240,24 +272,25 @@ export const SystemSettings: React.FC = () => {
               )}
 
               {/* Join another team workspace OR leave current joined workspace */}
-              <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-3 flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-label text-label-sm">
-                    {isWorkspaceOwner
-                      ? 'หรือใส่รหัสเพื่อดึงข้อมูลจากเครื่องอื่นมาแสดงแทน'
-                      : 'จัดการการเชื่อมต่อฐานข้อมูลทีม'}
-                  </span>
-                  {!isWorkspaceOwner && (
-                    <button
-                      type="button"
-                      disabled={isSyncingTeamLink}
-                      onClick={() => void leaveSharedWorkspace()}
-                      className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant font-label text-[11px]"
-                    >
-                      สลับกลับฐานข้อมูลส่วนตัว
-                    </button>
-                  )}
-                </div>
+              {workspaceId && (
+                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-3 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-label text-label-sm">
+                      {isWorkspaceOwner
+                        ? 'หรือใส่รหัสเพื่อดึงข้อมูลจากเครื่องอื่นมาแสดงแทน'
+                        : 'จัดการการเชื่อมต่อฐานข้อมูลทีม'}
+                    </span>
+                    {!isWorkspaceOwner && (
+                      <button
+                        type="button"
+                        disabled={isSyncingTeamLink}
+                        onClick={() => void leaveSharedWorkspace()}
+                        className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant font-label text-[11px]"
+                      >
+                        สลับกลับฐานข้อมูลส่วนตัว
+                      </button>
+                    )}
+                  </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     type="password"
@@ -288,7 +321,8 @@ export const SystemSettings: React.FC = () => {
                     {isSyncingTeamLink ? 'กำลังเชื่อม...' : 'เชื่อมข้อมูลด้วยรหัสนี้'}
                   </button>
                 </div>
-              </div>
+                </div>
+              )}
             </div>
           )}
 

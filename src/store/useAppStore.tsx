@@ -512,10 +512,11 @@ interface AppContextValue {
   isSigningInGoogle: boolean;
   isSyncingTeamLink: boolean;
   clearAuthError: () => void;
+  retryCloudSync: () => void;
   signInWithGoogle: () => Promise<boolean>;
   signOutGoogle: () => Promise<void>;
   setTeamPasscode: (passcode: string) => Promise<boolean>;
-  disableTeamPasscode: () => Promise<boolean>;
+  disableTeamPasscode: ( ) => Promise<boolean>;
   joinWorkspaceWithPasscode: (passcode: string, deviceName?: string) => Promise<boolean>;
   leaveSharedWorkspace: () => Promise<void>;
   removeTeamMember: (memberUid: string) => Promise<void>;
@@ -1057,67 +1058,82 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (!snap.exists()) {
           const currentLocal = stateRef.current;
-          const batch = writeBatch(db);
-          batch.set(wsRef, {
+          // Create workspace document FIRST so security rules' get(.../workspaces/wsId) passes for subcollections
+          await setDoc(wsRef, {
             ...buildWorkspaceDocPayload(currentLocal, resolvedOwnerId),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
 
-          currentLocal.reservations.forEach((res) => {
-            const ref = doc(db, 'workspaces', wsId, 'reservations', res.id);
-            batch.set(ref, {
-              ...buildReservationDocPayload(res, resolvedOwnerId),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          });
+          try {
+            const batch = writeBatch(db);
+            let opCount = 0;
 
-          (currentLocal.pendingOrders || []).slice(0, 30).forEach((po) => {
-            const ref = doc(db, 'workspaces', wsId, 'pendingOrders', po.id);
-            batch.set(ref, {
-              ...buildPendingOrderDocPayload(po, resolvedOwnerId),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+            currentLocal.reservations.forEach((res) => {
+              const ref = doc(db, 'workspaces', wsId, 'reservations', res.id);
+              batch.set(ref, {
+                ...buildReservationDocPayload(res, resolvedOwnerId),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              opCount++;
             });
-          });
 
-          currentLocal.surplusLots.forEach((lot) => {
-            const ref = doc(db, 'workspaces', wsId, 'surplusLots', lot.id);
-            batch.set(ref, {
-              ...buildSurplusLotDocPayload(lot, resolvedOwnerId),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+            (currentLocal.pendingOrders || []).slice(0, 30).forEach((po) => {
+              const ref = doc(db, 'workspaces', wsId, 'pendingOrders', po.id);
+              batch.set(ref, {
+                ...buildPendingOrderDocPayload(po, resolvedOwnerId),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              opCount++;
             });
-          });
 
-          currentLocal.surplusBids.forEach((bid) => {
-            const ref = doc(db, 'workspaces', wsId, 'surplusBids', bid.id);
-            batch.set(ref, {
-              ...buildSurplusBidDocPayload(bid, resolvedOwnerId),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+            currentLocal.surplusLots.forEach((lot) => {
+              const ref = doc(db, 'workspaces', wsId, 'surplusLots', lot.id);
+              batch.set(ref, {
+                ...buildSurplusLotDocPayload(lot, resolvedOwnerId),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              opCount++;
             });
-          });
 
-          currentLocal.approvals.forEach((app) => {
-            const ref = doc(db, 'workspaces', wsId, 'approvals', app.id);
-            batch.set(ref, {
-              ...buildApprovalDocPayload(app, resolvedOwnerId),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+            currentLocal.surplusBids.forEach((bid) => {
+              const ref = doc(db, 'workspaces', wsId, 'surplusBids', bid.id);
+              batch.set(ref, {
+                ...buildSurplusBidDocPayload(bid, resolvedOwnerId),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              opCount++;
             });
-          });
 
-          currentLocal.auditLogs.slice(0, 40).forEach((entry) => {
-            const ref = doc(db, 'workspaces', wsId, 'auditLogs', entry.id);
-            batch.set(ref, {
-              ...buildAuditLogDocPayload(entry, resolvedOwnerId),
-              createdAt: serverTimestamp(),
+            currentLocal.approvals.forEach((app) => {
+              const ref = doc(db, 'workspaces', wsId, 'approvals', app.id);
+              batch.set(ref, {
+                ...buildApprovalDocPayload(app, resolvedOwnerId),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              opCount++;
             });
-          });
 
-          await batch.commit();
+            currentLocal.auditLogs.slice(0, 40).forEach((entry) => {
+              const ref = doc(db, 'workspaces', wsId, 'auditLogs', entry.id);
+              batch.set(ref, {
+                ...buildAuditLogDocPayload(entry, resolvedOwnerId),
+                createdAt: serverTimestamp(),
+              });
+              opCount++;
+            });
+
+            if (opCount > 0) {
+              await batch.commit();
+            }
+          } catch (seedErr) {
+            console.warn('Initial local subcollection sync partial:', seedErr);
+          }
         } else {
           const data = snap.data();
           if (typeof data.ownerId === 'string' && data.ownerId) {
@@ -1513,8 +1529,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       } catch (err) {
         setCloudStatus('error');
-        setAuthError('เข้าสู่ระบบ Google แล้ว แต่ไม่สามารถอ่านข้อมูลคลาวด์ได้ (Permission หรือการเชื่อมต่อขัดข้อง)');
-        handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('offline') || msg.includes('unavailable')) {
+          setAuthError('เชื่อมต่อฐานข้อมูลคลาวด์ไม่ได้ในขณะนี้ (เครือข่ายขัดข้องหรือยังเชื่อมต่อ Firestore ไม่สำเร็จ) — กดลองเชื่อมต่อใหม่ได้เลย');
+        } else {
+          setAuthError(`เข้าสู่ระบบ Google แล้ว แต่ไม่สามารถอ่านข้อมูลคลาวด์ได้: ${msg.slice(0, 140)}`);
+        }
+        console.error('Workspace cloud sync failed:', err);
       }
     });
 
@@ -1535,6 +1556,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [toastMessage]);
 
   const clearAuthError = () => setAuthError(null);
+  const retryCloudSync = () => {
+    setAuthError(null);
+    setTeamSyncNonce((n) => n + 1);
+  };
 
   const formatGoogleAuthError = (err: unknown): string => {
     const code =
@@ -3877,6 +3902,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isSigningInGoogle,
     isSyncingTeamLink,
     clearAuthError,
+    retryCloudSync,
     signInWithGoogle,
     signOutGoogle,
     setTeamPasscode,
