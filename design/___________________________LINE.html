@@ -1,0 +1,348 @@
+<!DOCTYPE html><html lang="th"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ยืนยันรายการสั่งซื้อ — ระบบบริหารการขายไก่สด</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="2a31dd04ee15399f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-red': '#D32F2F',
+        'holo-magenta': '#F43F5E',
+        'holo-cyan': '#38BDF8',
+        'success': '#1B7A3D',
+        'on-success': '#FFFFFF',
+        'success-container': '#D8F5E1',
+        'on-success-container': '#0B3D1C',
+        'warning': '#A15C00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFE8C2',
+        'on-warning-container': '#4A2800',
+        'light-primary': '#AF101A',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#D32F2F',
+        'light-on-primary-container': '#FFF2F0',
+        'light-secondary': '#9F3F39',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FFDAD6',
+        'light-on-secondary-container': '#410003',
+        'light-tertiary': '#005F7B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BEE9FF',
+        'light-on-tertiary-container': '#001F2A',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FFF8F7',
+        'light-on-background': '#271816',
+        'light-surface': '#FFF8F7',
+        'light-surface-dim': '#F1D3D0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFF0EF',
+        'light-surface-container': '#FFE9E7',
+        'light-surface-container-high': '#FFE2DE',
+        'light-surface-container-highest': '#F9DCD9',
+        'light-on-surface': '#271816',
+        'light-surface-variant': '#FFDAD6',
+        'light-on-surface-variant': '#5B403D',
+        'light-outline': '#8F6F6C',
+        'light-outline-variant': '#E4BEBA',
+        'dark-primary': '#FFB3AC',
+        'dark-on-primary': '#680008',
+        'dark-primary-container': '#D32F2F',
+        'dark-on-primary-container': '#FFF2F0',
+        'dark-secondary': '#FFB3AC',
+        'dark-on-secondary': '#611110',
+        'dark-secondary-container': '#832A26',
+        'dark-on-secondary-container': '#FF9E96',
+        'dark-tertiary': '#7BD1F8',
+        'dark-on-tertiary': '#003546',
+        'dark-tertiary-container': '#004D65',
+        'dark-on-tertiary-container': '#BEE9FF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#12080B',
+        'dark-on-background': '#FCE8EA',
+        'dark-surface': '#12080B',
+        'dark-surface-dim': '#0D0507',
+        'dark-surface-bright': '#3D1F28',
+        'dark-surface-container-lowest': '#0D0507',
+        'dark-surface-container-low': '#1B0D11',
+        'dark-surface-container': '#261218',
+        'dark-surface-container-high': '#331820',
+        'dark-surface-container-highest': '#42202A',
+        'dark-on-surface': '#FCE8EA',
+        'dark-surface-variant': '#4F2631',
+        'dark-on-surface-variant': '#E8C6CA',
+        'dark-outline': '#B38A90',
+        'dark-outline-variant': '#5C2836',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Prompt"', 'sans-serif'],
+        'headline': ['"Prompt"', 'sans-serif'],
+        'title': ['"Noto Sans Thai"', 'sans-serif'],
+        'body': ['"Noto Sans Thai"', 'sans-serif'],
+        'label': ['"Noto Sans Thai"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'lamp-swing': '3200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'lamp-swing': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'lamp-swing': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700&amp;family=Noto+Sans+Thai:wght@400;500;600;700&amp;family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
+
+  <div class="min-h-screen flex flex-col">
+    <!-- Red Header -->
+    <header class="sticky top-0 z-30 bg-brand-red text-light-on-primary px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <a href="../preorder-hub/PreorderHub.html" aria-label="กลับหน้าขายล่วงหน้า" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]">arrow_back</span>
+        </a>
+        <div>
+          <h1 data-design-text-token="title-lg" class="font-headline text-title-lg leading-tight text-light-on-primary">ใบสรุปยืนยันยอด</h1>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-primary">ลิงก์สำหรับลูกค้า • เจ๊นุช ตลาดไท</p>
+        </div>
+      </div>
+      <button type="button" onclick="toggleTheme()" aria-label="สลับโหมดสว่างหรือมืด" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+        <span id="theme-icon" class="material-symbols-outlined text-[22px]">dark_mode</span>
+      </button>
+    </header>
+
+    <main class="flex-1 px-page-margin py-gutter-lg max-w-md mx-auto w-full flex flex-col gap-gutter-lg">
+
+      <!-- Mode Switch: ลิงก์ลูกค้ายืนยัน vs พรีวิวรูปส่ง LINE -->
+      <div class="grid grid-cols-2 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
+        <button type="button" id="mode-link" onclick="switchView(&#39;link&#39;)" class="min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg">
+          ลิงก์ลูกค้ายืนยัน
+        </button>
+        <button type="button" id="mode-line" onclick="switchView(&#39;line&#39;)" class="min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg">
+          ตัวอย่างรูปส่ง LINE
+        </button>
+      </div>
+
+      <!-- VIEW 1: CUSTOMER SELF-CONFIRMATION LINK -->
+      <section id="view-link" class="flex flex-col gap-gutter-md">
+        <!-- Change Alert Banner -->
+        <div id="change-alert" class="rounded-lg bg-warning-container text-on-warning-container p-gutter-md flex items-start gap-gutter-sm">
+          <span class="material-symbols-outlined text-[22px] shrink-0 mt-0.5" aria-hidden="true">notification_important</span>
+          <div class="flex flex-col gap-0.5">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">รายการมีการแก้ไขหลังยืนยันล่าสุด</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md">เพิ่มอกไก่ +20 กก. (รวมเป็น 140 กก.) กรุณากดยืนยันใหม่อีกครั้ง</span>
+          </div>
+        </div>
+
+        <!-- Order Summary Card -->
+        <article class="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">วันขายจันทร์ (กะ B อาทิตย์)</span>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">เจ๊นุช ตลาดไท</h2>
+            </div>
+            <span id="confirm-badge" class="px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm shrink-0">รอยืนยันใหม่</span>
+          </div>
+
+          <!-- Shift & Payment Deadline -->
+          <div class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-gutter-sm flex flex-col gap-1 font-body text-body-md">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[18px] text-brand-red" aria-hidden="true">local_shipping</span>
+              <span>รับของ: กะ B (20:00 – 04:00 น.)</span>
+            </div>
+            <div class="flex items-center gap-2 text-warning">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">schedule</span>
+              <span class="font-label text-label-sm">กรุณาชำระเงินก่อน 16:00 น. ของวันอาทิตย์</span>
+            </div>
+          </div>
+
+          <!-- Items Table -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant">
+                  <th class="py-2">สินค้า</th>
+                  <th class="py-2 text-right">กก.</th>
+                  <th class="py-2 text-right">ราคา</th>
+                  <th class="py-2 text-right">รวม (บ.)</th>
+                </tr>
+              </thead>
+              <tbody class="font-mono text-mono-md tabular-nums divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+                <tr>
+                  <td class="py-2.5 font-body">อกไก่</td>
+                  <td class="py-2.5 text-right">140</td>
+                  <td class="py-2.5 text-right">68</td>
+                  <td class="py-2.5 text-right">9,520</td>
+                </tr>
+                <tr>
+                  <td class="py-2.5 font-body">โครงไก่</td>
+                  <td class="py-2.5 text-right">80</td>
+                  <td class="py-2.5 text-right">32</td>
+                  <td class="py-2.5 text-right">2,560</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr class="border-t-2 border-light-outline-variant dark:border-dark-outline-variant font-headline text-title-md tabular-nums">
+                  <td class="py-3">ยอดรวมสุทธิ</td>
+                  <td class="py-3 text-right">220</td>
+                  <td class="py-3"></td>
+                  <td class="py-3 text-right text-brand-red dark:text-dark-primary">12,080</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <p id="confirm-timestamp" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+            ยืนยันครั้งก่อน: 3 ธ.ค. 2569 เวลา 06:20 น.
+          </p>
+
+          <button type="button" id="btn-confirm" onclick="confirmOrder()" class="min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg hover:bg-light-primary active:scale-95 transition-transform duration-state-change">
+            กดยืนยันยอดนี้
+          </button>
+        </article>
+      </section>
+
+      <!-- VIEW 2: LINE SUMMARY IMAGE CARD PREVIEW -->
+      <section id="view-line" class="hidden flex flex-col gap-gutter-md">
+        <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          ตัวอย่างการ์ดรูปภาพสำหรับส่งให้ลูกค้าทาง LINE (ขนาดพอดีหน้าจอมือถือ อ่านง่าย)
+        </p>
+
+        <!-- Clean Shareable Graphic Card -->
+        <article class="rounded-xl overflow-hidden bg-light-surface-container-lowest border-2 border-brand-red text-light-on-surface shadow-sm">
+          <div class="bg-brand-red text-light-on-primary px-gutter-lg py-gutter-md flex items-center justify-between">
+            <div>
+              <span class="font-label text-label-sm block">สรุปยอดสั่งซื้อไก่สด</span>
+              <h3 class="font-headline text-headline-md">เจ๊นุช ตลาดไท</h3>
+            </div>
+            <span class="font-mono text-label-sm px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary tabular-nums">วันขาย จ. 7 ธ.ค.</span>
+          </div>
+          <div class="p-gutter-lg flex flex-col gap-gutter-md">
+            <div class="flex justify-between items-center text-body-md">
+              <span class="text-light-on-surface-variant">รอบรับของ</span>
+              <span class="font-label text-label-lg">กะ B อาทิตย์ (20:00–04:00)</span>
+            </div>
+            <div class="border-y border-light-outline-variant py-gutter-sm flex flex-col gap-2 font-mono text-mono-md tabular-nums">
+              <div class="flex justify-between"><span class="font-body">1. อกไก่ (140 กก. x 68 บ.)</span><span>9,520 บ.</span></div>
+              <div class="flex justify-between"><span class="font-body">2. โครงไก่ (80 กก. x 32 บ.)</span><span>2,560 บ.</span></div>
+            </div>
+            <div class="flex justify-between items-baseline">
+              <span class="font-title text-title-md">ยอดชำระรวม (220 กก.)</span>
+              <span class="font-display text-headline-lg text-brand-red tabular-nums">12,080 บ.</span>
+            </div>
+            <div class="rounded-md bg-warning-container text-on-warning-container px-3 py-2 font-label text-label-sm text-center">
+              กะ B กรุณาชำระเงินก่อน 16:00 น. วันอาทิตย์
+            </div>
+          </div>
+        </article>
+
+        <button type="button" onclick="alert(&#39;บันทึกรูปภาพสำหรับส่ง LINE เรียบร้อยแล้ว&#39;)" class="min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg flex items-center justify-center gap-2">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">download</span>
+          <span>บันทึกรูปภาพส่ง LINE</span>
+        </button>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    function switchView(mode) {
+      const vLink = document.getElementById('view-link');
+      const vLine = document.getElementById('view-line');
+      const bLink = document.getElementById('mode-link');
+      const bLine = document.getElementById('mode-line');
+      if (mode === 'link') {
+        vLink.classList.remove('hidden');
+        vLine.classList.add('hidden');
+        bLink.className = 'min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg';
+        bLine.className = 'min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg';
+      } else {
+        vLine.classList.remove('hidden');
+        vLink.classList.add('hidden');
+        bLine.className = 'min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg';
+        bLink.className = 'min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg';
+      }
+    }
+
+    function confirmOrder() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      document.getElementById('change-alert').classList.add('hidden');
+      const badge = document.getElementById('confirm-badge');
+      badge.textContent = 'ยืนยันแล้ว';
+      badge.className = 'px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm shrink-0';
+      document.getElementById('confirm-timestamp').textContent = `ยืนยันล่าสุด: วันนี้ เวลา ${hh}:${mm} น. (บันทึกลง Google Sheets แล้ว)`;
+      const btn = document.getElementById('btn-confirm');
+      btn.textContent = 'ยืนยันยอดเรียบร้อยแล้ว';
+      btn.disabled = true;
+      btn.classList.add('opacity-60', 'cursor-not-allowed');
+    }
+
+    function toggleTheme() {
+      document.documentElement.classList.toggle('dark');
+      document.getElementById('theme-icon').textContent = document.documentElement.classList.contains('dark') ? 'light_mode' : 'dark_mode';
+    }
+  </script>
+
+
+</body></html>

@@ -1,0 +1,249 @@
+import React, { useEffect, useState } from 'react';
+import { useAppStore } from '../store/useAppStore';
+
+export const DarkLampLogin: React.FC = () => {
+  const { state, unlockWithPin, user, signInWithGoogle } = useAppStore();
+  const [lampOn, setLampOn] = useState(false);
+  const [pinValue, setPinValue] = useState('');
+  const [hasError, setHasError] = useState(false);
+
+  const attemptSubmit = (code: string) => {
+    const ok = unlockWithPin(code);
+    if (!ok) {
+      setHasError(true);
+      setPinValue('');
+    }
+  };
+
+  const pressPin = (digit: string) => {
+    if (!lampOn) setLampOn(true);
+    if (pinValue.length >= 4) return;
+    const next = pinValue + digit;
+    setHasError(false);
+    setPinValue(next);
+    if (next.length === 4) {
+      setTimeout(() => attemptSubmit(next), 140);
+    }
+  };
+
+  const backspacePin = () => {
+    setHasError(false);
+    setPinValue((prev) => prev.slice(0, -1));
+  };
+
+  const clearPin = () => {
+    setHasError(false);
+    setPinValue('');
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!lampOn) return;
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        pressPin(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        backspacePin();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        attemptSubmit(pinValue);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  return (
+    <main className="min-h-screen relative overflow-hidden bg-dark-surface text-dark-on-surface flex flex-col items-center justify-between px-gutter-lg pb-gutter-xl">
+      {/* Warm Light Spread Overlay */}
+      <div
+        className={`pointer-events-none fixed inset-0 transition-opacity duration-surface-enter ease-surface-enter ${
+          lampOn ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{
+          background:
+            'radial-gradient(circle at 50% 18%, rgba(255, 214, 153, 0.28) 0%, rgba(211, 47, 47, 0.10) 42%, rgba(26, 17, 16, 0) 75%)',
+        }}
+      />
+
+      {/* Hanging Lamp Interactive Trigger */}
+      <div className="relative z-10 flex flex-col items-center pt-0 w-full">
+        <button
+          type="button"
+          aria-label="แตะโคมไฟเพื่อเปิดไฟและแสดงช่องรหัส PIN"
+          onClick={() => setLampOn((v) => !v)}
+          className="group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-lg cursor-pointer flex flex-col items-center"
+        >
+          <svg
+            width="140"
+            height="165"
+            viewBox="0 0 140 165"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            className="overflow-visible"
+          >
+            <g className="lamp-pendulum">
+              <line x1="70" y1="0" x2="70" y2="92" stroke="#AB8985" strokeWidth="2.5" />
+              <rect
+                x="61"
+                y="88"
+                width="18"
+                height="14"
+                rx="3"
+                fill="#43302E"
+                stroke="#8F6F6C"
+                strokeWidth="1.5"
+              />
+              <path
+                d="M36 128 C38 104, 52 98, 70 98 C88 98, 102 104, 104 128 Z"
+                fill="#D32F2F"
+                stroke="#FFB3AC"
+                strokeWidth="1.5"
+              />
+              <circle
+                cx="70"
+                cy="131"
+                r="10"
+                fill={lampOn ? '#FFE8C2' : '#5B403D'}
+                className="transition-colors duration-surface-enter"
+              />
+              <polygon
+                points="42,128 98,128 130,165 10,165"
+                fill="#FFE8C2"
+                opacity={lampOn ? 0.18 : 0}
+                className="transition-opacity duration-surface-enter"
+              />
+            </g>
+          </svg>
+          <span className="mt-1 px-3 py-1 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant font-label text-label-sm border border-dark-outline-variant whitespace-nowrap">
+            {lampOn ? 'ไฟเปิดแล้ว • กรอกรหัส PIN' : 'แตะโคมไฟเพื่อเปิดไฟ'}
+          </span>
+        </button>
+      </div>
+
+      {/* Brand Title & PIN Reveal Container */}
+      <div className="relative z-10 w-full max-w-sm flex flex-col items-center gap-gutter-lg my-auto py-4">
+        <div className="text-center flex flex-col gap-gutter-xs">
+          <span className="font-label text-label-sm text-dark-primary tracking-wide">
+            ระบบบริหารการขายไก่สด
+          </span>
+          <h1 className="font-display text-display-lg-mobile text-dark-on-surface text-balance">
+            จัดการขายล่วงหน้า &amp; ของเหลือ
+          </h1>
+        </div>
+
+        {/* PIN Card */}
+        <section
+          aria-hidden={!lampOn}
+          className={`w-full rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md transition-all duration-surface-enter ease-surface-enter ${
+            lampOn
+              ? 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-0 translate-y-4 pointer-events-none'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-title text-title-md text-dark-on-surface">กรอกรหัส PIN</span>
+            <span className="font-mono text-label-sm text-dark-outline tabular-nums">
+              ทดสอบ: {state.pin}
+            </span>
+          </div>
+
+          {/* 4 PIN Dots */}
+          <div className="flex items-center justify-center gap-gutter-md py-2" aria-label="รหัสผ่าน 4 หลัก">
+            {[0, 1, 2, 3].map((idx) => {
+              const filled = idx < pinValue.length;
+              return (
+                <span
+                  key={idx}
+                  className={`w-4 h-4 rounded-full border-2 transition-colors duration-state-change ${
+                    filled
+                      ? 'bg-brand-red border-brand-red'
+                      : 'bg-transparent border-dark-outline'
+                  }`}
+                />
+              );
+            })}
+          </div>
+
+          {hasError && (
+            <p role="alert" className="text-center font-label text-label-sm text-dark-error">
+              รหัส PIN ไม่ถูกต้อง (ลองใช้ {state.pin})
+            </p>
+          )}
+
+          {/* Numeric Keypad */}
+          <div className="grid grid-cols-3 gap-gutter-sm">
+            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+              <button
+                key={digit}
+                type="button"
+                onClick={() => pressPin(digit)}
+                className="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change"
+              >
+                {digit}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={clearPin}
+              className="min-h-[48px] rounded-md bg-dark-surface-container text-dark-on-surface-variant hover:bg-dark-surface-bright font-label text-label-lg active:scale-95 transition-transform duration-state-change"
+            >
+              ล้าง
+            </button>
+            <button
+              type="button"
+              onClick={() => pressPin('0')}
+              className="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              onClick={backspacePin}
+              aria-label="ลบตัวเลข"
+              className="min-h-[48px] rounded-md bg-dark-surface-container text-dark-on-surface-variant hover:bg-dark-surface-bright flex items-center justify-center active:scale-95 transition-transform duration-state-change"
+            >
+              <span className="material-symbols-outlined text-[20px]">backspace</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => attemptSubmit(pinValue)}
+            className="inline-flex items-center justify-center min-h-[48px] w-full px-6 py-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg hover:bg-light-primary active:scale-95 transition-transform duration-state-change ease-state-change"
+          >
+            <span>ปลดล็อกเข้าใช้งาน</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (!user) {
+                await signInWithGoogle();
+              } else {
+                unlockWithPin('');
+              }
+            }}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] w-full px-4 py-2 rounded-md bg-dark-surface-container-high border border-dark-outline-variant text-dark-on-surface font-label text-label-sm hover:border-dark-primary transition-colors"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              cloud_sync
+            </span>
+            <span>
+              {user
+                ? `เชื่อม Google แล้ว (${user.email}) • เข้าใช้งาน`
+                : 'เข้าสู่ระบบ Google เพื่อซิงก์ข้ามเครื่อง'}
+            </span>
+          </button>
+        </section>
+      </div>
+
+      <footer className="relative z-10 text-center">
+        <p className="font-label text-label-sm text-dark-outline">
+          รองรับซิงก์ฐานข้อมูล Firebase ข้ามเครื่อง • สำหรับเจ้าของงาน
+        </p>
+      </footer>
+    </main>
+  );
+};

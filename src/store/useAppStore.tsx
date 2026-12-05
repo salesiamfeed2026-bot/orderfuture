@@ -1,0 +1,3231 @@
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import type {
+  AppState,
+  ApprovalRequest,
+  ArchivedWeekSummary,
+  DiscountRules,
+  PendingOrder,
+  PendingOrderItem,
+  PendingOrderPriority,
+  PendingOrderStatus,
+  PendingOrderType,
+  PreorderTabId,
+  ReservationItem,
+  ReservationStatus,
+  ScreenId,
+  ShiftCode,
+  ShiftDefinition,
+  SurplusBid,
+  SurplusBidItem,
+  SurplusCondition,
+  SurplusLot,
+  SurplusTabId,
+  WeeklyAllocationStrategy,
+} from '../types';
+
+export const DAYS_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'] as const;
+export const DAYS_SHORT = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'] as const;
+export const THAI_MONTHS_SHORT = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+] as const;
+
+export const SHIFTS_14: ShiftDefinition[] = DAYS_FULL.flatMap((dayName, dayIndex) => [
+  {
+    id: `${dayIndex}-A`,
+    dayIndex,
+    dayName,
+    dayShort: DAYS_SHORT[dayIndex],
+    shift: 'A' as ShiftCode,
+    timeRange: '06:00-15:40',
+    label: `${dayName} — กะ A (06:00-15:40)`,
+    shortLabel: `กะ A ${DAYS_SHORT[dayIndex]}`,
+  },
+  {
+    id: `${dayIndex}-B`,
+    dayIndex,
+    dayName,
+    dayShort: DAYS_SHORT[dayIndex],
+    shift: 'B' as ShiftCode,
+    timeRange: '20:00-04:00',
+    label: `${dayName} — กะ B (20:00-04:00)`,
+    shortLabel: `กะ B ${DAYS_SHORT[dayIndex]}`,
+  },
+]);
+
+const STORAGE_KEY = 'siam_poultry_app_state_v1';
+const THEME_KEY = 'siam_poultry_theme_v1';
+
+export function getCurrentSundayIso(): string {
+  const now = new Date();
+  const sun = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  const y = sun.getFullYear();
+  const m = String(sun.getMonth() + 1).padStart(2, '0');
+  const d = String(sun.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function parseIsoDate(iso: string): Date {
+  const parts = iso.split('-').map(Number);
+  if (parts.length === 3 && !parts.some(Number.isNaN)) {
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+  return new Date();
+}
+
+export function shiftWeekStartDate(iso: string, deltaWeeks: number): string {
+  const base = parseIsoDate(iso);
+  base.setDate(base.getDate() + deltaWeeks * 7);
+  const y = base.getFullYear();
+  const m = String(base.getMonth() + 1).padStart(2, '0');
+  const d = String(base.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatThaiDayDate(weekStartDate: string, dayIndex: number): string {
+  const d = parseIsoDate(weekStartDate);
+  d.setDate(d.getDate() + ((dayIndex % 7) + 7) % 7);
+  const shortDay = DAYS_SHORT[d.getDay()];
+  const dayNum = d.getDate();
+  const month = THAI_MONTHS_SHORT[d.getMonth()];
+  return `${shortDay} ${dayNum} ${month}`;
+}
+
+export function formatThaiWeekRange(weekStartDate: string): string {
+  const start = parseIsoDate(weekStartDate);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  const sm = THAI_MONTHS_SHORT[start.getMonth()];
+  const em = THAI_MONTHS_SHORT[end.getMonth()];
+  if (start.getMonth() === end.getMonth()) {
+    return `${start.getDate()}–${end.getDate()} ${em}`;
+  }
+  return `${start.getDate()} ${sm} – ${end.getDate()} ${em}`;
+}
+
+function makeDocId(prefix: string): string {
+  const clean = prefix.replace(/[^a-zA-Z0-9_-]/g, '');
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${clean}-${Date.now()}-${rand}`.slice(0, 64);
+}
+
+const DEFAULT_PRODUCTS = ['อก', 'โครง', 'น่องติดสะโพก', 'สันใน'];
+const DEFAULT_CHANNELS = ['ลูกค้าพิเศษ', 'แมคโคร', 'เบทาโกร', 'ตลาด'];
+
+const DEMO_CLEANED_KEY = 'siam_poultry_demo_cleaned_v1';
+const DEMO_RESERVATION_IDS = new Set(['res-1', 'res-2', 'res-3', 'res-4']);
+const DEMO_PENDING_ORDER_IDS = new Set(['po-1', 'po-2', 'po-3']);
+const DEMO_SURPLUS_LOT_IDS = new Set(['lot-1', 'lot-2', 'lot-3']);
+const DEMO_SURPLUS_BID_IDS = new Set(['bid-1', 'bid-2', 'bid-3']);
+const DEMO_LOG_IDS = new Set(['log-1', 'log-2']);
+
+function buildEmptyProduction(products: string[] = DEFAULT_PRODUCTS): Record<string, Record<string, number>> {
+  const map: Record<string, Record<string, number>> = {};
+  DAYS_FULL.forEach((_, idx) => {
+    const emptyA: Record<string, number> = {};
+    const emptyB: Record<string, number> = {};
+    products.forEach((p) => {
+      emptyA[p] = 0;
+      emptyB[p] = 0;
+    });
+    map[`${idx}-A`] = emptyA;
+    map[`${idx}-B`] = emptyB;
+  });
+  return map;
+}
+
+function buildEmptyProductChannelMap(
+  products: string[] = DEFAULT_PRODUCTS,
+  channels: string[] = DEFAULT_CHANNELS
+): Record<string, Record<string, number>> {
+  const map: Record<string, Record<string, number>> = {};
+  products.forEach((p) => {
+    const chMap: Record<string, number> = {};
+    channels.forEach((c) => {
+      chMap[c] = 0;
+    });
+    map[p] = chMap;
+  });
+  return map;
+}
+
+function buildEmptyDeductionsByDay(
+  products: string[] = DEFAULT_PRODUCTS,
+  channels: string[] = DEFAULT_CHANNELS
+): Record<number, Record<string, Record<string, number>>> {
+  const map: Record<number, Record<string, Record<string, number>>> = {};
+  DAYS_FULL.forEach((_, idx) => {
+    map[idx] = buildEmptyProductChannelMap(products, channels);
+  });
+  return map;
+}
+
+function buildLegacyMockProduction(): Record<string, Record<string, number>> {
+  const map: Record<string, Record<string, number>> = {};
+  DAYS_FULL.forEach((_, idx) => {
+    map[`${idx}-A`] = { 'อก': 310, 'โครง': 240, 'น่องติดสะโพก': 200, 'สันใน': 100 };
+    map[`${idx}-B`] = { 'อก': 310, 'โครง': 240, 'น่องติดสะโพก': 200, 'สันใน': 100 };
+  });
+  map['0-B'] = { 'อก': 450, 'โครง': 260, 'น่องติดสะโพก': 230, 'สันใน': 150 };
+  map['1-A'] = { 'อก': 470, 'โครง': 280, 'น่องติดสะโพก': 250, 'สันใน': 160 };
+  return map;
+}
+
+const LEGACY_MOCK_PRODUCTION = buildLegacyMockProduction();
+const LEGACY_MOCK_DEDUCTIONS = {
+  'อก': { 'ลูกค้าพิเศษ': 200, 'แมคโคร': 180, 'เบทาโกร': 140, 'ตลาด': 100 },
+  'โครง': { 'ลูกค้าพิเศษ': 110, 'แมคโคร': 105, 'เบทาโกร': 80, 'ตลาด': 70 },
+  'น่องติดสะโพก': { 'ลูกค้าพิเศษ': 110, 'แมคโคร': 100, 'เบทาโกร': 90, 'ตลาด': 60 },
+  'สันใน': { 'ลูกค้าพิเศษ': 50, 'แมคโคร': 40, 'เบทาโกร': 35, 'ตลาด': 25 },
+};
+
+export function getSaleDayShiftIds(dayIndex: number) {
+  const normalized = ((dayIndex % 7) + 7) % 7;
+  const prevDayIndex = (normalized + 6) % 7;
+  return {
+    dayIndex: normalized,
+    prevDayIndex,
+    prevBShiftId: `${prevDayIndex}-B`,
+    currAShiftId: `${normalized}-A`,
+  };
+}
+
+export interface SaleDayRow {
+  product: string;
+  sourceKg: number;
+  deductedKg: number;
+  reservedKg: number;
+  remainingKg: number;
+  signedRemainingKg: number;
+}
+
+export interface SaleDayInfo {
+  dayIndex: number;
+  prevDayIndex: number;
+  prevBShift: ShiftDefinition;
+  currAShift: ShiftDefinition;
+  isPrevBClosed: boolean;
+  isCurrAClosed: boolean;
+  isSaleDayClosed: boolean;
+  rows: SaleDayRow[];
+}
+
+const INITIAL_STATE: AppState = {
+  pin: '1234',
+  weekStartDate: getCurrentSundayIso(),
+  archivedWeeks: [],
+  products: [...DEFAULT_PRODUCTS],
+  channels: [...DEFAULT_CHANNELS],
+  announcedPrices: {
+    'อก': 68,
+    'โครง': 32,
+    'น่องติดสะโพก': 58,
+    'สันใน': 74,
+  },
+  specialPriceNote: '',
+  shiftProduction: buildEmptyProduction(),
+  closedShifts: {},
+  deductionMode: 'day',
+  deductions: buildEmptyProductChannelMap(),
+  deductionsByDay: buildEmptyDeductionsByDay(),
+  deductionsByShift: {
+    A: buildEmptyProductChannelMap(),
+    B: buildEmptyProductChannelMap(),
+  },
+  reservations: [],
+  pendingOrders: [],
+  auditLogs: [],
+  approvals: [],
+  surplusLots: [],
+  surplusBids: [],
+  discountRules: {
+    agePerDayPct: 4,
+    conditionGoodPct: 5,
+    conditionFairPct: 10,
+    conditionUrgentPct: 15,
+  },
+  customerConfirmState: {
+    customerName: '',
+    confirmedAt: '',
+    hasUnreadChange: false,
+    changeMessage: '',
+  },
+};
+
+export function normalizeProductBaseName(name: string): string {
+  if (name === 'อกไก่') return 'อก';
+  if (name === 'โครงไก่') return 'โครง';
+  return name;
+}
+
+export function getRecommendedSurplusPrice(lot: SurplusLot, rules: DiscountRules): number {
+  const condPct =
+    lot.condition === 'ดี'
+      ? rules.conditionGoodPct
+      : lot.condition === 'พอใช้'
+        ? rules.conditionFairPct
+        : rules.conditionUrgentPct;
+  const agePct = lot.ageDays * rules.agePerDayPct;
+  const totalDiscountPct = Math.min(45, Math.max(0, condPct + agePct)) / 100;
+  return Math.max(1, Math.round(lot.announcedPrice * (1 - totalDiscountPct)));
+}
+
+export interface SurplusPlanResult {
+  totalValue: number;
+  cashToday: number;
+  tomorrowValue: number;
+  gainVsHoldAll: number;
+  selectedBids: SurplusBid[];
+  heldLots: { lot: SurplusLot; holdUnitPrice: number; holdValue: number }[];
+  steps: { label: string; amount: number }[];
+}
+
+export function computeOptimalSurplusPlan(
+  lots: SurplusLot[],
+  bids: SurplusBid[],
+  rules: DiscountRules
+): SurplusPlanResult {
+  const availableMap: Record<string, number> = {};
+  lots.forEach((lot) => {
+    if (lot.remainingKg > 0) {
+      availableMap[lot.product] = (availableMap[lot.product] || 0) + lot.remainingKg;
+    }
+  });
+
+  const holdPriceForLot = (lot: SurplusLot) => {
+    const recToday = getRecommendedSurplusPrice(lot, rules);
+    const tomorrowDiscount = Math.max(0.5, 1 - rules.agePerDayPct / 100);
+    return Math.max(1, Math.round(recToday * tomorrowDiscount));
+  };
+
+  const holdAllValue = lots.reduce((sum, lot) => {
+    return sum + lot.remainingKg * holdPriceForLot(lot);
+  }, 0);
+
+  const candidateBids = bids.slice(0, 12);
+  let bestScore = holdAllValue;
+  let bestMask: number[] = [];
+
+  function evaluate(index: number, remaining: Record<string, number>, chosen: number[], cash: number) {
+    let holdVal = 0;
+    for (const lot of lots) {
+      const rem = remaining[lot.product] || 0;
+      if (rem > 0) {
+        holdVal += rem * holdPriceForLot(lot);
+      }
+    }
+    const total = Math.round(cash + holdVal);
+    if (total > bestScore) {
+      bestScore = total;
+      bestMask = [...chosen];
+    }
+
+    if (index >= candidateBids.length) return;
+
+    const bid = candidateBids[index];
+    let canTake = true;
+    const nextRem = { ...remaining };
+    let bidCash = 0;
+    for (const item of bid.items) {
+      const avail = nextRem[item.product] || 0;
+      if (avail < item.kg || item.kg <= 0) {
+        canTake = false;
+        break;
+      }
+      nextRem[item.product] = avail - item.kg;
+      bidCash += item.kg * item.pricePerKg;
+    }
+    if (canTake && bidCash > 0) {
+      evaluate(index + 1, nextRem, [...chosen, index], cash + bidCash);
+    }
+
+    evaluate(index + 1, remaining, chosen, cash);
+  }
+
+  evaluate(0, availableMap, [], 0);
+
+  const selectedBids = bestMask.map((i) => candidateBids[i]);
+  const usedAfter = { ...availableMap };
+  let cashToday = 0;
+  const steps: { label: string; amount: number }[] = [];
+
+  selectedBids.forEach((bid, idx) => {
+    let bidAmount = 0;
+    const descParts: string[] = [];
+    bid.items.forEach((item) => {
+      usedAfter[item.product] = Math.max(0, (usedAfter[item.product] || 0) - item.kg);
+      bidAmount += item.kg * item.pricePerKg;
+      descParts.push(`${item.product} ${item.kg}`);
+    });
+    const roundedBidAmount = Math.round(bidAmount);
+    cashToday += roundedBidAmount;
+    steps.push({
+      label: `${idx + 1}. ขายชุด${bid.customer.split(' ')[0]} (${descParts.join(' + ')})`,
+      amount: roundedBidAmount,
+    });
+  });
+
+  const heldLots: { lot: SurplusLot; holdUnitPrice: number; holdValue: number }[] = [];
+  let tomorrowValue = 0;
+  lots.forEach((lot) => {
+    const rem = usedAfter[lot.product] || 0;
+    if (rem > 0) {
+      const unitP = holdPriceForLot(lot);
+      const val = Math.round(rem * unitP);
+      tomorrowValue += val;
+      heldLots.push({ lot: { ...lot, remainingKg: rem }, holdUnitPrice: unitP, holdValue: val });
+      steps.push({
+        label: `${steps.length + 1}. เก็บ${lot.product} ${rem} กก. ขายพรุ่งนี้ (@${unitP} บ.)`,
+        amount: val,
+      });
+    }
+  });
+
+  const totalValue = cashToday + tomorrowValue;
+  const gainVsHoldAll = totalValue - holdAllValue;
+
+  return {
+    totalValue,
+    cashToday,
+    tomorrowValue,
+    gainVsHoldAll,
+    selectedBids,
+    heldLots,
+    steps,
+  };
+}
+
+export type CloudSyncStatus = 'local' | 'connecting' | 'synced' | 'error';
+
+export interface PrioritizedPendingOrder {
+  order: PendingOrder;
+  rank: number;
+  priorityScore: number;
+  totalKg: number;
+  totalBaht: number;
+  stockReadiness: 'ready' | 'tight' | 'short';
+  shortKg: number;
+  stockNote: string;
+  reasons: string[];
+}
+
+export type PreorderReserveMode = 'queue' | 'single' | 'weekly';
+
+interface AppContextValue {
+  state: AppState;
+  screen: ScreenId;
+  setScreen: (screen: ScreenId) => void;
+  preorderTab: PreorderTabId;
+  setPreorderTab: (tab: PreorderTabId) => void;
+  preorderReserveMode: PreorderReserveMode;
+  setPreorderReserveMode: (mode: PreorderReserveMode) => void;
+  surplusTab: SurplusTabId;
+  setSurplusTab: (tab: SurplusTabId) => void;
+  isDark: boolean;
+  toggleTheme: () => void;
+  setDarkTheme: (dark: boolean) => void;
+  isUnlocked: boolean;
+  unlockWithPin: (pinAttempt: string) => boolean;
+  lockApp: () => void;
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+  // Cloud auth & sync
+  user: User | null;
+  authReady: boolean;
+  cloudStatus: CloudSyncStatus;
+  workspaceId: string | null;
+  signInWithGoogle: () => Promise<void>;
+  signOutGoogle: () => Promise<void>;
+  // Customer confirm target
+  selectedConfirmCustomer: string;
+  setSelectedConfirmCustomer: (name: string) => void;
+  // Preorder actions
+  updateShiftCell: (shiftId: string, product: string, kg: number) => void;
+  toggleShiftClosed: (shiftId: string) => void;
+  toggleDayClosed: (dayIndex: number) => void;
+  toggleSaleDayClosed: (dayIndex: number) => void;
+  getSaleDayInfo: (dayIndex: number) => SaleDayInfo;
+  setDeductMode: (mode: 'day' | 'shift') => void;
+  updateDeduction: (
+    product: string,
+    channel: string,
+    kg: number,
+    shift?: ShiftCode,
+    dayIndex?: number
+  ) => void;
+  updateAnnouncedPrice: (product: string, price: number) => void;
+  updateSpecialPriceNote: (note: string) => void;
+  addReservation: (item: Omit<ReservationItem, 'id' | 'createdAt' | 'status'>) => void;
+  addMultiItemReservations: (params: {
+    customer: string;
+    shiftId: string;
+    shiftLabel: string;
+    shiftCode: ShiftCode;
+    items: { product: string; kg: number; price: number }[];
+    paid?: boolean;
+  }) => void;
+  updateReservationDetails: (id: string, kg: number, price: number) => void;
+  toggleReservationPaid: (id: string) => void;
+  computeWeeklyDistribution: (
+    product: string,
+    totalKg: number,
+    strategy: WeeklyAllocationStrategy
+  ) => Record<string, number>;
+  addWeeklyBulkReservation: (params: {
+    customer: string;
+    product: string;
+    price: number;
+    allocations: Record<string, number>;
+    batchLabel: string;
+  }) => void;
+  setReservationStatus: (id: string, status: ReservationStatus) => void;
+  setBatchReservationStatus: (batchId: string, status: ReservationStatus) => void;
+  // Pending order queue (ออเดอร์รอลงยอด)
+  prioritizedPendingOrders: PrioritizedPendingOrder[];
+  pendingOrdersCount: number;
+  pendingOrdersTotalKg: number;
+  addPendingOrder: (params: {
+    customer: string;
+    orderType: PendingOrderType;
+    priority: PendingOrderPriority;
+    paidDeposit: boolean;
+    items: PendingOrderItem[];
+    note?: string;
+  }) => void;
+  togglePendingOrderDeposit: (id: string) => void;
+  setPendingOrderPriority: (id: string, priority: PendingOrderPriority) => void;
+  cancelPendingOrder: (id: string) => void;
+  deletePendingOrder: (id: string) => void;
+  markPendingOrderScheduled: (id: string) => void;
+  commitPendingOrderToSchedule: (id: string, strategy?: WeeklyAllocationStrategy) => boolean;
+  transferStock: (fromShiftId: string, toShiftId: string, product: string, kg: number) => boolean;
+  submitApproval: (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>) => void;
+  updateApprovalStatus: (id: string, status: 'อนุมัติแล้ว' | 'ไม่อนุมัติ') => void;
+  // Week calendar & archiving
+  setWeekStartDate: (isoDate: string) => void;
+  archiveAndStartNextWeek: () => void;
+  // Surplus actions
+  addSurplusLot: (lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'>) => void;
+  importSaleDaySurplus: (dayIndex: number) => number;
+  addSurplusBid: (bid: Omit<SurplusBid, 'id'>) => void;
+  removeSurplusBid: (id: string) => void;
+  executeRecommendedPlan: () => void;
+  // Confirm actions
+  confirmCustomerOrder: (customerName?: string, reservationIds?: string[]) => void;
+  // Settings actions
+  addProduct: (name: string) => boolean;
+  removeProduct: (name: string) => void;
+  addChannel: (name: string) => boolean;
+  removeChannel: (name: string) => void;
+  updateDiscountRules: (patch: Partial<DiscountRules>) => void;
+  updatePin: (newPin: string) => void;
+  // Backup / Restore
+  exportBackupJson: () => string;
+  restoreBackupJson: (raw: string) => boolean;
+  resetDemoData: () => void;
+  // Derived metrics
+  totalWeeklyProductionKg: number;
+  totalChannelsDeductedKg: number;
+  totalMondayDeductedKg: number;
+  totalReservedKg: number;
+  totalRemainingPreorderKg: number;
+  totalRemainingPreorderSignedKg: number;
+  totalSurplusRemainingKg: number;
+  reconciliationRows: {
+    product: string;
+    saleDaySourceKg: number;
+    saleDayReservedKg: number;
+    saleDayRemainingKg: number;
+    sourceKg: number;
+    deductedKg: number;
+    reservedKg: number;
+    remainingKg: number;
+  }[];
+  optimalSurplusPlan: SurplusPlanResult;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+function formatNowTime(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm} น.`;
+}
+
+function buildReservationDocPayload(
+  item: ReservationItem,
+  ownerId: string
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    workspaceOwnerId: ownerId,
+    customer: String(item.customer || 'ลูกค้า').slice(0, 120),
+    shiftLabel: String(item.shiftLabel || 'กะ A').slice(0, 60),
+    shiftCode: item.shiftCode === 'B' ? 'B' : 'A',
+    product: String(item.product || 'อก').slice(0, 80),
+    kg: Math.max(0, Math.min(1000000, Number(item.kg) || 0)),
+    price: Math.max(0, Math.min(10000, Number(item.price) || 0)),
+    status: item.status || 'จอง',
+    paid: !!item.paid,
+    createdAtLabel: String(item.createdAt || formatNowTime()).slice(0, 40),
+  };
+  if (item.shiftId) payload.shiftId = String(item.shiftId).slice(0, 16);
+  if (item.paidAt) payload.paidAt = String(item.paidAt).slice(0, 40);
+  if (item.changedNote) payload.changedNote = String(item.changedNote).slice(0, 240);
+  if (item.batchId) payload.batchId = String(item.batchId).slice(0, 80);
+  if (item.batchLabel) payload.batchLabel = String(item.batchLabel).slice(0, 120);
+  return payload;
+}
+
+function buildPendingOrderDocPayload(
+  order: PendingOrder,
+  ownerId: string
+): Record<string, unknown> {
+  const cleanItems = (order.items || []).slice(0, 30).map((it) => {
+    const obj: Record<string, unknown> = {
+      product: String(it.product || 'อก').slice(0, 80),
+      kg: Math.max(0, Math.min(1000000, Number(it.kg) || 0)),
+      price: Math.max(0, Math.min(10000, Number(it.price) || 0)),
+    };
+    if (typeof it.dayIndex === 'number' && !Number.isNaN(it.dayIndex)) {
+      obj.dayIndex = ((Math.round(it.dayIndex) % 7) + 7) % 7;
+    }
+    if (it.shiftCode === 'A' || it.shiftCode === 'B') {
+      obj.shiftCode = it.shiftCode;
+    }
+    return obj;
+  });
+
+  const payload: Record<string, unknown> = {
+    workspaceOwnerId: ownerId,
+    customer: String(order.customer || 'ลูกค้า').slice(0, 120),
+    orderType: order.orderType === 'lump' ? 'lump' : 'daily',
+    priority:
+      order.priority === 'urgent' || order.priority === 'flexible' ? order.priority : 'normal',
+    paidDeposit: !!order.paidDeposit,
+    items: cleanItems,
+    status:
+      order.status === 'scheduled' || order.status === 'cancelled' ? order.status : 'pending',
+    createdAtLabel: String(order.createdAt || formatNowTime()).slice(0, 40),
+  };
+  if (order.note) payload.note = String(order.note).slice(0, 240);
+  if (order.scheduledAt) payload.scheduledAtLabel = String(order.scheduledAt).slice(0, 40);
+  return payload;
+}
+
+function buildSurplusLotDocPayload(lot: SurplusLot, ownerId: string): Record<string, unknown> {
+  return {
+    workspaceOwnerId: ownerId,
+    product: String(lot.product || 'อกไก่').slice(0, 80),
+    lotCode: String(lot.lotCode || 'L-01').slice(0, 40),
+    ageDays: Math.max(0, Math.min(60, Number(lot.ageDays) || 0)),
+    condition: lot.condition || 'ดี',
+    remainingKg: Math.max(0, Math.min(1000000, Number(lot.remainingKg) || 0)),
+    soldKg: Math.max(0, Math.min(1000000, Number(lot.soldKg) || 0)),
+    announcedPrice: Math.max(0, Math.min(10000, Number(lot.announcedPrice) || 0)),
+  };
+}
+
+function buildSurplusBidDocPayload(bid: SurplusBid, ownerId: string): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    workspaceOwnerId: ownerId,
+    customer: String(bid.customer || 'ลูกค้า').slice(0, 120),
+    items: (bid.items || []).slice(0, 20).map((it: SurplusBidItem) => ({
+      product: String(it.product || 'อกไก่').slice(0, 80),
+      kg: Math.max(0, Number(it.kg) || 0),
+      pricePerKg: Math.max(0, Number(it.pricePerKg) || 0),
+    })),
+    isBundle: !!bid.isBundle,
+  };
+  if (bid.note) payload.note = String(bid.note).slice(0, 240);
+  if (bid.tag) payload.tag = String(bid.tag).slice(0, 60);
+  return payload;
+}
+
+function buildApprovalDocPayload(req: ApprovalRequest, ownerId: string): Record<string, unknown> {
+  return {
+    workspaceOwnerId: ownerId,
+    customer: String(req.customer || 'ลูกค้า').slice(0, 120),
+    product: String(req.product || 'อกไก่').slice(0, 80),
+    announcedPrice: Math.max(0, Math.min(10000, Number(req.announcedPrice) || 0)),
+    requestedPrice: Math.max(0, Math.min(10000, Number(req.requestedPrice) || 0)),
+    dateRange: String(req.dateRange || 'ทั้งสัปดาห์').slice(0, 100),
+    reason: String(req.reason || 'ขออนุมัติราคาพิเศษ').slice(0, 240),
+    status: req.status || 'รออนุมัติ',
+    createdAtLabel: String(req.createdAt || formatNowTime()).slice(0, 40),
+  };
+}
+
+function buildAuditLogDocPayload(entry: { time: string; message: string }, ownerId: string): Record<string, unknown> {
+  return {
+    workspaceOwnerId: ownerId,
+    time: String(entry.time || formatNowTime()).slice(0, 40),
+    message: String(entry.message || 'อัปเดตข้อมูล').slice(0, 300),
+  };
+}
+
+function buildWorkspaceDocPayload(s: AppState, ownerId: string): Record<string, unknown> {
+  const dedByDay: Record<string, Record<string, Record<string, number>>> = {};
+  Object.entries(s.deductionsByDay || {}).forEach(([k, v]) => {
+    dedByDay[String(k)] = v;
+  });
+  return {
+    ownerId,
+    name: 'ระบบขายไก่สด',
+    weekStartDate: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s.weekStartDate || '')
+      ? s.weekStartDate
+      : getCurrentSundayIso(),
+    pin: /^[0-9]{4}$/.test(s.pin || '') ? s.pin : '1234',
+    products: (s.products.length > 0 ? s.products : ['อก']).slice(0, 30),
+    channels: (s.channels.length > 0 ? s.channels : ['ลูกค้าพิเศษ']).slice(0, 20),
+    announcedPrices: s.announcedPrices || {},
+    specialPriceNote: String(s.specialPriceNote || '').slice(0, 300),
+    shiftProduction: s.shiftProduction || {},
+    closedShifts: s.closedShifts || {},
+    deductionMode: s.deductionMode === 'shift' ? 'shift' : 'day',
+    deductions: s.deductions || {},
+    deductionsByDay: dedByDay,
+    deductionsByShift: s.deductionsByShift || { A: {}, B: {} },
+    discountRules: s.discountRules || INITIAL_STATE.discountRules,
+    archivedWeeks: (s.archivedWeeks || []).slice(0, 52),
+    customerConfirmState: s.customerConfirmState || INITIAL_STATE.customerConfirmState,
+  };
+}
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialQueryConfirm = useMemo(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('confirm');
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const [state, setState] = useState<AppState>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<AppState>;
+        let alreadyCleanedLocal = false;
+        try {
+          alreadyCleanedLocal = localStorage.getItem(DEMO_CLEANED_KEY) === '1';
+        } catch {
+          // ignore
+        }
+
+        const merged: AppState = {
+          ...INITIAL_STATE,
+          ...parsed,
+          weekStartDate: parsed.weekStartDate || getCurrentSundayIso(),
+          archivedWeeks: parsed.archivedWeeks || [],
+          closedShifts: parsed.closedShifts || {},
+          deductionsByDay: parsed.deductionsByDay || INITIAL_STATE.deductionsByDay,
+          pendingOrders: parsed.pendingOrders || [],
+        };
+
+        if (!alreadyCleanedLocal) {
+          merged.reservations = (merged.reservations || []).filter(
+            (r) => !DEMO_RESERVATION_IDS.has(r.id)
+          );
+          merged.pendingOrders = (merged.pendingOrders || []).filter(
+            (o) => !DEMO_PENDING_ORDER_IDS.has(o.id)
+          );
+          merged.surplusLots = (merged.surplusLots || []).filter(
+            (l) => !DEMO_SURPLUS_LOT_IDS.has(l.id)
+          );
+          merged.surplusBids = (merged.surplusBids || []).filter(
+            (b) => !DEMO_SURPLUS_BID_IDS.has(b.id)
+          );
+          merged.auditLogs = (merged.auditLogs || []).filter((l) => !DEMO_LOG_IDS.has(l.id));
+          if (merged.customerConfirmState?.customerName === 'เจ๊นุช ตลาดไท') {
+            merged.customerConfirmState = { ...INITIAL_STATE.customerConfirmState };
+          }
+          if (JSON.stringify(merged.shiftProduction) === JSON.stringify(LEGACY_MOCK_PRODUCTION)) {
+            merged.shiftProduction = buildEmptyProduction(merged.products);
+          }
+          if (JSON.stringify(merged.deductions) === JSON.stringify(LEGACY_MOCK_DEDUCTIONS)) {
+            const emptyMap = buildEmptyProductChannelMap(merged.products, merged.channels);
+            merged.deductions = emptyMap;
+            merged.deductionsByDay = buildEmptyDeductionsByDay(merged.products, merged.channels);
+            merged.deductionsByShift = { A: emptyMap, B: emptyMap };
+          }
+          try {
+            localStorage.setItem(DEMO_CLEANED_KEY, '1');
+          } catch {
+            // ignore
+          }
+        }
+        return merged;
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+    return INITIAL_STATE;
+  });
+
+  const [screen, setScreen] = useState<ScreenId>(initialQueryConfirm ? 'customer-confirm' : 'login');
+  const [preorderTab, setPreorderTab] = useState<PreorderTabId>('prod');
+  const [preorderReserveMode, setPreorderReserveMode] = useState<PreorderReserveMode>('queue');
+  const [surplusTab, setSurplusTab] = useState<SurplusTabId>('stock');
+  const [isUnlocked, setIsUnlocked] = useState(!!initialQueryConfirm);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [selectedConfirmCustomer, setSelectedConfirmCustomer] = useState<string>(
+    initialQueryConfirm || state.customerConfirmState.customerName || ''
+  );
+
+  // Firebase Auth & Cloud Sync state
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('local');
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved !== null) return saved === 'dark';
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
+    } catch {
+      // ignore
+    }
+  }, [isDark]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore
+    }
+  }, [state]);
+
+  // Firestore Auth + Real-Time Sync Listeners
+  useEffect(() => {
+    const unsubs: (() => void)[] = [];
+    const clearListeners = () => {
+      while (unsubs.length > 0) {
+        const fn = unsubs.pop();
+        try {
+          fn?.();
+        } catch {
+          // ignore cleanup error
+        }
+      }
+    };
+
+    const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
+      clearListeners();
+      setUser(nextUser);
+      setAuthReady(true);
+
+      if (!nextUser) {
+        setCloudStatus('local');
+        setWorkspaceId(null);
+        setWorkspaceOwnerId(null);
+        return;
+      }
+
+      setCloudStatus('connecting');
+      const wsId = nextUser.email === 'salesiamfeed2026@gmail.com' ? 'main' : nextUser.uid;
+      const wsRef = doc(db, 'workspaces', wsId);
+
+      try {
+        const snap = await getDoc(wsRef);
+        let resolvedOwnerId = nextUser.uid;
+
+        if (!snap.exists()) {
+          const currentLocal = stateRef.current;
+          const batch = writeBatch(db);
+          batch.set(wsRef, {
+            ...buildWorkspaceDocPayload(currentLocal, resolvedOwnerId),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          currentLocal.reservations.forEach((res) => {
+            const ref = doc(db, 'workspaces', wsId, 'reservations', res.id);
+            batch.set(ref, {
+              ...buildReservationDocPayload(res, resolvedOwnerId),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+
+          (currentLocal.pendingOrders || []).slice(0, 30).forEach((po) => {
+            const ref = doc(db, 'workspaces', wsId, 'pendingOrders', po.id);
+            batch.set(ref, {
+              ...buildPendingOrderDocPayload(po, resolvedOwnerId),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+
+          currentLocal.surplusLots.forEach((lot) => {
+            const ref = doc(db, 'workspaces', wsId, 'surplusLots', lot.id);
+            batch.set(ref, {
+              ...buildSurplusLotDocPayload(lot, resolvedOwnerId),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+
+          currentLocal.surplusBids.forEach((bid) => {
+            const ref = doc(db, 'workspaces', wsId, 'surplusBids', bid.id);
+            batch.set(ref, {
+              ...buildSurplusBidDocPayload(bid, resolvedOwnerId),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+
+          currentLocal.approvals.forEach((app) => {
+            const ref = doc(db, 'workspaces', wsId, 'approvals', app.id);
+            batch.set(ref, {
+              ...buildApprovalDocPayload(app, resolvedOwnerId),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+
+          currentLocal.auditLogs.slice(0, 40).forEach((entry) => {
+            const ref = doc(db, 'workspaces', wsId, 'auditLogs', entry.id);
+            batch.set(ref, {
+              ...buildAuditLogDocPayload(entry, resolvedOwnerId),
+              createdAt: serverTimestamp(),
+            });
+          });
+
+          await batch.commit();
+        } else {
+          const data = snap.data();
+          if (typeof data.ownerId === 'string' && data.ownerId) {
+            resolvedOwnerId = data.ownerId;
+          }
+
+          // One-time cleanup of previously seeded demo/test customer records in Firestore
+          const cloudCleanKey = `siam_poultry_cloud_demo_cleaned_v1_${wsId}`;
+          let alreadyCleanedCloud = false;
+          try {
+            alreadyCleanedCloud = localStorage.getItem(cloudCleanKey) === '1';
+          } catch {
+            // ignore
+          }
+          if (
+            !alreadyCleanedCloud &&
+            (nextUser.email === 'salesiamfeed2026@gmail.com' || resolvedOwnerId === nextUser.uid)
+          ) {
+            try {
+              const cleanBatch = writeBatch(db);
+              DEMO_RESERVATION_IDS.forEach((id) =>
+                cleanBatch.delete(doc(db, 'workspaces', wsId, 'reservations', id))
+              );
+              DEMO_PENDING_ORDER_IDS.forEach((id) =>
+                cleanBatch.delete(doc(db, 'workspaces', wsId, 'pendingOrders', id))
+              );
+              DEMO_SURPLUS_LOT_IDS.forEach((id) =>
+                cleanBatch.delete(doc(db, 'workspaces', wsId, 'surplusLots', id))
+              );
+              DEMO_SURPLUS_BID_IDS.forEach((id) =>
+                cleanBatch.delete(doc(db, 'workspaces', wsId, 'surplusBids', id))
+              );
+
+              const wsCleanupPatch: Record<string, unknown> = {};
+              if (data.customerConfirmState?.customerName === 'เจ๊นุช ตลาดไท') {
+                wsCleanupPatch.customerConfirmState = {
+                  customerName: '',
+                  confirmedAt: '',
+                  hasUnreadChange: false,
+                  changeMessage: '',
+                };
+              }
+              if (
+                JSON.stringify(data.shiftProduction) === JSON.stringify(LEGACY_MOCK_PRODUCTION)
+              ) {
+                const prods = Array.isArray(data.products) ? data.products : DEFAULT_PRODUCTS;
+                wsCleanupPatch.shiftProduction = buildEmptyProduction(prods);
+              }
+              if (JSON.stringify(data.deductions) === JSON.stringify(LEGACY_MOCK_DEDUCTIONS)) {
+                const prods = Array.isArray(data.products) ? data.products : DEFAULT_PRODUCTS;
+                const chans = Array.isArray(data.channels) ? data.channels : DEFAULT_CHANNELS;
+                const emptyMap = buildEmptyProductChannelMap(prods, chans);
+                wsCleanupPatch.deductions = emptyMap;
+                wsCleanupPatch.deductionsByDay = buildEmptyDeductionsByDay(prods, chans);
+                wsCleanupPatch.deductionsByShift = { A: emptyMap, B: emptyMap };
+              }
+              if (Object.keys(wsCleanupPatch).length > 0) {
+                cleanBatch.update(wsRef, {
+                  ...wsCleanupPatch,
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              await cleanBatch.commit();
+              try {
+                localStorage.setItem(cloudCleanKey, '1');
+              } catch {
+                // ignore
+              }
+            } catch (cleanErr) {
+              console.warn('Demo cleanup skipped or partial:', cleanErr);
+            }
+          }
+        }
+
+        setWorkspaceId(wsId);
+        setWorkspaceOwnerId(resolvedOwnerId);
+
+        // 1. Workspace document listener
+        unsubs.push(
+          onSnapshot(
+            wsRef,
+            (docSnap) => {
+              if (!docSnap.exists()) return;
+              const d = docSnap.data();
+              setState((prev) => ({
+                ...prev,
+                pin: typeof d.pin === 'string' ? d.pin : prev.pin,
+                weekStartDate: typeof d.weekStartDate === 'string' ? d.weekStartDate : prev.weekStartDate,
+                archivedWeeks: Array.isArray(d.archivedWeeks) ? d.archivedWeeks : prev.archivedWeeks,
+                products: Array.isArray(d.products) ? d.products : prev.products,
+                channels: Array.isArray(d.channels) ? d.channels : prev.channels,
+                announcedPrices: d.announcedPrices || prev.announcedPrices,
+                specialPriceNote:
+                  typeof d.specialPriceNote === 'string' ? d.specialPriceNote : prev.specialPriceNote,
+                shiftProduction: d.shiftProduction || prev.shiftProduction,
+                closedShifts: d.closedShifts || {},
+                deductionMode: d.deductionMode === 'shift' ? 'shift' : 'day',
+                deductions: d.deductions || prev.deductions,
+                deductionsByDay: d.deductionsByDay || prev.deductionsByDay,
+                deductionsByShift: d.deductionsByShift || prev.deductionsByShift,
+                discountRules: d.discountRules || prev.discountRules,
+                customerConfirmState: d.customerConfirmState || prev.customerConfirmState,
+              }));
+              setCloudStatus('synced');
+            },
+            (err) => {
+              setCloudStatus('error');
+              handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`);
+            }
+          )
+        );
+
+        // 2. Reservations subcollection listener (Query Enforcer compliant)
+        const resPath = `workspaces/${wsId}/reservations`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, resPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const items: ReservationItem[] = snap.docs
+                .map((d) => {
+                  const data = d.data();
+                  return {
+                    id: d.id,
+                    customer: String(data.customer || ''),
+                    shiftLabel: String(data.shiftLabel || ''),
+                    shiftId: data.shiftId ? String(data.shiftId) : undefined,
+                    shiftCode: (data.shiftCode === 'B' ? 'B' : 'A') as ShiftCode,
+                    product: String(data.product || ''),
+                    kg: Number(data.kg) || 0,
+                    price: Number(data.price) || 0,
+                    status: (data.status || 'จอง') as ReservationStatus,
+                    paid: !!data.paid,
+                    paidAt: data.paidAt ? String(data.paidAt) : undefined,
+                    createdAt: String(data.createdAtLabel || ''),
+                    changedNote: data.changedNote ? String(data.changedNote) : undefined,
+                    batchId: data.batchId ? String(data.batchId) : undefined,
+                    batchLabel: data.batchLabel ? String(data.batchLabel) : undefined,
+                    _ts: data.createdAt?.toMillis?.() || 0,
+                  };
+                })
+                .sort((a, b) => b._ts - a._ts)
+                .map(({ _ts: _unused, ...rest }) => rest);
+              setState((prev) => ({ ...prev, reservations: items }));
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, resPath)
+          )
+        );
+
+        // 2b. Pending Orders Queue listener (Query Enforcer compliant)
+        const poPath = `workspaces/${wsId}/pendingOrders`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, poPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const list: PendingOrder[] = snap.docs
+                .map((d) => {
+                  const data = d.data();
+                  const rawItems = Array.isArray(data.items) ? data.items : [];
+                  return {
+                    id: d.id,
+                    customer: String(data.customer || ''),
+                    orderType: (data.orderType === 'lump' ? 'lump' : 'daily') as PendingOrderType,
+                    priority: (data.priority === 'urgent' || data.priority === 'flexible'
+                      ? data.priority
+                      : 'normal') as PendingOrderPriority,
+                    paidDeposit: !!data.paidDeposit,
+                    items: rawItems.map((it: Record<string, unknown>): PendingOrderItem => ({
+                      dayIndex: typeof it.dayIndex === 'number' ? it.dayIndex : undefined,
+                      shiftCode:
+                        it.shiftCode === 'A' || it.shiftCode === 'B'
+                          ? (it.shiftCode as ShiftCode)
+                          : undefined,
+                      product: String(it.product || ''),
+                      kg: Number(it.kg) || 0,
+                      price: Number(it.price) || 0,
+                    })),
+                    note: data.note ? String(data.note) : undefined,
+                    status: (data.status === 'scheduled' || data.status === 'cancelled'
+                      ? data.status
+                      : 'pending') as PendingOrderStatus,
+                    createdAt: String(data.createdAtLabel || ''),
+                    scheduledAt: data.scheduledAtLabel ? String(data.scheduledAtLabel) : undefined,
+                    _ts: data.createdAt?.toMillis?.() || 0,
+                  };
+                })
+                .sort((a, b) => b._ts - a._ts)
+                .map(({ _ts: _unused, ...rest }) => rest);
+              setState((prev) => ({ ...prev, pendingOrders: list }));
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, poPath)
+          )
+        );
+
+        // 3. Surplus Lots listener
+        const lotsPath = `workspaces/${wsId}/surplusLots`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, lotsPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const lots: SurplusLot[] = snap.docs
+                .map((d) => {
+                  const data = d.data();
+                  return {
+                    id: d.id,
+                    product: String(data.product || ''),
+                    lotCode: String(data.lotCode || ''),
+                    ageDays: Number(data.ageDays) || 0,
+                    condition: (data.condition || 'ดี') as SurplusCondition,
+                    remainingKg: Number(data.remainingKg) || 0,
+                    soldKg: Number(data.soldKg) || 0,
+                    announcedPrice: Number(data.announcedPrice) || 0,
+                    _ts: data.createdAt?.toMillis?.() || 0,
+                  };
+                })
+                .sort((a, b) => b._ts - a._ts)
+                .map(({ _ts: _unused, ...rest }) => rest);
+              setState((prev) => ({ ...prev, surplusLots: lots }));
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, lotsPath)
+          )
+        );
+
+        // 4. Surplus Bids listener
+        const bidsPath = `workspaces/${wsId}/surplusBids`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, bidsPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const bids: SurplusBid[] = snap.docs
+                .map((d) => {
+                  const data = d.data();
+                  return {
+                    id: d.id,
+                    customer: String(data.customer || ''),
+                    items: Array.isArray(data.items) ? data.items : [],
+                    isBundle: !!data.isBundle,
+                    note: data.note ? String(data.note) : undefined,
+                    tag: data.tag ? String(data.tag) : undefined,
+                    _ts: data.createdAt?.toMillis?.() || 0,
+                  };
+                })
+                .sort((a, b) => b._ts - a._ts)
+                .map(({ _ts: _unused, ...rest }) => rest);
+              setState((prev) => ({ ...prev, surplusBids: bids }));
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, bidsPath)
+          )
+        );
+
+        // 5. Approvals listener
+        const appPath = `workspaces/${wsId}/approvals`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, appPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const list: ApprovalRequest[] = snap.docs
+                .map((d) => {
+                  const data = d.data();
+                  return {
+                    id: d.id,
+                    customer: String(data.customer || ''),
+                    product: String(data.product || ''),
+                    announcedPrice: Number(data.announcedPrice) || 0,
+                    requestedPrice: Number(data.requestedPrice) || 0,
+                    dateRange: String(data.dateRange || ''),
+                    reason: String(data.reason || ''),
+                    status: (data.status || 'รออนุมัติ') as ApprovalRequest['status'],
+                    createdAt: String(data.createdAtLabel || ''),
+                    _ts: data.createdAt?.toMillis?.() || 0,
+                  };
+                })
+                .sort((a, b) => b._ts - a._ts)
+                .map(({ _ts: _unused, ...rest }) => rest);
+              setState((prev) => ({ ...prev, approvals: list }));
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, appPath)
+          )
+        );
+
+        // 6. Audit Logs listener
+        const logsPath = `workspaces/${wsId}/auditLogs`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, logsPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const logs = snap.docs
+                .filter((d) => !DEMO_LOG_IDS.has(d.id))
+                .map((d) => {
+                  const data = d.data();
+                  return {
+                    id: d.id,
+                    time: String(data.time || ''),
+                    message: String(data.message || ''),
+                    _ts: data.createdAt?.toMillis?.() || 0,
+                  };
+                })
+                .sort((a, b) => b._ts - a._ts)
+                .slice(0, 60)
+                .map(({ _ts: _unused, ...rest }) => rest);
+              setState((prev) => ({ ...prev, auditLogs: logs }));
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, logsPath)
+          )
+        );
+      } catch (err) {
+        setCloudStatus('error');
+        handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`);
+      }
+    });
+
+    return () => {
+      clearListeners();
+      unsubAuth();
+    };
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+  };
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = setTimeout(() => setToastMessage(null), 2200);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  const signInWithGoogle = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('ซิงก์ข้อมูลคลาวด์ Firebase แล้ว');
+    } catch (err) {
+      showToast('ไม่สามารถเข้าสู่ระบบ Google ได้');
+      console.error(err);
+    }
+  };
+
+  const signOutGoogle = async () => {
+    await signOut(auth);
+    showToast('ออกจากบัญชี Google แล้ว (โหมดในเครื่อง)');
+  };
+
+  // Helpers to persist workspace/subcollection writes safely when authenticated
+  const syncWorkspacePatch = async (patch: Record<string, unknown>) => {
+    if (!user || !workspaceId) return;
+    const path = `workspaces/${workspaceId}`;
+    try {
+      await updateDoc(doc(db, path), {
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
+  const writeAuditLogCloud = async (entry: { id: string; time: string; message: string }) => {
+    if (!user || !workspaceId || !workspaceOwnerId) return;
+    const path = `workspaces/${workspaceId}/auditLogs`;
+    try {
+      await setDoc(doc(db, path, entry.id), {
+        ...buildAuditLogDocPayload(entry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `${path}/${entry.id}`);
+    }
+  };
+
+  const toggleTheme = () => setIsDark((prev) => !prev);
+  const setDarkTheme = (dark: boolean) => setIsDark(dark);
+
+  const unlockWithPin = (pinAttempt: string) => {
+    if (pinAttempt === state.pin || pinAttempt === '') {
+      setIsUnlocked(true);
+      setScreen('home');
+      return true;
+    }
+    return false;
+  };
+
+  const lockApp = () => {
+    setIsUnlocked(false);
+    setIsDark(true);
+    setScreen('login');
+  };
+
+  const updateShiftCell = (shiftId: string, product: string, kg: number) => {
+    const cleanKg = Math.max(0, Math.round(kg || 0));
+    setState((prev) => {
+      const nextShiftProd = {
+        ...prev.shiftProduction,
+        [shiftId]: {
+          ...(prev.shiftProduction[shiftId] || {}),
+          [product]: cleanKg,
+        },
+      };
+      void syncWorkspacePatch({ shiftProduction: nextShiftProd });
+      return { ...prev, shiftProduction: nextShiftProd };
+    });
+  };
+
+  const toggleShiftClosed = (shiftId: string) => {
+    const shiftDef = SHIFTS_14.find((s) => s.id === shiftId);
+    const label = shiftDef?.shortLabel || shiftId;
+    const willClose = !state.closedShifts?.[shiftId];
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: willClose ? `ปิดกะหยุดขาย ${label}` : `เปิดขายปกติ ${label}`,
+    };
+    setState((prev) => {
+      const nextClosed = {
+        ...(prev.closedShifts || {}),
+        [shiftId]: willClose,
+      };
+      void syncWorkspacePatch({ closedShifts: nextClosed });
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...prev,
+        closedShifts: nextClosed,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      };
+    });
+    showToast(willClose ? `ปิดกะ ${label} (วันหยุด)` : `เปิดขาย ${label} แล้ว`);
+  };
+
+  const toggleDayClosed = (dayIndex: number) => {
+    const aId = `${dayIndex}-A`;
+    const bId = `${dayIndex}-B`;
+    const shouldClose = !state.closedShifts?.[aId] || !state.closedShifts?.[bId];
+    const dayName = DAYS_FULL[dayIndex] || '';
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: shouldClose ? `ตั้งวัน${dayName}เป็นวันหยุด (ปิดทั้ง 2 กะ)` : `เปิดขายปกติ วัน${dayName}`,
+    };
+    setState((prev) => {
+      const nextClosed = {
+        ...(prev.closedShifts || {}),
+        [aId]: shouldClose,
+        [bId]: shouldClose,
+      };
+      void syncWorkspacePatch({ closedShifts: nextClosed });
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...prev,
+        closedShifts: nextClosed,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      };
+    });
+    showToast(shouldClose ? `ปิดวันหยุด: วัน${dayName}` : `เปิดขายปกติ: วัน${dayName}`);
+  };
+
+  const toggleSaleDayClosed = (dayIndex: number) => {
+    const { prevBShiftId, currAShiftId } = getSaleDayShiftIds(dayIndex);
+    const shouldClose = !state.closedShifts?.[prevBShiftId] || !state.closedShifts?.[currAShiftId];
+    const dayName = DAYS_FULL[dayIndex] || '';
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: shouldClose
+        ? `ตั้งวันขาย${dayName}เป็นวันหยุด (ปิด 2 กะที่ส่งของ)`
+        : `เปิดวันขาย${dayName}ปกติ`,
+    };
+    setState((prev) => {
+      const nextClosed = {
+        ...(prev.closedShifts || {}),
+        [prevBShiftId]: shouldClose,
+        [currAShiftId]: shouldClose,
+      };
+      void syncWorkspacePatch({ closedShifts: nextClosed });
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...prev,
+        closedShifts: nextClosed,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      };
+    });
+    showToast(shouldClose ? `ปิดวันหยุด: วันขาย${dayName}` : `เปิดวันขาย${dayName}แล้ว`);
+  };
+
+  const getSaleDayInfo = (dayIndex: number): SaleDayInfo => {
+    const { dayIndex: normalized, prevDayIndex, prevBShiftId, currAShiftId } = getSaleDayShiftIds(dayIndex);
+    const prevBShift = SHIFTS_14.find((s) => s.id === prevBShiftId) || SHIFTS_14[1];
+    const currAShift = SHIFTS_14.find((s) => s.id === currAShiftId) || SHIFTS_14[2];
+    const isPrevBClosed = !!state.closedShifts?.[prevBShiftId];
+    const isCurrAClosed = !!state.closedShifts?.[currAShiftId];
+    const isSaleDayClosed = isPrevBClosed && isCurrAClosed;
+    const dayDeducts =
+      state.deductionsByDay?.[normalized] || (normalized === 1 ? state.deductions : {}) || {};
+
+    const rows: SaleDayRow[] = state.products.map((prod) => {
+      const prevBKg = isPrevBClosed ? 0 : state.shiftProduction[prevBShiftId]?.[prod] || 0;
+      const currAKg = isCurrAClosed ? 0 : state.shiftProduction[currAShiftId]?.[prod] || 0;
+      const sourceKg = prevBKg + currAKg;
+      const prodChannels = dayDeducts[prod] || {};
+      const deductedKg = isSaleDayClosed
+        ? 0
+        : state.channels.reduce((s, ch) => s + (prodChannels[ch] || 0), 0);
+      const baseProd = normalizeProductBaseName(prod);
+      const reservedKg = state.reservations
+        .filter(
+          (r) =>
+            r.status !== 'ยกเลิก' &&
+            normalizeProductBaseName(r.product) === baseProd &&
+            (r.shiftId === prevBShiftId || r.shiftId === currAShiftId || (!r.shiftId && normalized === 1))
+        )
+        .reduce((s, r) => s + r.kg, 0);
+      const signedRemainingKg = sourceKg - deductedKg - reservedKg;
+      return {
+        product: prod,
+        sourceKg,
+        deductedKg,
+        reservedKg,
+        remainingKg: Math.max(0, signedRemainingKg),
+        signedRemainingKg,
+      };
+    });
+
+    return {
+      dayIndex: normalized,
+      prevDayIndex,
+      prevBShift,
+      currAShift,
+      isPrevBClosed,
+      isCurrAClosed,
+      isSaleDayClosed,
+      rows,
+    };
+  };
+
+  const setDeductMode = (mode: 'day' | 'shift') => {
+    setState((prev) => {
+      void syncWorkspacePatch({ deductionMode: mode });
+      return { ...prev, deductionMode: mode };
+    });
+  };
+
+  const updateDeduction = (
+    product: string,
+    channel: string,
+    kg: number,
+    shift?: ShiftCode,
+    dayIndex = 1
+  ) => {
+    const cleanKg = Math.max(0, Math.round(kg || 0));
+    setState((prev) => {
+      const currentDayMap = prev.deductionsByDay?.[dayIndex] || {};
+      if (dayIndex === 1 && prev.deductionMode === 'shift' && shift) {
+        const nextByShift = {
+          ...prev.deductionsByShift,
+          [shift]: {
+            ...prev.deductionsByShift[shift],
+            [product]: {
+              ...(prev.deductionsByShift[shift][product] || {}),
+              [channel]: cleanKg,
+            },
+          },
+        };
+        const sumChannel =
+          (nextByShift.A[product]?.[channel] || 0) + (nextByShift.B[product]?.[channel] || 0);
+        const nextDayProduct = {
+          ...(currentDayMap[product] || prev.deductions[product] || {}),
+          [channel]: sumChannel,
+        };
+        const nextDeducts = { ...prev.deductions, [product]: nextDayProduct };
+        const nextDedByDay = {
+          ...(prev.deductionsByDay || {}),
+          [dayIndex]: { ...currentDayMap, [product]: nextDayProduct },
+        };
+        void syncWorkspacePatch({
+          deductionsByShift: nextByShift,
+          deductions: nextDeducts,
+          deductionsByDay: nextDedByDay,
+        });
+        return {
+          ...prev,
+          deductionsByShift: nextByShift,
+          deductions: nextDeducts,
+          deductionsByDay: nextDedByDay,
+        };
+      }
+
+      const baseDayProd =
+        currentDayMap[product] || (dayIndex === 1 ? prev.deductions[product] : {}) || {};
+      const nextDayProd = { ...baseDayProd, [channel]: cleanKg };
+      const nextDeducts =
+        dayIndex === 1 ? { ...prev.deductions, [product]: nextDayProd } : prev.deductions;
+      const nextDedByDay = {
+        ...(prev.deductionsByDay || {}),
+        [dayIndex]: { ...currentDayMap, [product]: nextDayProd },
+      };
+      void syncWorkspacePatch({
+        deductions: nextDeducts,
+        deductionsByDay: nextDedByDay,
+      });
+      return {
+        ...prev,
+        deductions: nextDeducts,
+        deductionsByDay: nextDedByDay,
+      };
+    });
+  };
+
+  const updateAnnouncedPrice = (product: string, price: number) => {
+    setState((prev) => {
+      const nextPrices = {
+        ...prev.announcedPrices,
+        [product]: Math.max(0, Math.round(price || 0)),
+      };
+      void syncWorkspacePatch({ announcedPrices: nextPrices });
+      return { ...prev, announcedPrices: nextPrices };
+    });
+  };
+
+  const updateSpecialPriceNote = (note: string) => {
+    const cleanNote = note.slice(0, 300);
+    setState((prev) => {
+      void syncWorkspacePatch({ specialPriceNote: cleanNote });
+      return { ...prev, specialPriceNote: cleanNote };
+    });
+  };
+
+  const addReservation = (item: Omit<ReservationItem, 'id' | 'createdAt' | 'status'>) => {
+    const nowTime = formatNowTime();
+    const newItem: ReservationItem = {
+      ...item,
+      id: makeDocId('res'),
+      status: 'จอง',
+      paid: !!item.paid,
+      paidAt: item.paid ? nowTime : undefined,
+      createdAt: nowTime,
+    };
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `${item.customer} จอง ${item.product} ${item.kg} กก. (${item.shiftLabel} @${item.price} บ.)`,
+    };
+    setState((prev) => ({
+      ...prev,
+      reservations: [newItem, ...prev.reservations],
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+    if (user && workspaceId && workspaceOwnerId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      batch.set(doc(db, resPath, newItem.id), {
+        ...buildReservationDocPayload(newItem, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+    showToast('จองสำเร็จ');
+  };
+
+  const addMultiItemReservations = ({
+    customer,
+    shiftId,
+    shiftLabel,
+    shiftCode,
+    items,
+    paid = false,
+  }: {
+    customer: string;
+    shiftId: string;
+    shiftLabel: string;
+    shiftCode: ShiftCode;
+    items: { product: string; kg: number; price: number }[];
+    paid?: boolean;
+  }) => {
+    const cleanItems = items.filter((it) => it.kg > 0);
+    if (cleanItems.length === 0) return;
+    const nowTime = formatNowTime();
+    const newItems: ReservationItem[] = cleanItems.map((it) => ({
+      id: makeDocId('res'),
+      customer,
+      shiftId,
+      shiftLabel,
+      shiftCode,
+      product: it.product,
+      kg: Math.round(it.kg),
+      price: Math.round(it.price),
+      status: 'จอง',
+      paid,
+      paidAt: paid ? nowTime : undefined,
+      createdAt: nowTime,
+    }));
+    const summaryDesc = newItems.map((i) => `${i.product} ${i.kg}`).join(' + ');
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `${customer} จอง ${summaryDesc} กก. (${shiftLabel})`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: [...newItems, ...prev.reservations],
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      newItems.forEach((item) => {
+        batch.set(doc(db, resPath, item.id), {
+          ...buildReservationDocPayload(item, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+    showToast(`บันทึกการจอง ${newItems.length} รายการแล้ว`);
+  };
+
+  const updateReservationDetails = (id: string, kg: number, price: number) => {
+    const cleanKg = Math.max(1, Math.round(kg || 0));
+    const cleanPrice = Math.max(0, Math.round(price || 0));
+    const target = state.reservations.find((r) => r.id === id);
+    if (!target) return;
+
+    const note = `แก้ไข${target.product} จาก ${target.kg} กก. (@${target.price} บ.) → ${cleanKg} กก. (@${cleanPrice} บ.)`;
+    const nextStatus: ReservationStatus = target.status === 'คอนเฟิร์ม' ? 'จอง' : target.status;
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `${target.customer}: ${note}`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: prev.reservations.map((r) =>
+        r.id === id
+          ? { ...r, kg: cleanKg, price: cleanPrice, changedNote: note, status: nextStatus }
+          : r
+      ),
+      customerConfirmState:
+        prev.customerConfirmState.customerName === target.customer
+          ? {
+              ...prev.customerConfirmState,
+              hasUnreadChange: true,
+              changeMessage: note,
+            }
+          : prev.customerConfirmState,
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/reservations/${id}`;
+      void updateDoc(doc(db, docPath), {
+        kg: cleanKg,
+        price: cleanPrice,
+        changedNote: note.slice(0, 240),
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      void writeAuditLogCloud(logEntry);
+    }
+    showToast('แก้ไขยอดจองแล้ว');
+  };
+
+  const toggleReservationPaid = (id: string) => {
+    const target = state.reservations.find((r) => r.id === id);
+    if (!target) return;
+    const nextPaid = !target.paid;
+    const nextPaidAt = nextPaid ? formatNowTime() : '';
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: nextPaid
+        ? `รับเงินแล้ว: ${target.customer} (${target.product} ${target.kg} กก.)`
+        : `ยกเลิกสถานะจ่ายเงิน: ${target.customer} (${target.product})`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: prev.reservations.map((r) =>
+        r.id === id ? { ...r, paid: nextPaid, paidAt: nextPaidAt || undefined } : r
+      ),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/reservations/${id}`;
+      void updateDoc(doc(db, docPath), {
+        paid: nextPaid,
+        paidAt: nextPaidAt,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      void writeAuditLogCloud(logEntry);
+    }
+    showToast(nextPaid ? 'บันทึกการรับเงินแล้ว' : 'เปลี่ยนเป็นยังไม่ชำระ');
+  };
+
+  const computeWeeklyDistribution = (
+    product: string,
+    rawTotalKg: number,
+    strategy: WeeklyAllocationStrategy
+  ): Record<string, number> => {
+    const totalKg = Math.max(0, Math.round(rawTotalKg || 0));
+    const result: Record<string, number> = {};
+    SHIFTS_14.forEach((s) => {
+      result[s.id] = 0;
+    });
+    if (totalKg <= 0) return result;
+
+    const openShifts = SHIFTS_14.filter((s) => !state.closedShifts?.[s.id]);
+    if (openShifts.length === 0) return result;
+
+    if (strategy === 'even-14' || strategy === 'even-A' || strategy === 'even-B') {
+      const targetShifts =
+        strategy === 'even-A'
+          ? openShifts.filter((s) => s.shift === 'A')
+          : strategy === 'even-B'
+            ? openShifts.filter((s) => s.shift === 'B')
+            : openShifts;
+      if (targetShifts.length === 0) return result;
+      const base = Math.floor(totalKg / targetShifts.length);
+      let rem = totalKg - base * targetShifts.length;
+      targetShifts.forEach((s) => {
+        result[s.id] = base + (rem > 0 ? 1 : 0);
+        if (rem > 0) rem -= 1;
+      });
+      return result;
+    }
+
+    const baseProd = normalizeProductBaseName(product);
+    const availablePerShift: Record<string, number> = {};
+    let totalAvail = 0;
+
+    openShifts.forEach((s) => {
+      const prodKg = state.shiftProduction[s.id]?.[product] ?? state.shiftProduction[s.id]?.[baseProd] ?? 0;
+      const alreadyReserved = state.reservations
+        .filter(
+          (r) =>
+            r.status !== 'ยกเลิก' &&
+            r.shiftId === s.id &&
+            normalizeProductBaseName(r.product) === baseProd
+        )
+        .reduce((acc, r) => acc + r.kg, 0);
+      const avail = Math.max(0, prodKg - alreadyReserved);
+      availablePerShift[s.id] = avail;
+      totalAvail += avail;
+    });
+
+    if (totalAvail > 0) {
+      const toFillFromCapacity = Math.min(totalKg, totalAvail);
+      let allocated = 0;
+      openShifts.forEach((s) => {
+        const share = Math.floor((toFillFromCapacity * availablePerShift[s.id]) / totalAvail);
+        result[s.id] = share;
+        allocated += share;
+      });
+      let capRem = toFillFromCapacity - allocated;
+      for (const s of openShifts) {
+        if (capRem <= 0) break;
+        if (result[s.id] < availablePerShift[s.id]) {
+          result[s.id] += 1;
+          capRem -= 1;
+        }
+      }
+      const overflow = totalKg - toFillFromCapacity;
+      if (overflow > 0) {
+        const extraBase = Math.floor(overflow / openShifts.length);
+        let extraRem = overflow - extraBase * openShifts.length;
+        openShifts.forEach((s) => {
+          result[s.id] += extraBase + (extraRem > 0 ? 1 : 0);
+          if (extraRem > 0) extraRem -= 1;
+        });
+      }
+      return result;
+    }
+
+    const base = Math.floor(totalKg / openShifts.length);
+    let rem = totalKg - base * openShifts.length;
+    openShifts.forEach((s) => {
+      result[s.id] = base + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem -= 1;
+    });
+    return result;
+  };
+
+  const addWeeklyBulkReservation = ({
+    customer,
+    product,
+    price,
+    allocations,
+    batchLabel,
+  }: {
+    customer: string;
+    product: string;
+    price: number;
+    allocations: Record<string, number>;
+    batchLabel: string;
+  }) => {
+    const batchId = makeDocId('batch');
+    const createdAt = formatNowTime();
+    const newItems: ReservationItem[] = [];
+    let grandKg = 0;
+
+    SHIFTS_14.forEach((shiftDef) => {
+      const kg = Math.round(allocations[shiftDef.id] || 0);
+      if (kg > 0) {
+        grandKg += kg;
+        newItems.push({
+          id: `${batchId}-${shiftDef.id}`,
+          customer,
+          shiftLabel: shiftDef.shortLabel,
+          shiftId: shiftDef.id,
+          shiftCode: shiftDef.shift,
+          product,
+          kg,
+          price,
+          status: 'จอง',
+          paid: false,
+          createdAt,
+          batchId,
+          batchLabel,
+        });
+      }
+    });
+
+    if (newItems.length === 0) return;
+
+    const logEntry = {
+      id: makeDocId('log'),
+      time: createdAt,
+      message: `${customer} สั่งเหมาสัปดาห์ ${product} ${grandKg.toLocaleString()} กก. (กระจายลง ${newItems.length} กะ @${price} บ.)`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: [...newItems, ...prev.reservations],
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      newItems.forEach((item) => {
+        batch.set(doc(db, resPath, item.id), {
+          ...buildReservationDocPayload(item, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+
+    showToast(`กระจายยอด ${grandKg.toLocaleString()} กก. ลง ${newItems.length} กะแล้ว`);
+  };
+
+  const setReservationStatus = (id: string, status: ReservationStatus) => {
+    const target = state.reservations.find((r) => r.id === id);
+    if (!target || target.status === status) return;
+    const logMsg =
+      status === 'ยกเลิก'
+        ? `ยกเลิกจอง ${target.customer} คืนยอด ${target.product} ${target.kg} กก.`
+        : `${target.customer} คอนเฟิร์ม ${target.product} ${target.kg} กก. (@${target.price} บ.)`;
+    const logEntry = { id: makeDocId('log'), time: formatNowTime(), message: logMsg };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: prev.reservations.map((r) => (r.id === id ? { ...r, status } : r)),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/reservations/${id}`;
+      void updateDoc(doc(db, docPath), {
+        status,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      void writeAuditLogCloud(logEntry);
+    }
+    showToast(status === 'ยกเลิก' ? 'คืนยอดเข้าสต็อกแล้ว' : 'คอนเฟิร์มยอดแล้ว');
+  };
+
+  const setBatchReservationStatus = (batchId: string, status: ReservationStatus) => {
+    const batchItems = state.reservations.filter((r) => r.batchId === batchId);
+    if (batchItems.length === 0) return;
+    const first = batchItems[0];
+    const totalKg = batchItems.reduce((s, r) => s + r.kg, 0);
+    const logMsg =
+      status === 'ยกเลิก'
+        ? `ยกเลิกออเดอร์เหมา ${first.customer} คืนยอด ${first.product} ${totalKg.toLocaleString()} กก.`
+        : `${first.customer} คอนเฟิร์มออเดอร์เหมา ${first.product} ${totalKg.toLocaleString()} กก.`;
+    const logEntry = { id: makeDocId('log'), time: formatNowTime(), message: logMsg };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: prev.reservations.map((r) =>
+        r.batchId === batchId ? { ...r, status } : r
+      ),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      batchItems.forEach((item) => {
+        batch.update(doc(db, resPath, item.id), {
+          status,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      if (workspaceOwnerId) {
+        batch.set(doc(db, logPath, logEntry.id), {
+          ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+        });
+      }
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.UPDATE, resPath));
+    }
+    showToast(status === 'ยกเลิก' ? 'คืนยอดทั้งสัปดาห์แล้ว' : 'คอนเฟิร์มทั้งสัปดาห์แล้ว');
+  };
+
+  const addPendingOrder = ({
+    customer,
+    orderType,
+    priority,
+    paidDeposit,
+    items,
+    note,
+  }: {
+    customer: string;
+    orderType: PendingOrderType;
+    priority: PendingOrderPriority;
+    paidDeposit: boolean;
+    items: PendingOrderItem[];
+    note?: string;
+  }) => {
+    const cleanItems = items
+      .map((it) => ({
+        product: it.product,
+        kg: Math.max(0, Math.round(Number(it.kg) || 0)),
+        price: Math.max(0, Number(it.price) || state.announcedPrices[it.product] || 60),
+        ...(typeof it.dayIndex === 'number'
+          ? { dayIndex: ((Math.round(it.dayIndex) % 7) + 7) % 7 }
+          : {}),
+        ...(it.shiftCode === 'A' || it.shiftCode === 'B' ? { shiftCode: it.shiftCode } : {}),
+      }))
+      .filter((it) => it.kg > 0);
+
+    if (cleanItems.length === 0) {
+      showToast('กรุณาระบุน้ำหนักสินค้าอย่างน้อย 1 รายการ');
+      return;
+    }
+
+    const cleanCustomer = customer.trim() || 'ลูกค้าใหม่';
+    const createdAt = formatNowTime();
+    const totalKg = cleanItems.reduce((s, it) => s + it.kg, 0);
+    const newOrder: PendingOrder = {
+      id: makeDocId('po'),
+      customer: cleanCustomer,
+      orderType,
+      priority,
+      paidDeposit,
+      items: cleanItems,
+      ...(note?.trim() ? { note: note.trim() } : {}),
+      status: 'pending',
+      createdAt,
+    };
+
+    const logEntry = {
+      id: makeDocId('log'),
+      time: createdAt,
+      message: `รับออเดอร์รอลงยอด: ${cleanCustomer} (${orderType === 'lump' ? 'สั่งเป็นก้อน' : 'ย่อยรายวัน'}) ${totalKg.toLocaleString()} กก.`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      pendingOrders: [newOrder, ...(prev.pendingOrders || [])],
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const poPath = `workspaces/${workspaceId}/pendingOrders`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      batch.set(doc(db, poPath, newOrder.id), {
+        ...buildPendingOrderDocPayload(newOrder, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, poPath));
+    }
+
+    showToast('บันทึกเข้าคิวรอลงยอดแล้ว');
+  };
+
+  const togglePendingOrderDeposit = (id: string) => {
+    const target = (state.pendingOrders || []).find((o) => o.id === id);
+    if (!target || target.status !== 'pending') return;
+    const nextPaidDeposit = !target.paidDeposit;
+
+    setState((prev) => ({
+      ...prev,
+      pendingOrders: (prev.pendingOrders || []).map((o) =>
+        o.id === id ? { ...o, paidDeposit: nextPaidDeposit } : o
+      ),
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/pendingOrders/${id}`;
+      void updateDoc(doc(db, docPath), {
+        paidDeposit: nextPaidDeposit,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+    }
+    showToast(nextPaidDeposit ? 'ทำเครื่องหมายโอนมัดจำแล้ว' : 'นำสถานะมัดจำออกแล้ว');
+  };
+
+  const setPendingOrderPriority = (id: string, priority: PendingOrderPriority) => {
+    const target = (state.pendingOrders || []).find((o) => o.id === id);
+    if (!target || target.status !== 'pending' || target.priority === priority) return;
+
+    setState((prev) => ({
+      ...prev,
+      pendingOrders: (prev.pendingOrders || []).map((o) =>
+        o.id === id ? { ...o, priority } : o
+      ),
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/pendingOrders/${id}`;
+      void updateDoc(doc(db, docPath), {
+        priority,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+    }
+    showToast(
+      priority === 'urgent'
+        ? 'ตั้งความสำคัญเป็น: ด่วน / VIP'
+        : priority === 'flexible'
+          ? 'ตั้งความสำคัญเป็น: รอได้'
+          : 'ตั้งความสำคัญเป็น: ปกติ'
+    );
+  };
+
+  const cancelPendingOrder = (id: string) => {
+    const target = (state.pendingOrders || []).find((o) => o.id === id);
+    if (!target || target.status !== 'pending') return;
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `ยกเลิกออเดอร์รอลงยอด: ${target.customer}`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      pendingOrders: (prev.pendingOrders || []).map((o) =>
+        o.id === id ? { ...o, status: 'cancelled' as PendingOrderStatus } : o
+      ),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/pendingOrders/${id}`;
+      void updateDoc(doc(db, docPath), {
+        status: 'cancelled',
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      void writeAuditLogCloud(logEntry);
+    }
+    showToast('ยกเลิกออเดอร์ในคิวแล้ว');
+  };
+
+  const deletePendingOrder = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      pendingOrders: (prev.pendingOrders || []).filter((o) => o.id !== id),
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/pendingOrders/${id}`;
+      void deleteDoc(doc(db, docPath)).catch((err) =>
+        handleFirestoreError(err, OperationType.DELETE, docPath)
+      );
+    }
+    showToast('ลบรายการออกจากคิวแล้ว');
+  };
+
+  const markPendingOrderScheduled = (id: string) => {
+    const target = (state.pendingOrders || []).find((o) => o.id === id);
+    if (!target || target.status !== 'pending') return;
+    const scheduledAt = formatNowTime();
+
+    setState((prev) => ({
+      ...prev,
+      pendingOrders: (prev.pendingOrders || []).map((o) =>
+        o.id === id
+          ? { ...o, status: 'scheduled' as PendingOrderStatus, scheduledAt }
+          : o
+      ),
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/pendingOrders/${id}`;
+      void updateDoc(doc(db, docPath), {
+        status: 'scheduled',
+        scheduledAtLabel: scheduledAt,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+    }
+  };
+
+  const commitPendingOrderToSchedule = (
+    id: string,
+    strategy: WeeklyAllocationStrategy = 'capacity'
+  ): boolean => {
+    const target = (state.pendingOrders || []).find((o) => o.id === id);
+    if (!target || target.status !== 'pending' || target.items.length === 0) return false;
+
+    const nowTime = formatNowTime();
+    const newReservations: ReservationItem[] = [];
+
+    if (target.orderType === 'daily') {
+      for (const it of target.items) {
+        const dIdx = typeof it.dayIndex === 'number' ? ((it.dayIndex % 7) + 7) % 7 : 1;
+        const sCode: ShiftCode = it.shiftCode === 'A' ? 'A' : 'B';
+        const info = getSaleDayInfo(dIdx);
+        const shiftDef = sCode === 'B' ? info.prevBShift : info.currAShift;
+        if (state.closedShifts?.[shiftDef.id]) {
+          showToast(`ไม่สามารถลงยอดได้ เพราะ ${shiftDef.shortLabel} ปิดวันหยุดอยู่`);
+          return false;
+        }
+        newReservations.push({
+          id: makeDocId('res'),
+          customer: target.customer,
+          shiftLabel: shiftDef.shortLabel,
+          shiftId: shiftDef.id,
+          shiftCode: shiftDef.shift,
+          product: it.product,
+          kg: it.kg,
+          price: it.price,
+          status: 'จอง',
+          paid: target.paidDeposit,
+          ...(target.paidDeposit ? { paidAt: nowTime } : {}),
+          ...(target.note ? { changedNote: `จากคิวรอลงยอด: ${target.note}` } : {}),
+          createdAt: nowTime,
+        });
+      }
+    } else {
+      for (const it of target.items) {
+        const alloc = computeWeeklyDistribution(it.product, it.kg, strategy);
+        const batchId = makeDocId('batch');
+        const batchLabel = `${it.kg >= 1000 ? `${(it.kg / 1000).toFixed(2)} ตัน` : `${it.kg.toLocaleString()} กก.`} • จากคิวสั่งเป็นก้อน`;
+        let itemCount = 0;
+
+        SHIFTS_14.forEach((shiftDef) => {
+          const kg = Math.round(alloc[shiftDef.id] || 0);
+          if (kg > 0) {
+            itemCount += 1;
+            newReservations.push({
+              id: `${batchId}-${shiftDef.id}`,
+              customer: target.customer,
+              shiftLabel: shiftDef.shortLabel,
+              shiftId: shiftDef.id,
+              shiftCode: shiftDef.shift,
+              product: it.product,
+              kg,
+              price: it.price,
+              status: 'จอง',
+              paid: target.paidDeposit,
+              ...(target.paidDeposit ? { paidAt: nowTime } : {}),
+              createdAt: nowTime,
+              batchId,
+              batchLabel,
+            });
+          }
+        });
+
+        if (itemCount === 0) {
+          showToast('ไม่สามารถลงยอดได้ เพราะทุกกะถูกปิดวันหยุดอยู่');
+          return false;
+        }
+      }
+    }
+
+    if (newReservations.length === 0) return false;
+
+    const totalKg = target.items.reduce((s, it) => s + it.kg, 0);
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `ลงยอดเข้าตาราง: ${target.customer} (${target.orderType === 'lump' ? 'สั่งเป็นก้อน' : 'ย่อยรายวัน'}) ${totalKg.toLocaleString()} กก. → ${newReservations.length} รายการจอง`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: [...newReservations, ...prev.reservations],
+      pendingOrders: (prev.pendingOrders || []).map((o) =>
+        o.id === id
+          ? { ...o, status: 'scheduled' as PendingOrderStatus, scheduledAt: nowTime }
+          : o
+      ),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const poRef = doc(db, `workspaces/${workspaceId}/pendingOrders/${id}`);
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      newReservations.forEach((res) => {
+        batch.set(doc(db, resPath, res.id), {
+          ...buildReservationDocPayload(res, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.update(poRef, {
+        status: 'scheduled',
+        scheduledAtLabel: nowTime,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+
+    showToast(`ลงยอด ${target.customer} (${totalKg.toLocaleString()} กก.) เข้าตารางแล้ว`);
+    return true;
+  };
+
+  const transferStock = (fromShiftId: string, toShiftId: string, product: string, kg: number): boolean => {
+    if (fromShiftId === toShiftId || kg <= 0) return false;
+    if (state.closedShifts?.[fromShiftId] || state.closedShifts?.[toShiftId]) {
+      showToast('ไม่สามารถย้ายเข้า/ออกจากกะที่ปิดหยุดได้');
+      return false;
+    }
+    const fromShift = SHIFTS_14.find((s) => s.id === fromShiftId);
+    const toShift = SHIFTS_14.find((s) => s.id === toShiftId);
+    const available = state.shiftProduction[fromShiftId]?.[product] || 0;
+    const moveKg = Math.min(available, Math.round(kg));
+    if (moveKg <= 0) return false;
+
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `ย้าย${product} ${moveKg} กก. จาก ${fromShift?.shortLabel || fromShiftId} → ${toShift?.shortLabel || toShiftId}`,
+    };
+
+    setState((prev) => {
+      const nextProd = { ...prev.shiftProduction };
+      nextProd[fromShiftId] = {
+        ...(nextProd[fromShiftId] || {}),
+        [product]: Math.max(0, (nextProd[fromShiftId]?.[product] || 0) - moveKg),
+      };
+      nextProd[toShiftId] = {
+        ...(nextProd[toShiftId] || {}),
+        [product]: (nextProd[toShiftId]?.[product] || 0) + moveKg,
+      };
+      void syncWorkspacePatch({ shiftProduction: nextProd });
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...prev,
+        shiftProduction: nextProd,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      };
+    });
+    showToast('ย้ายยอดสำเร็จ');
+    return true;
+  };
+
+  const submitApproval = (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>) => {
+    const nowTime = formatNowTime();
+    const nextReq: ApprovalRequest = {
+      ...req,
+      id: makeDocId('app'),
+      status: 'รออนุมัติ',
+      createdAt: nowTime,
+    };
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `ส่งขออนุมัติยืนราคา ${req.customer} (${req.product} @${req.requestedPrice} บ.)`,
+    };
+    setState((prev) => ({
+      ...prev,
+      approvals: [nextReq, ...prev.approvals],
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const appPath = `workspaces/${workspaceId}/approvals`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      batch.set(doc(db, appPath, nextReq.id), {
+        ...buildApprovalDocPayload(nextReq, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, appPath));
+    }
+    showToast('ส่งคำขออนุมัติแล้ว');
+  };
+
+  const updateApprovalStatus = (id: string, status: 'อนุมัติแล้ว' | 'ไม่อนุมัติ') => {
+    const target = state.approvals.find((a) => a.id === id);
+    if (!target || target.status === status) return;
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `${status === 'อนุมัติแล้ว' ? 'อนุมัติ' : 'ไม่อนุมัติ'}ยืนราคา ${target.customer} (${target.product} @${target.requestedPrice} บ.)`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      approvals: prev.approvals.map((a) => (a.id === id ? { ...a, status } : a)),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/approvals/${id}`;
+      void updateDoc(doc(db, docPath), {
+        status,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      void writeAuditLogCloud(logEntry);
+    }
+    showToast(status === 'อนุมัติแล้ว' ? 'อนุมัติคำขอแล้ว' : 'ปฏิเสธคำขอแล้ว');
+  };
+
+  const setWeekStartDate = (isoDate: string) => {
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(isoDate)) return;
+    setState((prev) => {
+      void syncWorkspacePatch({ weekStartDate: isoDate });
+      return { ...prev, weekStartDate: isoDate };
+    });
+    showToast(`เปลี่ยนสัปดาห์ขายเป็น ${formatThaiWeekRange(isoDate)}`);
+  };
+
+  const addSurplusLot = (lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'>) => {
+    const baseKey = normalizeProductBaseName(lot.product);
+    const announced = state.announcedPrices[baseKey] || state.announcedPrices[lot.product] || 60;
+    const nextLot: SurplusLot = {
+      ...lot,
+      id: makeDocId('lot'),
+      soldKg: 0,
+      announcedPrice: announced,
+    };
+    setState((prev) => ({
+      ...prev,
+      surplusLots: [nextLot, ...prev.surplusLots],
+    }));
+    if (user && workspaceId && workspaceOwnerId) {
+      const path = `workspaces/${workspaceId}/surplusLots`;
+      void setDoc(doc(db, path, nextLot.id), {
+        ...buildSurplusLotDocPayload(nextLot, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `${path}/${nextLot.id}`));
+    }
+    showToast('เพิ่มของเหลือแล้ว');
+  };
+
+  const importSaleDaySurplus = (dayIndex: number): number => {
+    const info = getSaleDayInfo(dayIndex);
+    const positiveRows = info.rows.filter((r) => r.remainingKg > 0);
+    if (positiveRows.length === 0) {
+      showToast('ไม่มียอดเหลือในวันขายนี้');
+      return 0;
+    }
+    const dayTag = DAYS_SHORT[info.dayIndex].replace('.', '');
+    const newLots: SurplusLot[] = positiveRows.map((row) => ({
+      id: makeDocId('lot'),
+      product: row.product === 'อก' ? 'อกไก่' : row.product === 'โครง' ? 'โครงไก่' : row.product,
+      lotCode: `S-${dayTag}-${String(new Date().getDate()).padStart(2, '0')}`,
+      ageDays: 0,
+      condition: 'ดี',
+      remainingKg: row.remainingKg,
+      soldKg: 0,
+      announcedPrice: state.announcedPrices[row.product] || 60,
+    }));
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `โอนยอดเหลือวันขาย${DAYS_FULL[info.dayIndex]} (${newLots.length} รายการ) เข้าขายของเหลือรายวัน`,
+    };
+    setState((prev) => ({
+      ...prev,
+      surplusLots: [...newLots, ...prev.surplusLots],
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+    if (user && workspaceId && workspaceOwnerId) {
+      const path = `workspaces/${workspaceId}/surplusLots`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      newLots.forEach((lot) => {
+        batch.set(doc(db, path, lot.id), {
+          ...buildSurplusLotDocPayload(lot, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, path));
+    }
+    showToast(`โอนของเหลือ ${newLots.length} รายการเรียบร้อย`);
+    return newLots.length;
+  };
+
+  const addSurplusBid = (bid: Omit<SurplusBid, 'id'>) => {
+    const nextBid: SurplusBid = {
+      ...bid,
+      id: makeDocId('bid'),
+      tag: bid.isBundle ? 'ต้องรับทั้งชุด' : bid.tag,
+    };
+    setState((prev) => ({
+      ...prev,
+      surplusBids: [nextBid, ...prev.surplusBids],
+    }));
+    if (user && workspaceId && workspaceOwnerId) {
+      const path = `workspaces/${workspaceId}/surplusBids`;
+      void setDoc(doc(db, path, nextBid.id), {
+        ...buildSurplusBidDocPayload(nextBid, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `${path}/${nextBid.id}`));
+    }
+    showToast('คำนวณแผนใหม่แล้ว');
+  };
+
+  const removeSurplusBid = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      surplusBids: prev.surplusBids.filter((b) => b.id !== id),
+    }));
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/surplusBids/${id}`;
+      void deleteDoc(doc(db, docPath)).catch((err) =>
+        handleFirestoreError(err, OperationType.DELETE, docPath)
+      );
+    }
+    showToast('ลบข้อเสนอแล้ว');
+  };
+
+  const optimalSurplusPlan = useMemo(
+    () => computeOptimalSurplusPlan(state.surplusLots, state.surplusBids, state.discountRules),
+    [state.surplusLots, state.surplusBids, state.discountRules]
+  );
+
+  const executeRecommendedPlan = () => {
+    const plan = optimalSurplusPlan;
+    if (plan.selectedBids.length === 0) {
+      showToast('เก็บสินค้าทั้งหมดไว้ขายพรุ่งนี้ตามแผน');
+      return;
+    }
+    const nextLots = state.surplusLots.map((lot) => ({ ...lot }));
+    const changedLotIds = new Set<string>();
+    plan.selectedBids.forEach((bid) => {
+      bid.items.forEach((item) => {
+        let toDeduct = item.kg;
+        for (const lot of nextLots) {
+          if (lot.product === item.product && lot.remainingKg > 0 && toDeduct > 0) {
+            const take = Math.min(lot.remainingKg, toDeduct);
+            lot.remainingKg -= take;
+            lot.soldKg += take;
+            toDeduct -= take;
+            changedLotIds.add(lot.id);
+          }
+        }
+      });
+    });
+    const usedBidIds = new Set(plan.selectedBids.map((b) => b.id));
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `ขายของเหลือตามแผนแนะนำ มูลค่ารับเงินสด ${plan.cashToday.toLocaleString()} บ.`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      surplusLots: nextLots,
+      surplusBids: prev.surplusBids.filter((b) => !usedBidIds.has(b.id)),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const lotsPath = `workspaces/${workspaceId}/surplusLots`;
+      const bidsPath = `workspaces/${workspaceId}/surplusBids`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      nextLots.forEach((lot) => {
+        if (changedLotIds.has(lot.id)) {
+          batch.update(doc(db, lotsPath, lot.id), {
+            remainingKg: lot.remainingKg,
+            soldKg: lot.soldKg,
+            condition: lot.condition,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      usedBidIds.forEach((bidId) => {
+        batch.delete(doc(db, bidsPath, bidId));
+      });
+      if (workspaceOwnerId) {
+        batch.set(doc(db, logPath, logEntry.id), {
+          ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+        });
+      }
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, lotsPath));
+    }
+    showToast('บันทึกขายตามแผนแล้ว!');
+  };
+
+  const confirmCustomerOrder = (customerName?: string, reservationIds?: string[]) => {
+    const targetName = customerName || selectedConfirmCustomer || state.customerConfirmState.customerName;
+    const nowTime = formatNowTime();
+    const targetIds = reservationIds
+      ? new Set(reservationIds)
+      : new Set(
+          state.reservations
+            .filter((r) => r.customer === targetName && r.status === 'จอง')
+            .map((r) => r.id)
+        );
+    const nextConfirmState = {
+      customerName: targetName,
+      hasUnreadChange: false,
+      confirmedAt: `วันนี้ เวลา ${nowTime} (บันทึกลงระบบแล้ว)`,
+      changeMessage: '',
+    };
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `${targetName} กดยืนยันยอดสั่งซื้อผ่านลิงก์แล้ว`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: prev.reservations.map((r) =>
+        targetIds.has(r.id) ? { ...r, status: 'คอนเฟิร์ม' } : r
+      ),
+      customerConfirmState: nextConfirmState,
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const wsRef = doc(db, `workspaces/${workspaceId}`);
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      batch.update(wsRef, {
+        customerConfirmState: nextConfirmState,
+        updatedAt: serverTimestamp(),
+      });
+      targetIds.forEach((resId) => {
+        const resItem = state.reservations.find((r) => r.id === resId);
+        if (resItem && resItem.status !== 'ยกเลิก') {
+          batch.update(doc(db, resPath, resId), {
+            status: 'คอนเฟิร์ม',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      if (workspaceOwnerId) {
+        batch.set(doc(db, logPath, logEntry.id), {
+          ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+        });
+      }
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+    showToast('ยืนยันยอดเรียบร้อยแล้ว');
+  };
+
+  const addProduct = (rawName: string): boolean => {
+    const name = rawName.trim().slice(0, 80);
+    if (!name || state.products.includes(name) || state.products.length >= 30) return false;
+    setState((prev) => {
+      const nextProducts = [...prev.products, name];
+      const nextPrices = { ...prev.announcedPrices, [name]: 60 };
+      const nextShiftProd = { ...prev.shiftProduction };
+      Object.keys(nextShiftProd).forEach((sid) => {
+        nextShiftProd[sid] = { ...nextShiftProd[sid], [name]: 0 };
+      });
+      const chanMap: Record<string, number> = {};
+      prev.channels.forEach((c) => {
+        chanMap[c] = 0;
+      });
+      const nextDed = { ...prev.deductions, [name]: { ...chanMap } };
+      const nextDeductsByDay = { ...(prev.deductionsByDay || {}) };
+      DAYS_FULL.forEach((_, idx) => {
+        nextDeductsByDay[idx] = {
+          ...(nextDeductsByDay[idx] || {}),
+          [name]: { ...chanMap },
+        };
+      });
+      const nextDedByShift = {
+        A: { ...prev.deductionsByShift.A, [name]: { ...chanMap } },
+        B: { ...prev.deductionsByShift.B, [name]: { ...chanMap } },
+      };
+      void syncWorkspacePatch({
+        products: nextProducts,
+        announcedPrices: nextPrices,
+        shiftProduction: nextShiftProd,
+        deductions: nextDed,
+        deductionsByDay: nextDeductsByDay,
+        deductionsByShift: nextDedByShift,
+      });
+      return {
+        ...prev,
+        products: nextProducts,
+        announcedPrices: nextPrices,
+        shiftProduction: nextShiftProd,
+        deductions: nextDed,
+        deductionsByDay: nextDeductsByDay,
+        deductionsByShift: nextDedByShift,
+      };
+    });
+    showToast('เพิ่มสินค้าแล้ว');
+    return true;
+  };
+
+  const removeProduct = (name: string) => {
+    if (state.products.length <= 1) return;
+    setState((prev) => {
+      const nextProducts = prev.products.filter((p) => p !== name);
+      void syncWorkspacePatch({ products: nextProducts });
+      return { ...prev, products: nextProducts };
+    });
+    showToast('ลบสินค้าแล้ว');
+  };
+
+  const addChannel = (rawName: string): boolean => {
+    const name = rawName.trim().slice(0, 80);
+    if (!name || state.channels.includes(name) || state.channels.length >= 20) return false;
+    setState((prev) => {
+      const nextChannels = [...prev.channels, name];
+      void syncWorkspacePatch({ channels: nextChannels });
+      return { ...prev, channels: nextChannels };
+    });
+    showToast('เพิ่มช่องหักแล้ว');
+    return true;
+  };
+
+  const removeChannel = (name: string) => {
+    if (state.channels.length <= 1) return;
+    setState((prev) => {
+      const nextChannels = prev.channels.filter((c) => c !== name);
+      void syncWorkspacePatch({ channels: nextChannels });
+      return { ...prev, channels: nextChannels };
+    });
+    showToast('ลบช่องหักแล้ว');
+  };
+
+  const updateDiscountRules = (patch: Partial<DiscountRules>) => {
+    setState((prev) => {
+      const nextRules = { ...prev.discountRules, ...patch };
+      void syncWorkspacePatch({ discountRules: nextRules });
+      return { ...prev, discountRules: nextRules };
+    });
+    showToast('บันทึกเกณฑ์แล้ว');
+  };
+
+  const updatePin = (newPin: string) => {
+    const cleaned = newPin.replace(/\D/g, '').slice(0, 4);
+    if (cleaned.length === 4) {
+      setState((prev) => {
+        void syncWorkspacePatch({ pin: cleaned });
+        return { ...prev, pin: cleaned };
+      });
+      showToast('เปลี่ยนรหัส PIN แล้ว');
+    }
+  };
+
+  const exportBackupJson = () => JSON.stringify(state, null, 2);
+
+  const restoreBackupJson = (raw: string): boolean => {
+    try {
+      const parsed = JSON.parse(raw) as AppState;
+      if (!parsed.products || !parsed.shiftProduction) return false;
+      const merged: AppState = {
+        ...INITIAL_STATE,
+        ...parsed,
+        weekStartDate: parsed.weekStartDate || getCurrentSundayIso(),
+        archivedWeeks: parsed.archivedWeeks || [],
+        closedShifts: parsed.closedShifts || {},
+        deductionsByDay: parsed.deductionsByDay || INITIAL_STATE.deductionsByDay,
+        pendingOrders: parsed.pendingOrders || [],
+      };
+      setState(merged);
+      if (user && workspaceId && workspaceOwnerId) {
+        void syncWorkspacePatch(buildWorkspaceDocPayload(merged, workspaceOwnerId));
+      }
+      showToast('กู้คืนข้อมูลสำเร็จ');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const resetDemoData = () => {
+    const emptyShiftProd = buildEmptyProduction(state.products);
+    const emptyProdCh = buildEmptyProductChannelMap(state.products, state.channels);
+    const emptyDedByDay = buildEmptyDeductionsByDay(state.products, state.channels);
+
+    const clearedState: AppState = {
+      ...INITIAL_STATE,
+      pin: state.pin,
+      weekStartDate: getCurrentSundayIso(),
+      products: state.products,
+      channels: state.channels,
+      announcedPrices: state.announcedPrices,
+      discountRules: state.discountRules,
+      shiftProduction: emptyShiftProd,
+      closedShifts: {},
+      deductions: emptyProdCh,
+      deductionsByDay: emptyDedByDay,
+      deductionsByShift: { A: emptyProdCh, B: emptyProdCh },
+    };
+
+    const resIds = state.reservations.map((r) => r.id);
+    const poIds = (state.pendingOrders || []).map((o) => o.id);
+    const lotIds = state.surplusLots.map((l) => l.id);
+    const bidIds = state.surplusBids.map((b) => b.id);
+
+    setState(clearedState);
+    setSelectedConfirmCustomer('');
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const wsRef = doc(db, `workspaces/${workspaceId}`);
+      const batch = writeBatch(db);
+      batch.update(wsRef, {
+        ...buildWorkspaceDocPayload(clearedState, workspaceOwnerId),
+        updatedAt: serverTimestamp(),
+      });
+      resIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'reservations', id)));
+      poIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'pendingOrders', id)));
+      lotIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusLots', id)));
+      bidIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusBids', id)));
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspaceId}`));
+    }
+    showToast('ล้างข้อมูลทั้งหมดเรียบร้อย พร้อมเริ่มใช้งานจริง');
+  };
+
+  // Derived metrics across the whole system (excluding closed/holiday shifts)
+  const totalWeeklyProductionKg = useMemo(() => {
+    return SHIFTS_14.reduce((sum, sh) => {
+      if (state.closedShifts?.[sh.id]) return sum;
+      const shiftMap = state.shiftProduction[sh.id] || {};
+      return sum + state.products.reduce((s, prod) => s + (shiftMap[prod] || 0), 0);
+    }, 0);
+  }, [state.shiftProduction, state.products, state.closedShifts]);
+
+  // Weekly deducted kg across ALL 7 open Sale Days (0..6)
+  const totalWeeklyDeductedKg = useMemo(() => {
+    let sum = 0;
+    for (let d = 0; d < 7; d++) {
+      const info = getSaleDayInfo(d);
+      if (!info.isSaleDayClosed) {
+        sum += info.rows.reduce((s, r) => s + r.deductedKg, 0);
+      }
+    }
+    return sum;
+  }, [
+    state.products,
+    state.channels,
+    state.closedShifts,
+    state.deductions,
+    state.deductionsByDay,
+    state.shiftProduction,
+    state.reservations,
+  ]);
+
+  const reconciliationRows = useMemo(() => {
+    const monInfo = getSaleDayInfo(1);
+    return state.products.map((prod) => {
+      const monRow = monInfo.rows.find((r) => r.product === prod);
+      const saleDaySourceKg = monRow?.sourceKg || 0;
+      const saleDayReservedKg = monRow?.reservedKg || 0;
+      const saleDayRemainingKg = monRow?.remainingKg || 0;
+
+      // Weekly deducted across all open sale days for this product
+      let weeklyDeductedProdKg = 0;
+      for (let d = 0; d < 7; d++) {
+        const dInfo = getSaleDayInfo(d);
+        if (!dInfo.isSaleDayClosed) {
+          weeklyDeductedProdKg += dInfo.rows.find((r) => r.product === prod)?.deductedKg || 0;
+        }
+      }
+
+      const baseProd = normalizeProductBaseName(prod);
+      const reservedKg = state.reservations
+        .filter((r) => r.status !== 'ยกเลิก' && normalizeProductBaseName(r.product) === baseProd)
+        .reduce((s, r) => s + r.kg, 0);
+
+      const weeklyProdKg = SHIFTS_14.reduce((s, sh) => {
+        if (state.closedShifts?.[sh.id]) return s;
+        return s + (state.shiftProduction[sh.id]?.[prod] || 0);
+      }, 0);
+
+      return {
+        product: prod,
+        saleDaySourceKg,
+        saleDayReservedKg,
+        saleDayRemainingKg,
+        sourceKg: weeklyProdKg,
+        deductedKg: weeklyDeductedProdKg,
+        reservedKg,
+        remainingKg: Math.max(0, weeklyProdKg - weeklyDeductedProdKg - reservedKg),
+      };
+    });
+  }, [
+    state.products,
+    state.shiftProduction,
+    state.closedShifts,
+    state.deductions,
+    state.deductionsByDay,
+    state.channels,
+    state.reservations,
+  ]);
+
+  // Smart prioritization ("ควรลงใครก่อน") for pending incoming orders
+  const prioritizedPendingOrders = useMemo<PrioritizedPendingOrder[]>(() => {
+    const pendingList = (state.pendingOrders || []).filter((o) => o.status === 'pending');
+    if (pendingList.length === 0) return [];
+
+    const todayIdx = new Date().getDay();
+    const saleDayInfoMap: Record<number, SaleDayInfo> = {};
+    for (let d = 0; d < 7; d++) {
+      saleDayInfoMap[d] = getSaleDayInfo(d);
+    }
+
+    const scored = pendingList.map((order) => {
+      const totalKg = order.items.reduce((s, it) => s + (Number(it.kg) || 0), 0);
+      const totalBaht = Math.round(
+        order.items.reduce((s, it) => s + (Number(it.kg) || 0) * (Number(it.price) || 0), 0)
+      );
+
+      let score = 0;
+      const reasons: string[] = [];
+
+      if (order.priority === 'urgent') {
+        score += 1000;
+        reasons.push('ด่วน / VIP');
+      } else if (order.priority === 'normal') {
+        score += 300;
+      } else {
+        score += 50;
+      }
+
+      if (order.paidDeposit) {
+        score += 450;
+        reasons.push('โอนมัดจำแล้ว');
+      }
+
+      let shortKg = 0;
+      let hasClosedShiftTarget = false;
+      let isTight = false;
+
+      if (order.orderType === 'daily') {
+        score += 350; // Fixed-day orders should be placed before flexible lump-sum orders
+        const daySet = new Set<number>();
+        let hasShiftB = false;
+        let minOffset = 7;
+
+        // Aggregate requested kg per (dayIndex, baseProduct) to accurately detect combined shortages
+        const reqByDayProd: Record<string, { dayIdx: number; prod: string; kg: number }> = {};
+
+        order.items.forEach((it) => {
+          const dIdx = typeof it.dayIndex === 'number' ? ((it.dayIndex % 7) + 7) % 7 : 1;
+          const sCode: ShiftCode = it.shiftCode === 'A' ? 'A' : 'B';
+          daySet.add(dIdx);
+          if (sCode === 'B') hasShiftB = true;
+          const offset = (dIdx - todayIdx + 7) % 7;
+          if (offset < minOffset) minOffset = offset;
+
+          const info = saleDayInfoMap[dIdx];
+          const targetShiftId = sCode === 'B' ? info.prevBShift.id : info.currAShift.id;
+          if (state.closedShifts?.[targetShiftId]) {
+            hasClosedShiftTarget = true;
+          }
+          const baseProd = normalizeProductBaseName(it.product);
+          const key = `${dIdx}__${baseProd}`;
+          if (!reqByDayProd[key]) {
+            reqByDayProd[key] = { dayIdx: dIdx, prod: baseProd, kg: 0 };
+          }
+          reqByDayProd[key].kg += Number(it.kg) || 0;
+        });
+
+        score += (7 - minOffset) * 25;
+        if (hasShiftB) {
+          score += 60;
+          reasons.push('มีรอบ กะ B (ชำระก่อน 16:00)');
+        }
+        const dayLabels = Array.from(daySet)
+          .sort((a, b) => a - b)
+          .map((d) => DAYS_SHORT[d])
+          .join(', ');
+        reasons.push(`ย่อยรายวัน (ล็อกวัน ${dayLabels})`);
+
+        Object.values(reqByDayProd).forEach((entry) => {
+          const info = saleDayInfoMap[entry.dayIdx];
+          const row = info.rows.find((r) => normalizeProductBaseName(r.product) === entry.prod);
+          const avail = row ? row.remainingKg : 0;
+          if (entry.kg > avail) {
+            shortKg += entry.kg - avail;
+          } else if (avail > 0 && entry.kg >= avail * 0.7) {
+            isTight = true;
+          }
+        });
+      } else {
+        // Lump-sum order
+        reasons.push('สั่งเป็นก้อน (กระจายกะว่างได้)');
+        score += Math.min(120, Math.round(totalKg / 200));
+
+        const reqByProd: Record<string, number> = {};
+        order.items.forEach((it) => {
+          const baseProd = normalizeProductBaseName(it.product);
+          reqByProd[baseProd] = (reqByProd[baseProd] || 0) + (Number(it.kg) || 0);
+        });
+        Object.entries(reqByProd).forEach(([baseProd, reqKg]) => {
+          const row = reconciliationRows.find(
+            (r) => normalizeProductBaseName(r.product) === baseProd
+          );
+          const avail = row ? row.remainingKg : 0;
+          if (reqKg > avail) {
+            shortKg += reqKg - avail;
+          } else if (avail > 0 && reqKg >= avail * 0.7) {
+            isTight = true;
+          }
+        });
+      }
+
+      let stockReadiness: 'ready' | 'tight' | 'short' = 'ready';
+      let stockNote = 'สต็อกพอ ลงได้ทันที';
+      if (hasClosedShiftTarget) {
+        stockReadiness = 'short';
+        stockNote = 'มีวัน/กะที่ลูกค้าขอปิดวันหยุดอยู่';
+      } else if (shortKg > 0) {
+        stockReadiness = 'short';
+        stockNote = `สต็อกตอนนี้ขาด ${shortKg.toLocaleString()} กก.`;
+      } else if (isTight) {
+        stockReadiness = 'tight';
+        stockNote = 'สต็อกตึง (ใช้ >70% ของยอดเหลือ)';
+      }
+
+      if (stockReadiness === 'ready') {
+        score += 40;
+      }
+
+      return {
+        order,
+        priorityScore: score,
+        totalKg,
+        totalBaht,
+        stockReadiness,
+        shortKg,
+        stockNote,
+        reasons,
+      };
+    });
+
+    scored.sort((a, b) => {
+      if (b.priorityScore !== a.priorityScore) return b.priorityScore - a.priorityScore;
+      return b.totalKg - a.totalKg;
+    });
+
+    return scored.map((item, idx) => ({
+      ...item,
+      rank: idx + 1,
+    }));
+  }, [
+    state.pendingOrders,
+    state.closedShifts,
+    state.shiftProduction,
+    state.deductions,
+    state.deductionsByDay,
+    state.channels,
+    state.reservations,
+    state.products,
+    reconciliationRows,
+  ]);
+
+  const pendingOrdersCount = prioritizedPendingOrders.length;
+  const pendingOrdersTotalKg = useMemo(
+    () => prioritizedPendingOrders.reduce((s, p) => s + p.totalKg, 0),
+    [prioritizedPendingOrders]
+  );
+
+  const totalMondayDeductedKg = useMemo(() => {
+    const monInfo = getSaleDayInfo(1);
+    return monInfo.rows.reduce((s, r) => s + r.deductedKg, 0);
+  }, [state.products, state.channels, state.closedShifts, state.deductions, state.deductionsByDay]);
+
+  const totalChannelsDeductedKg = totalWeeklyDeductedKg;
+
+  const totalReservedKg = useMemo(
+    () => reconciliationRows.reduce((s, r) => s + r.reservedKg, 0),
+    [reconciliationRows]
+  );
+
+  const totalRemainingPreorderSignedKg = useMemo(
+    () => totalWeeklyProductionKg - totalChannelsDeductedKg - totalReservedKg,
+    [totalWeeklyProductionKg, totalChannelsDeductedKg, totalReservedKg]
+  );
+
+  const totalRemainingPreorderKg = useMemo(
+    () => Math.max(0, totalRemainingPreorderSignedKg),
+    [totalRemainingPreorderSignedKg]
+  );
+
+  const totalSurplusRemainingKg = useMemo(
+    () => state.surplusLots.reduce((s, l) => s + l.remainingKg, 0),
+    [state.surplusLots]
+  );
+
+  const archiveAndStartNextWeek = () => {
+    const summary: ArchivedWeekSummary = {
+      id: makeDocId('wk'),
+      weekStartDate: state.weekStartDate,
+      weekRangeLabel: formatThaiWeekRange(state.weekStartDate),
+      totalProdKg: totalWeeklyProductionKg,
+      totalDeductedKg: totalChannelsDeductedKg,
+      totalReservedKg,
+      closedAt: formatNowTime(),
+    };
+    const nextStart = shiftWeekStartDate(state.weekStartDate, 1);
+    const oldResIds = state.reservations.map((r) => r.id);
+    const finalizedPoIds = (state.pendingOrders || [])
+      .filter((o) => o.status !== 'pending')
+      .map((o) => o.id);
+    const remainingPendingOrders = (state.pendingOrders || []).filter((o) => o.status === 'pending');
+
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `ปิดรอบสัปดาห์ ${summary.weekRangeLabel} (รวมจอง ${totalReservedKg.toLocaleString()} กก.) → เปิดรอบ ${formatThaiWeekRange(nextStart)}`,
+    };
+    const nextArchived = [summary, ...(state.archivedWeeks || [])].slice(0, 52);
+
+    setState((prev) => ({
+      ...prev,
+      weekStartDate: nextStart,
+      archivedWeeks: nextArchived,
+      reservations: [],
+      pendingOrders: remainingPendingOrders,
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const wsRef = doc(db, `workspaces/${workspaceId}`);
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const poPath = `workspaces/${workspaceId}/pendingOrders`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      batch.update(wsRef, {
+        weekStartDate: nextStart,
+        archivedWeeks: nextArchived,
+        updatedAt: serverTimestamp(),
+      });
+      oldResIds.forEach((id) => {
+        batch.delete(doc(db, resPath, id));
+      });
+      finalizedPoIds.forEach((id) => {
+        batch.delete(doc(db, poPath, id));
+      });
+      if (workspaceOwnerId) {
+        batch.set(doc(db, logPath, logEntry.id), {
+          ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+        });
+      }
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+
+    showToast(`ขึ้นสัปดาห์ใหม่: ${formatThaiWeekRange(nextStart)}`);
+  };
+
+  const value: AppContextValue = {
+    state,
+    screen,
+    setScreen,
+    preorderTab,
+    setPreorderTab,
+    preorderReserveMode,
+    setPreorderReserveMode,
+    surplusTab,
+    setSurplusTab,
+    isDark,
+    toggleTheme,
+    setDarkTheme,
+    isUnlocked,
+    unlockWithPin,
+    lockApp,
+    toastMessage,
+    showToast,
+    user,
+    authReady,
+    cloudStatus,
+    workspaceId,
+    signInWithGoogle,
+    signOutGoogle,
+    selectedConfirmCustomer,
+    setSelectedConfirmCustomer,
+    updateShiftCell,
+    toggleShiftClosed,
+    toggleDayClosed,
+    toggleSaleDayClosed,
+    getSaleDayInfo,
+    setDeductMode,
+    updateDeduction,
+    updateAnnouncedPrice,
+    updateSpecialPriceNote,
+    addReservation,
+    addMultiItemReservations,
+    updateReservationDetails,
+    toggleReservationPaid,
+    computeWeeklyDistribution,
+    addWeeklyBulkReservation,
+    setReservationStatus,
+    setBatchReservationStatus,
+    prioritizedPendingOrders,
+    pendingOrdersCount,
+    pendingOrdersTotalKg,
+    addPendingOrder,
+    togglePendingOrderDeposit,
+    setPendingOrderPriority,
+    cancelPendingOrder,
+    deletePendingOrder,
+    markPendingOrderScheduled,
+    commitPendingOrderToSchedule,
+    transferStock,
+    submitApproval,
+    updateApprovalStatus,
+    setWeekStartDate,
+    archiveAndStartNextWeek,
+    addSurplusLot,
+    importSaleDaySurplus,
+    addSurplusBid,
+    removeSurplusBid,
+    executeRecommendedPlan,
+    confirmCustomerOrder,
+    addProduct,
+    removeProduct,
+    addChannel,
+    removeChannel,
+    updateDiscountRules,
+    updatePin,
+    exportBackupJson,
+    restoreBackupJson,
+    resetDemoData,
+    totalWeeklyProductionKg,
+    totalChannelsDeductedKg,
+    totalMondayDeductedKg,
+    totalReservedKg,
+    totalRemainingPreorderKg,
+    totalRemainingPreorderSignedKg,
+    totalSurplusRemainingKg,
+    reconciliationRows,
+    optimalSurplusPlan,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+};
+
+export function useAppStore(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useAppStore must be used inside AppProvider');
+  return ctx;
+}

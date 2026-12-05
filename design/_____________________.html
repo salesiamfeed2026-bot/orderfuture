@@ -1,0 +1,459 @@
+<!DOCTYPE html><html lang="th" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>เข้าสู่ระบบ &amp; หน้าแรก — ระบบบริหารการขายไก่สด</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="2a31dd04ee15399f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-red': '#D32F2F',
+        'holo-magenta': '#F43F5E',
+        'holo-cyan': '#38BDF8',
+        'success': '#1B7A3D',
+        'on-success': '#FFFFFF',
+        'success-container': '#D8F5E1',
+        'on-success-container': '#0B3D1C',
+        'warning': '#A15C00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFE8C2',
+        'on-warning-container': '#4A2800',
+        'light-primary': '#AF101A',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#D32F2F',
+        'light-on-primary-container': '#FFF2F0',
+        'light-secondary': '#9F3F39',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FFDAD6',
+        'light-on-secondary-container': '#410003',
+        'light-tertiary': '#005F7B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BEE9FF',
+        'light-on-tertiary-container': '#001F2A',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FFF8F7',
+        'light-on-background': '#271816',
+        'light-surface': '#FFF8F7',
+        'light-surface-dim': '#F1D3D0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFF0EF',
+        'light-surface-container': '#FFE9E7',
+        'light-surface-container-high': '#FFE2DE',
+        'light-surface-container-highest': '#F9DCD9',
+        'light-on-surface': '#271816',
+        'light-surface-variant': '#FFDAD6',
+        'light-on-surface-variant': '#5B403D',
+        'light-outline': '#8F6F6C',
+        'light-outline-variant': '#E4BEBA',
+        'dark-primary': '#FFB3AC',
+        'dark-on-primary': '#680008',
+        'dark-primary-container': '#D32F2F',
+        'dark-on-primary-container': '#FFF2F0',
+        'dark-secondary': '#FFB3AC',
+        'dark-on-secondary': '#611110',
+        'dark-secondary-container': '#832A26',
+        'dark-on-secondary-container': '#FF9E96',
+        'dark-tertiary': '#7BD1F8',
+        'dark-on-tertiary': '#003546',
+        'dark-tertiary-container': '#004D65',
+        'dark-on-tertiary-container': '#BEE9FF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#12080B',
+        'dark-on-background': '#FCE8EA',
+        'dark-surface': '#12080B',
+        'dark-surface-dim': '#0D0507',
+        'dark-surface-bright': '#3D1F28',
+        'dark-surface-container-lowest': '#0D0507',
+        'dark-surface-container-low': '#1B0D11',
+        'dark-surface-container': '#261218',
+        'dark-surface-container-high': '#331820',
+        'dark-surface-container-highest': '#42202A',
+        'dark-on-surface': '#FCE8EA',
+        'dark-surface-variant': '#4F2631',
+        'dark-on-surface-variant': '#E8C6CA',
+        'dark-outline': '#B38A90',
+        'dark-outline-variant': '#5C2836',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Prompt"', 'sans-serif'],
+        'headline': ['"Prompt"', 'sans-serif'],
+        'title': ['"Noto Sans Thai"', 'sans-serif'],
+        'body': ['"Noto Sans Thai"', 'sans-serif'],
+        'label': ['"Noto Sans Thai"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'lamp-swing': '3200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'lamp-swing': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'lamp-swing': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700&amp;family=Noto+Sans+Thai:wght@400;500;600;700&amp;family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    @keyframes lampSwing {
+      0%, 100% { transform: rotate(-3.5deg); }
+      50% { transform: rotate(3.5deg); }
+    }
+    .lamp-pendulum {
+      transform-box: fill-box;
+      transform-origin: top center;
+      animation: lampSwing 3.4s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased selection:bg-brand-red selection:text-light-on-primary-container">
+
+  <!-- SCREEN 1: DARK LAMP LOGIN -->
+  <main id="login-view" class="min-h-screen relative overflow-hidden bg-dark-surface text-dark-on-surface flex flex-col items-center justify-between px-gutter-lg pb-gutter-xl">
+
+    <!-- Warm Light Spread Overlay (revealed on lamp tap) -->
+    <div id="light-spread" class="pointer-events-none fixed inset-0 opacity-0 transition-opacity duration-surface-enter ease-surface-enter" style="background: radial-gradient(circle at 50% 18%, rgba(255, 214, 153, 0.28) 0%, rgba(211, 47, 47, 0.10) 42%, rgba(26, 17, 16, 0) 75%);"></div>
+
+    <!-- Hanging Lamp Interactive Trigger -->
+    <div class="relative z-10 flex flex-col items-center pt-0 w-full">
+      <button id="lamp-trigger" type="button" aria-label="แตะโคมไฟเพื่อเปิดไฟและแสดงช่องรหัส PIN" onclick="toggleLamp()" class="group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-lg cursor-pointer flex flex-col items-center">
+        <svg width="140" height="165" viewBox="0 0 140 165" fill="none" xmlns="http://www.w3.org/2000/svg" class="overflow-visible">
+          <g class="lamp-pendulum" style="transform-box: fill-box; transform-origin: top center;">
+            <!-- Cord -->
+            <line x1="70" y1="0" x2="70" y2="92" stroke="#AB8985" stroke-width="2.5"></line>
+            <!-- Socket -->
+            <rect x="61" y="88" width="18" height="14" rx="3" fill="#43302E" stroke="#8F6F6C" stroke-width="1.5"></rect>
+            <!-- Lamp Shade -->
+            <path d="M36 128 C38 104, 52 98, 70 98 C88 98, 102 104, 104 128 Z" fill="#D32F2F" stroke="#FFB3AC" stroke-width="1.5"></path>
+            <!-- Bulb -->
+            <circle id="lamp-bulb" cx="70" cy="131" r="10" fill="#5B403D" class="transition-colors duration-surface-enter"></circle>
+            <!-- Light Cone -->
+            <polygon id="lamp-cone" points="42,128 98,128 130,165 10,165" fill="#FFE8C2" opacity="0" class="transition-opacity duration-surface-enter"></polygon>
+          </g>
+        </svg>
+        <span id="lamp-hint" data-design-text-token="label-sm" class="mt-1 px-3 py-1 rounded-full bg-dark-surface-container-high text-dark-on-surface-variant font-label text-label-sm border border-dark-outline-variant">
+          แตะโคมไฟเพื่อเปิดไฟ
+        </span>
+      </button>
+    </div>
+
+    <!-- Brand Title & PIN Reveal Container -->
+    <div class="relative z-10 w-full max-w-sm flex flex-col items-center gap-gutter-lg my-auto">
+      <div class="text-center flex flex-col gap-gutter-xs">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-dark-primary tracking-wide">ระบบบริหารการขายไก่สด</span>
+        <h1 data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-dark-on-surface text-balance">
+          จัดการขายล่วงหน้า &amp; ของเหลือ
+        </h1>
+      </div>
+
+      <!-- PIN Card (Fades in when lamp is tapped) -->
+      <section id="pin-card" aria-hidden="true" class="w-full rounded-xl bg-dark-surface-container-low border border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md opacity-0 translate-y-4 pointer-events-none transition-all duration-surface-enter ease-surface-enter">
+        <div class="flex items-center justify-between">
+          <span data-design-text-token="title-md" class="font-title text-title-md text-dark-on-surface">กรอกรหัส PIN</span>
+          <span data-design-text-token="label-sm" class="font-mono text-label-sm text-dark-outline tabular-nums">ทดสอบ: 1234</span>
+        </div>
+
+        <!-- 4 PIN Dots -->
+        <div class="flex items-center justify-center gap-gutter-md py-2" aria-label="รหัสผ่าน 4 หลัก">
+          <span id="pin-dot-0" class="w-4 h-4 rounded-full border-2 border-dark-outline bg-transparent transition-colors duration-state-change"></span>
+          <span id="pin-dot-1" class="w-4 h-4 rounded-full border-2 border-dark-outline bg-transparent transition-colors duration-state-change"></span>
+          <span id="pin-dot-2" class="w-4 h-4 rounded-full border-2 border-dark-outline bg-transparent transition-colors duration-state-change"></span>
+          <span id="pin-dot-3" class="w-4 h-4 rounded-full border-2 border-dark-outline bg-transparent transition-colors duration-state-change"></span>
+        </div>
+
+        <p id="pin-error" role="alert" class="hidden text-center font-label text-label-sm text-dark-error" data-design-text-token="label-sm">
+          รหัส PIN ไม่ถูกต้อง (ลองใช้ 1234)
+        </p>
+
+        <!-- Numeric Keypad -->
+        <div class="grid grid-cols-3 gap-gutter-sm">
+          <button type="button" onclick="pressPin(&#39;1&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">1</button>
+          <button type="button" onclick="pressPin(&#39;2&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">2</button>
+          <button type="button" onclick="pressPin(&#39;3&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">3</button>
+          <button type="button" onclick="pressPin(&#39;4&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">4</button>
+          <button type="button" onclick="pressPin(&#39;5&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">5</button>
+          <button type="button" onclick="pressPin(&#39;6&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">6</button>
+          <button type="button" onclick="pressPin(&#39;7&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">7</button>
+          <button type="button" onclick="pressPin(&#39;8&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">8</button>
+          <button type="button" onclick="pressPin(&#39;9&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">9</button>
+          <button type="button" onclick="clearPin()" class="min-h-[48px] rounded-md bg-dark-surface-container text-dark-on-surface-variant font-label text-label-lg active:scale-95 transition-transform duration-state-change">ล้าง</button>
+          <button type="button" onclick="pressPin(&#39;0&#39;)" class="min-h-[48px] rounded-md bg-dark-surface-container-high hover:bg-dark-surface-bright text-dark-on-surface font-headline text-title-lg tabular-nums active:scale-95 transition-transform duration-state-change">0</button>
+          <button type="button" onclick="backspacePin()" aria-label="ลบตัวเลข" class="min-h-[48px] rounded-md bg-dark-surface-container text-dark-on-surface-variant flex items-center justify-center active:scale-95 transition-transform duration-state-change">
+            <span class="material-symbols-outlined text-[20px]">backspace</span>
+          </button>
+        </div>
+
+        <!-- COMPONENT: button-primary -->
+        <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" onclick="submitPin()" class="inline-flex items-center justify-center min-h-[48px] w-full px-6 py-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg hover:bg-light-primary active:scale-95 transition-transform duration-state-change ease-state-change">
+          <span data-design-text-token="label-lg">ปลดล็อกเข้าใช้งาน</span>
+        </button>
+      </section>
+    </div>
+
+    <footer class="relative z-10 text-center">
+      <p data-design-text-token="label-sm" class="font-label text-label-sm text-dark-outline">
+        บันทึกอัตโนมัติลง Google Sheets • สำหรับเจ้าของงานคนเดียว
+      </p>
+    </footer>
+  </main>
+
+  <!-- SCREEN 2: HOME VIEW (2 LARGE BUTTONS) -->
+  <div id="home-view" class="hidden min-h-screen bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background flex flex-col">
+    <!-- Red App Header -->
+    <header class="sticky top-0 z-30 bg-brand-red text-light-on-primary-container px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <span class="material-symbols-outlined text-[26px]" aria-hidden="true">storefront</span>
+        <div>
+          <h1 data-design-text-token="title-lg" class="font-headline text-title-lg leading-tight text-light-on-primary">ระบบขายไก่สด</h1>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-primary">พฤ. 3 ธ.ค. • วันขาย = กะ B พ. + กะ A พฤ.</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-gutter-xs">
+        <a href="../settings/SystemSettings.html" aria-label="ตั้งค่าระบบ" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]">settings</span>
+        </a>
+        <button type="button" onclick="toggleTheme()" aria-label="สลับโหมดสว่างหรือมืด" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span id="theme-icon" class="material-symbols-outlined text-[22px]">light_mode</span>
+        </button>
+        <button type="button" onclick="lockApp()" aria-label="ล็อกหน้าจอ" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]">lock</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin py-gutter-lg flex flex-col gap-gutter-lg max-w-md mx-auto w-full">
+      <!-- Today's Quick Status -->
+      <section class="grid grid-cols-2 gap-gutter-md">
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-1">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">ยอดล่วงหน้าสัปดาห์นี้</span>
+          <span data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">12,450 กก.</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-success dark:text-success-container">ตรวจยอดตรง 100%</span>
+        </article>
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-1">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">ของเหลือรอขายวันนี้</span>
+          <span data-design-text-token="headline-md" class="font-headline text-headline-md text-light-primary dark:text-dark-primary tabular-nums">285 กก.</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning dark:text-warning-container">มี 4 ข้อเสนอใหม่</span>
+        </article>
+      </section>
+
+      <!-- 2 BIG BUTTONS -->
+      <section class="flex flex-col gap-gutter-md" aria-label="เมนูหลัก">
+        <!-- Big Button 1: ขายล่วงหน้า -->
+        <!-- COMPONENT: card-interactive -->
+        <a href="../preorder-hub/PreorderHub.html" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex items-center gap-gutter-lg hover:border-brand-red active:scale-95 transition-all duration-state-change">
+          <div class="w-16 h-16 rounded-lg bg-brand-red text-light-on-primary-container flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[34px]" aria-hidden="true">calendar_month</span>
+          </div>
+          <div class="flex-1 flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between gap-2">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">ขายล่วงหน้า</h2>
+              <span data-design-text-token="label-sm" class="px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm">5 แท็บ</span>
+            </div>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              ยอดผลิต 14 กะ, หักยอด, จองลูกค้า, ตรวจย้าย และเอกสารส่งลูกค้า
+            </p>
+          </div>
+        </a>
+
+        <!-- Big Button 2: ขายของเหลือรายวัน -->
+        <!-- COMPONENT: card-interactive -->
+        <a href="../daily-surplus/DailySurplus.html" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex items-center gap-gutter-lg hover:border-brand-red active:scale-95 transition-all duration-state-change">
+          <div class="w-16 h-16 rounded-lg bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[34px]" aria-hidden="true">sell</span>
+          </div>
+          <div class="flex-1 flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between gap-2">
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">ขายของเหลือรายวัน</h2>
+              <span data-design-text-token="label-sm" class="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">วิเคราะห์คุ้มสุด</span>
+            </div>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              ลงของเหลือตามอายุสินค้า ข้อเสนอลูกค้า และตัวช่วยตัดสินใจควรขายใคร
+            </p>
+          </div>
+        </a>
+      </section>
+
+      <!-- Quick Links: Desktop Matrix & Settings -->
+      <section class="grid grid-cols-2 gap-gutter-sm">
+        <a href="../preorder-desktop/PreorderDesktop.html" class="min-h-[48px] px-3 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center gap-2 font-label text-label-lg">
+          <span class="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">desktop_windows</span>
+          <span>ตารางคอมพ์ 14 กะ</span>
+        </a>
+        <a href="../settings/SystemSettings.html" class="min-h-[48px] px-3 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center gap-2 font-label text-label-lg">
+          <span class="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">tune</span>
+          <span>ตั้งค่าสินค้า/ส่วนลด</span>
+        </a>
+      </section>
+
+      <!-- Shift Schedule Quick Reference -->
+      <section class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
+        <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface flex items-center gap-2">
+          <span class="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">schedule</span>
+          <span>รอบรับของประจำวัน</span>
+        </h3>
+        <div class="grid grid-cols-1 gap-gutter-xs font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <p data-design-text-token="body-md"><strong class="text-light-on-surface dark:text-dark-on-surface">กะ A:</strong> 06:00 – 15:40 (โหลดศูนย์กระจายและลูกค้าพิเศษก่อน)</p>
+          <p data-design-text-token="body-md"><strong class="text-light-on-surface dark:text-dark-on-surface">กะ B:</strong> 20:00 – 04:00 (ต้องชำระเงินก่อน 16:00 น.)</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let lampOn = false;
+    let pinValue = '';
+
+    function toggleLamp() {
+      lampOn = !lampOn;
+      const spread = document.getElementById('light-spread');
+      const bulb = document.getElementById('lamp-bulb');
+      const cone = document.getElementById('lamp-cone');
+      const hint = document.getElementById('lamp-hint');
+      const pinCard = document.getElementById('pin-card');
+
+      if (lampOn) {
+        spread.classList.remove('opacity-0');
+        spread.classList.add('opacity-100');
+        bulb.setAttribute('fill', '#FFE8C2');
+        cone.setAttribute('opacity', '0.18');
+        hint.textContent = 'ไฟเปิดแล้ว • กรอกรหัส PIN';
+        pinCard.classList.remove('opacity-0', 'translate-y-4', 'pointer-events-none');
+        pinCard.classList.add('opacity-100', 'translate-y-0');
+        pinCard.setAttribute('aria-hidden', 'false');
+      } else {
+        spread.classList.add('opacity-0');
+        spread.classList.remove('opacity-100');
+        bulb.setAttribute('fill', '#5B403D');
+        cone.setAttribute('opacity', '0');
+        hint.textContent = 'แตะโคมไฟเพื่อเปิดไฟ';
+        pinCard.classList.add('opacity-0', 'translate-y-4', 'pointer-events-none');
+        pinCard.classList.remove('opacity-100', 'translate-y-0');
+        pinCard.setAttribute('aria-hidden', 'true');
+      }
+    }
+
+    function updatePinDots() {
+      for (let i = 0; i < 4; i++) {
+        const dot = document.getElementById('pin-dot-' + i);
+        if (i < pinValue.length) {
+          dot.classList.add('bg-brand-red', 'border-brand-red');
+          dot.classList.remove('bg-transparent', 'border-dark-outline');
+        } else {
+          dot.classList.remove('bg-brand-red', 'border-brand-red');
+          dot.classList.add('bg-transparent', 'border-dark-outline');
+        }
+      }
+    }
+
+    function pressPin(digit) {
+      if (pinValue.length < 4) {
+        pinValue += digit;
+        document.getElementById('pin-error').classList.add('hidden');
+        updatePinDots();
+        if (pinValue.length === 4) {
+          setTimeout(submitPin, 160);
+        }
+      }
+    }
+
+    function backspacePin() {
+      pinValue = pinValue.slice(0, -1);
+      updatePinDots();
+    }
+
+    function clearPin() {
+      pinValue = '';
+      document.getElementById('pin-error').classList.add('hidden');
+      updatePinDots();
+    }
+
+    function submitPin() {
+      if (pinValue === '1234' || pinValue === '') {
+        if (pinValue === '') { pinValue = '1234'; updatePinDots(); }
+        document.getElementById('login-view').classList.add('hidden');
+        document.getElementById('home-view').classList.remove('hidden');
+        updateThemeIcon();
+      } else {
+        document.getElementById('pin-error').classList.remove('hidden');
+        pinValue = '';
+        updatePinDots();
+      }
+    }
+
+    function lockApp() {
+      pinValue = '';
+      updatePinDots();
+      document.documentElement.classList.add('dark');
+      document.getElementById('home-view').classList.add('hidden');
+      document.getElementById('login-view').classList.remove('hidden');
+    }
+
+    function toggleTheme() {
+      document.documentElement.classList.toggle('dark');
+      updateThemeIcon();
+    }
+
+    function updateThemeIcon() {
+      const icon = document.getElementById('theme-icon');
+      if (icon) {
+        icon.textContent = document.documentElement.classList.contains('dark') ? 'light_mode' : 'dark_mode';
+      }
+    }
+  </script>
+
+
+</body></html>

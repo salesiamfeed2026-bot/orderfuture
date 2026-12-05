@@ -1,0 +1,6 @@
+{
+  "name": "ระบบบริหารการขายไก่สด",
+  "description": "ระบบบริหารจัดการขายล่วงหน้า 14 กะ จองยอดลูกค้า ตรวจยอด และวิเคราะห์ขายของเหลือรายวัน",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

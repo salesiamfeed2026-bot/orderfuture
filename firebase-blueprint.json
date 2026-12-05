@@ -1,0 +1,526 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Root workspace storing weekly chicken sales configuration, 14-shift production, closed shifts, deductions, announced prices, discount rules, and archived week summaries.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase UID of the workspace owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the sales workspace.",
+          "maxLength": 120
+        },
+        "weekStartDate": {
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD) of the Sunday starting the active sales week.",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "pin": {
+          "type": "string",
+          "description": "4-digit local lock screen PIN.",
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "products": {
+          "type": "array",
+          "description": "Bounded list of product names (max 30)."
+        },
+        "channels": {
+          "type": "array",
+          "description": "Bounded list of deduction channel names (max 20)."
+        },
+        "announcedPrices": {
+          "type": "object",
+          "description": "Map of product name to announced THB/kg price."
+        },
+        "specialPriceNote": {
+          "type": "string",
+          "description": "Optional note for special price period.",
+          "maxLength": 300
+        },
+        "shiftProduction": {
+          "type": "object",
+          "description": "14-shift production kg map keyed by shiftId (0-A..6-B)."
+        },
+        "closedShifts": {
+          "type": "object",
+          "description": "Map of shiftId to boolean indicating holiday/closed shifts."
+        },
+        "deductionMode": {
+          "type": "string",
+          "enum": ["day", "shift"]
+        },
+        "deductions": {
+          "type": "object",
+          "description": "Channel deductions map for Monday sale day."
+        },
+        "deductionsByDay": {
+          "type": "object",
+          "description": "Channel deductions map keyed by dayIndex 0..6."
+        },
+        "deductionsByShift": {
+          "type": "object",
+          "description": "Channel deductions split by shift A and B."
+        },
+        "discountRules": {
+          "type": "object",
+          "description": "Surplus discount percentages by age and condition."
+        },
+        "archivedWeeks": {
+          "type": "array",
+          "description": "Bounded history of closed weekly summaries (max 52)."
+        },
+        "customerConfirmState": {
+          "type": "object",
+          "description": "Latest customer confirmation banner state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "weekStartDate",
+        "pin",
+        "products",
+        "channels",
+        "announcedPrices",
+        "shiftProduction",
+        "closedShifts",
+        "deductionMode",
+        "deductions",
+        "deductionsByDay",
+        "deductionsByShift",
+        "discountRules",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authorized team member entry for a shared workspace.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "staff"]
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "displayName", "addedBy", "createdAt", "updatedAt"]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Customer preorder reservation item tied to a shift and sale week.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customer": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "shiftLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "shiftId": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "shiftCode": {
+          "type": "string",
+          "enum": ["A", "B"]
+        },
+        "product": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "kg": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["จอง", "คอนเฟิร์ม", "ยกเลิก"]
+        },
+        "paid": {
+          "type": "boolean"
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAtLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "changedNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "batchId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "batchLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "customer",
+        "shiftLabel",
+        "shiftCode",
+        "product",
+        "kg",
+        "price",
+        "status",
+        "paid",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SurplusLot": {
+      "title": "SurplusLot",
+      "description": "Daily unsold chicken stock lot with age and condition.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "product": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lotCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ageDays": {
+          "type": "number"
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["ดี", "พอใช้", "ควรรีบขาย"]
+        },
+        "remainingKg": {
+          "type": "number"
+        },
+        "soldKg": {
+          "type": "number"
+        },
+        "announcedPrice": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "product",
+        "lotCode",
+        "ageDays",
+        "condition",
+        "remainingKg",
+        "soldKg",
+        "announcedPrice",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SurplusBid": {
+      "title": "SurplusBid",
+      "description": "Customer price offer (single item or all-or-nothing bundle) for surplus lots.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customer": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of product offer items (max 20)."
+        },
+        "isBundle": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "customer",
+        "items",
+        "isBundle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApprovalRequest": {
+      "title": "ApprovalRequest",
+      "description": "Supervisor approval request for special customer price overrides.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customer": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "product": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "announcedPrice": {
+          "type": "number"
+        },
+        "requestedPrice": {
+          "type": "number"
+        },
+        "dateRange": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["รออนุมัติ", "อนุมัติแล้ว", "ไม่อนุมัติ"]
+        },
+        "createdAtLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "customer",
+        "product",
+        "announcedPrice",
+        "requestedPrice",
+        "dateRange",
+        "reason",
+        "status",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable operational audit log entry.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceOwnerId", "time", "message", "createdAt"]
+    },
+    "PendingOrder": {
+      "title": "PendingOrder",
+      "description": "Incoming customer order queue (lump-sum or multi-day daily breakdown) awaiting allocation into the production/reservation schedule.",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customer": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["lump", "daily"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["urgent", "normal", "flexible"]
+        },
+        "paidDeposit": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of requested products/days (1..30)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "scheduled", "cancelled"]
+        },
+        "createdAtLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "scheduledAtLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "customer",
+        "orderType",
+        "priority",
+        "paidDeposit",
+        "items",
+        "status",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Primary chicken sales workspace document storing production, deductions, and settings."
+    },
+    "/workspaces/{workspaceId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Authorized members for a shared workspace."
+    },
+    "/workspaces/{workspaceId}/reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Customer preorder reservation items for the workspace."
+    },
+    "/workspaces/{workspaceId}/pendingOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/PendingOrder" },
+      "description": "Incoming customer orders (lump-sum or daily breakdown) queued before allocation."
+    },
+    "/workspaces/{workspaceId}/surplusLots/{lotId}": {
+      "schema": { "$ref": "#/entities/SurplusLot" },
+      "description": "Daily unsold chicken stock lots."
+    },
+    "/workspaces/{workspaceId}/surplusBids/{bidId}": {
+      "schema": { "$ref": "#/entities/SurplusBid" },
+      "description": "Customer offers on surplus chicken lots."
+    },
+    "/workspaces/{workspaceId}/approvals/{approvalId}": {
+      "schema": { "$ref": "#/entities/ApprovalRequest" },
+      "description": "Supervisor special-price approval requests."
+    },
+    "/workspaces/{workspaceId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational audit trail."
+    }
+  }
+}

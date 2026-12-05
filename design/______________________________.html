@@ -1,0 +1,295 @@
+<!DOCTYPE html><html lang="th" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ตั้งค่าระบบ — ระบบบริหารการขายไก่สด</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="2a31dd04ee15399f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-red': '#D32F2F',
+        'holo-magenta': '#F43F5E',
+        'holo-cyan': '#38BDF8',
+        'success': '#1B7A3D',
+        'on-success': '#FFFFFF',
+        'success-container': '#D8F5E1',
+        'on-success-container': '#0B3D1C',
+        'warning': '#A15C00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFE8C2',
+        'on-warning-container': '#4A2800',
+        'light-primary': '#AF101A',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#D32F2F',
+        'light-on-primary-container': '#FFF2F0',
+        'light-secondary': '#9F3F39',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FFDAD6',
+        'light-on-secondary-container': '#410003',
+        'light-tertiary': '#005F7B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BEE9FF',
+        'light-on-tertiary-container': '#001F2A',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FFF8F7',
+        'light-on-background': '#271816',
+        'light-surface': '#FFF8F7',
+        'light-surface-dim': '#F1D3D0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFF0EF',
+        'light-surface-container': '#FFE9E7',
+        'light-surface-container-high': '#FFE2DE',
+        'light-surface-container-highest': '#F9DCD9',
+        'light-on-surface': '#271816',
+        'light-surface-variant': '#FFDAD6',
+        'light-on-surface-variant': '#5B403D',
+        'light-outline': '#8F6F6C',
+        'light-outline-variant': '#E4BEBA',
+        'dark-primary': '#FFB3AC',
+        'dark-on-primary': '#680008',
+        'dark-primary-container': '#D32F2F',
+        'dark-on-primary-container': '#FFF2F0',
+        'dark-secondary': '#FFB3AC',
+        'dark-on-secondary': '#611110',
+        'dark-secondary-container': '#832A26',
+        'dark-on-secondary-container': '#FF9E96',
+        'dark-tertiary': '#7BD1F8',
+        'dark-on-tertiary': '#003546',
+        'dark-tertiary-container': '#004D65',
+        'dark-on-tertiary-container': '#BEE9FF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#12080B',
+        'dark-on-background': '#FCE8EA',
+        'dark-surface': '#12080B',
+        'dark-surface-dim': '#0D0507',
+        'dark-surface-bright': '#3D1F28',
+        'dark-surface-container-lowest': '#0D0507',
+        'dark-surface-container-low': '#1B0D11',
+        'dark-surface-container': '#261218',
+        'dark-surface-container-high': '#331820',
+        'dark-surface-container-highest': '#42202A',
+        'dark-on-surface': '#FCE8EA',
+        'dark-surface-variant': '#4F2631',
+        'dark-on-surface-variant': '#E8C6CA',
+        'dark-outline': '#B38A90',
+        'dark-outline-variant': '#5C2836',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Prompt"', 'sans-serif'],
+        'headline': ['"Prompt"', 'sans-serif'],
+        'title': ['"Noto Sans Thai"', 'sans-serif'],
+        'body': ['"Noto Sans Thai"', 'sans-serif'],
+        'label': ['"Noto Sans Thai"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'lamp-swing': '3200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'lamp-swing': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'lamp-swing': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700&amp;family=Noto+Sans+Thai:wght@400;500;600;700&amp;family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    .dark .holo-header {
+      background-image: linear-gradient(125deg, #D32F2F 0%, #9E192F 55%, #4A153B 100%);
+      border-bottom: 1px solid rgba(255, 179, 172, 0.25);
+    }
+    .dark main section {
+      background-image: linear-gradient(135deg, rgba(244, 63, 94, 0.08) 0%, rgba(56, 189, 248, 0.04) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 179, 172, 0.14);
+    }
+  </style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
+
+  <div class="min-h-screen flex flex-col">
+    <!-- Red Header -->
+    <header class="holo-header sticky top-0 z-30 bg-brand-red text-light-on-primary px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <a href="../login-home/LoginHome.html" aria-label="กลับหน้าแรก" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]">arrow_back</span>
+        </a>
+        <div>
+          <h1 data-design-text-token="title-lg" class="font-headline text-title-lg leading-tight text-light-on-primary">ตั้งค่าสินค้า &amp; ส่วนลด</h1>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-primary">เพิ่ม/แก้ไขได้ทันทีโดยไม่ต้องแก้โค้ด</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-gutter-xs">
+        <span id="settings-save" data-design-text-token="label-sm" class="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm">บันทึกแล้ว</span>
+        <button type="button" onclick="toggleTheme()" aria-label="สลับโหมดสว่างหรือมืด" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span id="theme-icon" class="material-symbols-outlined text-[22px]">dark_mode</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin py-gutter-lg max-w-md mx-auto w-full flex flex-col gap-gutter-lg">
+
+      <!-- 1. จัดการรายการสินค้า -->
+      <section class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md">รายการสินค้า</h2>
+          <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">แท็บ data</span>
+        </div>
+        <div id="prod-list" class="flex flex-wrap gap-2">
+          <span class="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-lg">อก</span>
+          <span class="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-lg">โครง</span>
+          <span class="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-lg">น่องติดสะโพก</span>
+          <span class="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-lg">สันใน</span>
+        </div>
+        <div class="flex gap-2">
+          <input id="new-prod-name" type="text" placeholder="ชื่อสินค้าใหม่ (เช่น ปีกบน)" class="flex-1 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-body text-body-md">
+          <button type="button" onclick="addProduct()" class="min-h-[44px] px-4 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg shrink-0">เพิ่ม</button>
+        </div>
+      </section>
+
+      <!-- 2. จัดการช่องหักยอด (ลูกค้าพิเศษรายใหม่) -->
+      <section class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md">ช่องหักยอด (ลูกค้าพิเศษ)</h2>
+          <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">หักก่อนจอง</span>
+        </div>
+        <div id="channel-list" class="flex flex-wrap gap-2">
+          <span class="px-3 py-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-lg">ลูกค้าพิเศษ</span>
+          <span class="px-3 py-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-lg">แมคโคร</span>
+          <span class="px-3 py-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-lg">เบทาโกร</span>
+          <span class="px-3 py-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-lg">ตลาด</span>
+        </div>
+        <div class="flex gap-2">
+          <input id="new-chan-name" type="text" placeholder="ชื่อช่องทางใหม่ (เช่น โลตัส)" class="flex-1 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-body text-body-md">
+          <button type="button" onclick="addChannel()" class="min-h-[44px] px-4 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg shrink-0">เพิ่ม</button>
+        </div>
+      </section>
+
+      <!-- 3. ตั้งค่าส่วนลดของเหลือตามอายุและสภาพ -->
+      <section class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="title-md" class="font-title text-title-md">เกณฑ์ราคาลดของเหลืออัตโนมัติ</h2>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">ลดตามอายุ (%/วัน)</span>
+            <input type="number" value="4" oninput="flashSaved(&#39;บันทึกเกณฑ์แล้ว&#39;)" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-mono text-mono-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">สภาพ: ดี (%)</span>
+            <input type="number" value="5" oninput="flashSaved(&#39;บันทึกเกณฑ์แล้ว&#39;)" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-mono text-mono-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">สภาพ: พอใช้ (%)</span>
+            <input type="number" value="10" oninput="flashSaved(&#39;บันทึกเกณฑ์แล้ว&#39;)" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-mono text-mono-md tabular-nums">
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">สภาพ: ควรรีบขาย (%)</span>
+            <input type="number" value="15" oninput="flashSaved(&#39;บันทึกเกณฑ์แล้ว&#39;)" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-mono text-mono-md tabular-nums">
+          </label>
+        </div>
+      </section>
+
+      <!-- 4. ตั้งค่ารหัส PIN -->
+      <section class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm">
+        <div>
+          <h2 data-design-text-token="title-md" class="font-title text-title-md">เปลี่ยนรหัส PIN เข้าใช้งาน</h2>
+          <p class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">รหัส 4 หลักสำหรับเจ้าของงาน</p>
+        </div>
+        <input type="password" value="1234" maxlength="4" class="w-24 text-center min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-mono text-mono-md tabular-nums">
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    function addProduct() {
+      const input = document.getElementById('new-prod-name');
+      const val = input.value.trim();
+      if (!val) return;
+      const chip = document.createElement('span');
+      chip.className = 'px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-lg';
+      chip.textContent = val;
+      document.getElementById('prod-list').appendChild(chip);
+      input.value = '';
+      flashSaved('เพิ่มสินค้าแล้ว');
+    }
+
+    function addChannel() {
+      const input = document.getElementById('new-chan-name');
+      const val = input.value.trim();
+      if (!val) return;
+      const chip = document.createElement('span');
+      chip.className = 'px-3 py-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-lg';
+      chip.textContent = val;
+      document.getElementById('channel-list').appendChild(chip);
+      input.value = '';
+      flashSaved('เพิ่มช่องหักแล้ว');
+    }
+
+    function flashSaved(msg) {
+      const badge = document.getElementById('settings-save');
+      badge.textContent = msg;
+      setTimeout(() => { badge.textContent = 'บันทึกแล้ว'; }, 1800);
+    }
+
+    function toggleTheme() {
+      document.documentElement.classList.toggle('dark');
+      document.getElementById('theme-icon').textContent = document.documentElement.classList.contains('dark') ? 'light_mode' : 'dark_mode';
+    }
+  </script>
+
+
+</body></html>

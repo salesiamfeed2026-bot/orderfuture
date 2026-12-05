@@ -1,0 +1,761 @@
+<!DOCTYPE html><html lang="th" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ขายล่วงหน้า — ระบบบริหารการขายไก่สด</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="2a31dd04ee15399f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-red': '#D32F2F',
+        'holo-magenta': '#F43F5E',
+        'holo-cyan': '#38BDF8',
+        'success': '#1B7A3D',
+        'on-success': '#FFFFFF',
+        'success-container': '#D8F5E1',
+        'on-success-container': '#0B3D1C',
+        'warning': '#A15C00',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FFE8C2',
+        'on-warning-container': '#4A2800',
+        'light-primary': '#AF101A',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#D32F2F',
+        'light-on-primary-container': '#FFF2F0',
+        'light-secondary': '#9F3F39',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FFDAD6',
+        'light-on-secondary-container': '#410003',
+        'light-tertiary': '#005F7B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BEE9FF',
+        'light-on-tertiary-container': '#001F2A',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FFF8F7',
+        'light-on-background': '#271816',
+        'light-surface': '#FFF8F7',
+        'light-surface-dim': '#F1D3D0',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFF0EF',
+        'light-surface-container': '#FFE9E7',
+        'light-surface-container-high': '#FFE2DE',
+        'light-surface-container-highest': '#F9DCD9',
+        'light-on-surface': '#271816',
+        'light-surface-variant': '#FFDAD6',
+        'light-on-surface-variant': '#5B403D',
+        'light-outline': '#8F6F6C',
+        'light-outline-variant': '#E4BEBA',
+        'dark-primary': '#FFB3AC',
+        'dark-on-primary': '#680008',
+        'dark-primary-container': '#D32F2F',
+        'dark-on-primary-container': '#FFF2F0',
+        'dark-secondary': '#FFB3AC',
+        'dark-on-secondary': '#611110',
+        'dark-secondary-container': '#832A26',
+        'dark-on-secondary-container': '#FF9E96',
+        'dark-tertiary': '#7BD1F8',
+        'dark-on-tertiary': '#003546',
+        'dark-tertiary-container': '#004D65',
+        'dark-on-tertiary-container': '#BEE9FF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#12080B',
+        'dark-on-background': '#FCE8EA',
+        'dark-surface': '#12080B',
+        'dark-surface-dim': '#0D0507',
+        'dark-surface-bright': '#3D1F28',
+        'dark-surface-container-lowest': '#0D0507',
+        'dark-surface-container-low': '#1B0D11',
+        'dark-surface-container': '#261218',
+        'dark-surface-container-high': '#331820',
+        'dark-surface-container-highest': '#42202A',
+        'dark-on-surface': '#FCE8EA',
+        'dark-surface-variant': '#4F2631',
+        'dark-on-surface-variant': '#E8C6CA',
+        'dark-outline': '#B38A90',
+        'dark-outline-variant': '#5C2836',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Prompt"', 'sans-serif'],
+        'headline': ['"Prompt"', 'sans-serif'],
+        'title': ['"Noto Sans Thai"', 'sans-serif'],
+        'body': ['"Noto Sans Thai"', 'sans-serif'],
+        'label': ['"Noto Sans Thai"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '240ms',
+        'lamp-swing': '3200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'lamp-swing': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'lamp-swing': 'ease-in-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@500;600;700&amp;family=Noto+Sans+Thai:wght@400;500;600;700&amp;family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    .dark .holo-header {
+      background-image: linear-gradient(125deg, #D32F2F 0%, #9E192F 55%, #4A153B 100%);
+      border-bottom: 1px solid rgba(255, 179, 172, 0.25);
+    }
+    .dark main article {
+      background-image: linear-gradient(135deg, rgba(244, 63, 94, 0.08) 0%, rgba(56, 189, 248, 0.04) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 179, 172, 0.14);
+    }
+  </style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
+
+  <div class="min-h-screen flex flex-col pb-24">
+    <!-- Sticky Red Header -->
+    <header class="holo-header sticky top-0 z-30 bg-brand-red text-light-on-primary-container px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <a href="../login-home/LoginHome.html" aria-label="กลับหน้าแรก" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]">arrow_back</span>
+        </a>
+        <div>
+          <h1 data-design-text-token="title-lg" class="font-headline text-title-lg leading-tight text-light-on-primary">ขายล่วงหน้า</h1>
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-primary">สัปดาห์ 1–7 ธ.ค. • บันทึกอัตโนมัติ</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-gutter-xs">
+        <span data-design-text-token="label-sm" id="save-status" class="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm">บันทึกแล้ว</span>
+        <button type="button" onclick="toggleTheme()" aria-label="สลับโหมดสว่างหรือมืด" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change">
+          <span id="theme-icon" class="material-symbols-outlined text-[22px]">dark_mode</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 px-page-margin py-gutter-lg max-w-md mx-auto w-full flex flex-col gap-gutter-lg">
+
+      <!-- TAB 1: ยอดผลิต (14 กะ อาทิตย์-เสาร์ x 4 สินค้า) -->
+      <section id="panel-prod" role="tabpanel" aria-labelledby="tab-prod" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">ยอดผลิต 14 กะ</h2>
+          <button type="button" onclick="addNewProductPrompt()" class="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-label text-label-sm flex items-center gap-1">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+            <span data-design-text-token="label-sm">เพิ่มสินค้า</span>
+          </button>
+        </div>
+
+        <!-- Day Pills (อา-ส) -->
+        <div class="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวัน">
+          <button type="button" onclick="selectProdDay(0)" class="prod-day-btn min-h-[40px] rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm">อา.</button>
+          <button type="button" onclick="selectProdDay(1)" class="prod-day-btn min-h-[40px] rounded-md bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">จ.</button>
+          <button type="button" onclick="selectProdDay(2)" class="prod-day-btn min-h-[40px] rounded-md bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">อ.</button>
+          <button type="button" onclick="selectProdDay(3)" class="prod-day-btn min-h-[40px] rounded-md bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">พ.</button>
+          <button type="button" onclick="selectProdDay(4)" class="prod-day-btn min-h-[40px] rounded-md bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">พฤ.</button>
+          <button type="button" onclick="selectProdDay(5)" class="prod-day-btn min-h-[40px] rounded-md bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">ศ.</button>
+          <button type="button" onclick="selectProdDay(6)" class="prod-day-btn min-h-[40px] rounded-md bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm">ส.</button>
+        </div>
+
+        <!-- Shift Toggle -->
+        <div class="grid grid-cols-2 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
+          <button type="button" id="btn-prod-A" onclick="selectProdShift(&#39;A&#39;)" class="min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg">
+            กะ A (06:00-15:40)
+          </button>
+          <button type="button" id="btn-prod-B" onclick="selectProdShift(&#39;B&#39;)" class="min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg">
+            กะ B (20:00-04:00)
+          </button>
+        </div>
+
+        <!-- Product Inputs List -->
+        <div id="prod-inputs-list" class="flex flex-col gap-gutter-md"></div>
+
+        <!-- Weekly Total Summary Card -->
+        <article class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex items-center justify-between">
+          <div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">รวมกะนี้ทั้งหมด</span>
+            <p id="prod-shift-total" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">1,950 กก.</p>
+          </div>
+          <span data-design-text-token="label-sm" class="px-3 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm">ซิงก์กับบัญชีแล้ว</span>
+        </article>
+      </section>
+
+      <!-- TAB 2: หักยอด & ราคาประกาศ -->
+      <section id="panel-deduct" role="tabpanel" aria-labelledby="tab-deduct" class="hidden flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">หักยอด &amp; ราคาประกาศ</h2>
+          <button type="button" onclick="addChannelPrompt()" class="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-label text-label-sm flex items-center gap-1">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+            <span data-design-text-token="label-sm">เพิ่มช่องหัก</span>
+          </button>
+        </div>
+
+        <!-- Sale Day Formula Banner -->
+        <div class="rounded-md bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container px-gutter-md py-gutter-sm flex items-center gap-2">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">info</span>
+          <span data-design-text-token="body-md" class="font-body text-body-md">วันขายจันทร์ = กะ B อาทิตย์ + กะ A จันทร์</span>
+        </div>
+
+        <!-- Mode Switch: หักรวมวัน vs แยกกะ A/B -->
+        <div class="grid grid-cols-2 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
+          <button type="button" id="deduct-mode-day" onclick="setDeductMode(&#39;day&#39;)" class="min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg">
+            หักรวมวัน
+          </button>
+          <button type="button" id="deduct-mode-shift" onclick="setDeductMode(&#39;shift&#39;)" class="min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg">
+            แยกกะ A / B
+          </button>
+        </div>
+
+        <!-- Announced Price Card -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">ราคาประกาศ (เปลี่ยนทุก 2 วัน)</h3>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">บาท/กก.</span>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <div class="flex items-center justify-between p-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container">
+              <span class="font-body text-body-md">อก</span>
+              <input type="number" value="68" class="w-16 text-right rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-mono text-mono-md tabular-nums py-1 px-2">
+            </div>
+            <div class="flex items-center justify-between p-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container">
+              <span class="font-body text-body-md">โครง</span>
+              <input type="number" value="32" class="w-16 text-right rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-mono text-mono-md tabular-nums py-1 px-2">
+            </div>
+            <div class="flex items-center justify-between p-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container">
+              <span class="font-body text-body-md">น่องติดสะโพก</span>
+              <input type="number" value="58" class="w-16 text-right rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-mono text-mono-md tabular-nums py-1 px-2">
+            </div>
+            <div class="flex items-center justify-between p-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container">
+              <span class="font-body text-body-md">สันใน</span>
+              <input type="number" value="74" class="w-16 text-right rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-mono text-mono-md tabular-nums py-1 px-2">
+            </div>
+          </div>
+          <input type="text" placeholder="โน้ตช่วงวันที่ใช้ราคาพิเศษ (ถ้าไม่ตรงประกาศ)" class="w-full min-h-[40px] px-3 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md">
+        </article>
+
+        <!-- Deduction Channels -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">หักยอดตามช่องทาง (อกไก่)</h3>
+            <span id="deduct-sum-badge" data-design-text-token="label-sm" class="px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm tabular-nums">รวม 620 กก. (ตรงยอด)</span>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">ลูกค้าพิเศษ</span>
+              <input type="number" value="200" oninput="recalcDeduct()" class="deduct-input min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">แมคโคร</span>
+              <input type="number" value="180" oninput="recalcDeduct()" class="deduct-input min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">เบทาโกร</span>
+              <input type="number" value="140" oninput="recalcDeduct()" class="deduct-input min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">ตลาด</span>
+              <input type="number" value="100" oninput="recalcDeduct()" class="deduct-input min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+            </label>
+          </div>
+        </article>
+      </section>
+
+      <!-- TAB 3: จอง -->
+      <section id="panel-reserve" role="tabpanel" aria-labelledby="tab-reserve" class="hidden flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">จองยอดลูกค้า (วันขายจันทร์)</h2>
+
+        <!-- Remaining Stock Chips -->
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <div class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+            <span class="font-label text-label-lg">อก</span>
+            <span id="rem-breast" class="font-mono text-mono-md text-success dark:text-success-container tabular-nums">เหลือ 180 กก.</span>
+          </div>
+          <div class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+            <span class="font-label text-label-lg">โครง</span>
+            <span class="font-mono text-mono-md text-success dark:text-success-container tabular-nums">เหลือ 95 กก.</span>
+          </div>
+          <div class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+            <span class="font-label text-label-lg">น่องติดสะโพก</span>
+            <span class="font-mono text-mono-md text-warning dark:text-warning-container tabular-nums">เหลือ 40 กก.</span>
+          </div>
+          <div class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between">
+            <span class="font-label text-label-lg">สันใน</span>
+            <span class="font-mono text-mono-md text-success dark:text-success-container tabular-nums">เหลือ 110 กก.</span>
+          </div>
+        </div>
+
+        <!-- Reserve Form -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <h3 data-design-text-token="title-md" class="font-title text-title-md">เพิ่มรายการจอง</h3>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <input id="res-customer" type="text" placeholder="ชื่อลูกค้า" class="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md">
+            <select id="res-shift" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md">
+              <option value="กะ B อา.">กะ B อา. (ชำระก่อน 16:00)</option>
+              <option value="กะ A จ.">กะ A จ. (06:00-15:40)</option>
+            </select>
+            <select id="res-product" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md">
+              <option value="อก">อกไก่ (เหลือ 180)</option>
+              <option value="โครง">โครง (เหลือ 95)</option>
+              <option value="น่องติดสะโพก">น่องติดสะโพก (เหลือ 40)</option>
+              <option value="สันใน">สันใน (เหลือ 110)</option>
+            </select>
+            <input id="res-kg" type="number" oninput="checkOverbook()" placeholder="น้ำหนัก (กก.)" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+            <input id="res-price" type="number" value="68" placeholder="ราคา/กก." class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+          </div>
+
+          <div id="overbook-alert" class="hidden rounded-md bg-light-error-container text-light-on-error-container px-3 py-2 flex items-center gap-2">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">warning</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">เตือน: ยอดจองเกินคงเหลือในกะนี้!</span>
+          </div>
+
+          <button type="button" onclick="addReservation()" class="min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg hover:bg-light-primary active:scale-95 transition-transform duration-state-change">
+            บันทึกการจอง
+          </button>
+        </article>
+
+        <!-- Shift Filter Pills -->
+        <div class="flex flex-wrap gap-2" role="group" aria-label="กรองตามกะ">
+          <button type="button" onclick="filterRes(&#39;all&#39;)" class="res-filter-btn px-3 py-1.5 rounded-full bg-brand-red text-light-on-primary-container font-label text-label-sm">ทั้งหมด</button>
+          <button type="button" onclick="filterRes(&#39;กะ B&#39;)" class="res-filter-btn px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant font-label text-label-sm">กะ B (ชำระก่อน 16:00)</button>
+          <button type="button" onclick="filterRes(&#39;กะ A&#39;)" class="res-filter-btn px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant font-label text-label-sm">กะ A</button>
+        </div>
+
+        <!-- Reservation List -->
+        <div id="res-list" class="flex flex-col gap-gutter-sm">
+          <article data-shift="กะ B" data-prod="อก" data-kg="120" class="res-card rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+            <div class="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <h4 class="font-title text-title-md">เจ๊นุช ตลาดไท</h4>
+                <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">กะ B อา. • อก 120 กก. @ 68 บ.</p>
+                <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">ชำระก่อน 16:00 น.</span>
+              </div>
+              <span data-design-text-token="label-sm" class="res-status-badge px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm shrink-0">คอนเฟิร์ม</span>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <button type="button" onclick="setResStatus(this, &#39;คอนเฟิร์ม&#39;)" class="px-3 py-1 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container font-label text-label-sm">คอนเฟิร์ม</button>
+              <button type="button" onclick="setResStatus(this, &#39;ยกเลิก&#39;)" class="px-3 py-1 rounded-sm bg-light-error-container text-light-on-error-container font-label text-label-sm">ยกเลิกคืนยอด</button>
+            </div>
+          </article>
+          <article data-shift="กะ A" data-prod="น่องติดสะโพก" data-kg="80" class="res-card rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+            <div class="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <h4 class="font-title text-title-md">ร้านเฮียตี๋</h4>
+                <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">กะ A จ. • น่องติดสะโพก 80 กก. @ 58 บ.</p>
+              </div>
+              <span data-design-text-token="label-sm" class="res-status-badge px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm shrink-0">จอง</span>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <button type="button" onclick="setResStatus(this, &#39;คอนเฟิร์ม&#39;)" class="px-3 py-1 rounded-sm bg-success-container text-on-success-container font-label text-label-sm">คอนเฟิร์ม</button>
+              <button type="button" onclick="setResStatus(this, &#39;ยกเลิก&#39;)" class="px-3 py-1 rounded-sm bg-light-error-container text-light-on-error-container font-label text-label-sm">ยกเลิกคืนยอด</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 4: ตรวจ/ย้าย -->
+      <section id="panel-audit" role="tabpanel" aria-labelledby="tab-audit" class="hidden flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">ตรวจยอด &amp; ย้ายข้ามกะ</h2>
+
+        <!-- Reconciliation Table -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md">ต้นทาง = หัก + จอง + เหลือ</h3>
+            <span class="px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm">ตรงกันทุกตัว</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  <th class="py-2">สินค้า</th>
+                  <th class="py-2 text-right">ต้นทาง</th>
+                  <th class="py-2 text-right">หัก</th>
+                  <th class="py-2 text-right">จอง</th>
+                  <th class="py-2 text-right">เหลือ</th>
+                </tr>
+              </thead>
+              <tbody class="font-mono text-mono-md tabular-nums divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+                <tr><td class="py-2 font-body">อก</td><td class="py-2 text-right">920</td><td class="py-2 text-right">620</td><td class="py-2 text-right">120</td><td class="py-2 text-right text-success dark:text-success-container">180</td></tr>
+                <tr><td class="py-2 font-body">โครง</td><td class="py-2 text-right">540</td><td class="py-2 text-right">365</td><td class="py-2 text-right">80</td><td class="py-2 text-right text-success dark:text-success-container">95</td></tr>
+                <tr><td class="py-2 font-body">น่องฯ</td><td class="py-2 text-right">480</td><td class="py-2 text-right">360</td><td class="py-2 text-right">80</td><td class="py-2 text-right text-warning dark:text-warning-container">40</td></tr>
+                <tr><td class="py-2 font-body">สันใน</td><td class="py-2 text-right">310</td><td class="py-2 text-right">150</td><td class="py-2 text-right">50</td><td class="py-2 text-right text-success dark:text-success-container">110</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <!-- One-way Shift/Day Transfer -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <h3 data-design-text-token="title-md" class="font-title text-title-md">ย้ายยอดข้ามกะ/ข้ามวัน (ย้ายแล้วไม่คืน)</h3>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <select class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md">
+              <option>จาก: กะ A จันทร์</option>
+              <option>จาก: กะ B อาทิตย์</option>
+            </select>
+            <select class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md">
+              <option>ไป: กะ B จันทร์</option>
+              <option>ไป: กะ A อังคาร</option>
+            </select>
+            <select class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md">
+              <option>อกไก่</option>
+              <option>โครง</option>
+              <option>น่องติดสะโพก</option>
+            </select>
+            <input type="number" placeholder="กก. ที่ย้าย" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+          </div>
+          <button type="button" onclick="flashSaved(&#39;ย้ายยอดสำเร็จ&#39;)" class="min-h-[44px] rounded-md bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface font-label text-label-lg border border-light-outline-variant">
+            ยืนยันการย้ายยอด
+          </button>
+        </article>
+
+        <!-- Audit Log + Backup/Restore -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <h3 data-design-text-token="title-md" class="font-title text-title-md">ประวัติย้อนกลับ &amp; สำรองข้อมูล</h3>
+          <div class="flex flex-col gap-2 font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <p class="tabular-nums">• 06:42 น. ย้ายอกไก่ 30 กก. จาก กะ A อา. → กะ B อา.</p>
+            <p class="tabular-nums">• 06:15 น. เจ๊นุช คอนเฟิร์ม อก 120 กก. (@68 บ.)</p>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-sm pt-2">
+            <button type="button" onclick="flashSaved(&#39;สำรองข้อมูลแล้ว&#39;)" class="min-h-[44px] rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-label text-label-lg">สำรองข้อมูล</button>
+            <button type="button" onclick="flashSaved(&#39;พร้อมกู้คืน&#39;)" class="min-h-[44px] rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-label text-label-lg">กู้คืนข้อมูล</button>
+          </div>
+        </article>
+      </section>
+
+      <!-- TAB 5: เอกสาร -->
+      <section id="panel-docs" role="tabpanel" aria-labelledby="tab-docs" class="hidden flex flex-col gap-gutter-md">
+        <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">สรุปส่งลูกค้า &amp; ขออนุมัติ</h2>
+
+        <!-- 4 Customer Export Formats -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md">สรุปส่งลูกค้า (4 รูปแบบ)</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">ยืนยันล่าสุด 06:20</span>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <button type="button" onclick="flashSaved(&#39;คัดลอกข้อความแล้ว&#39;)" class="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant flex items-center justify-center gap-2 font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
+              <span>คัดลอกข้อความ</span>
+            </button>
+            <button type="button" onclick="flashSaved(&#39;สร้างรูปส่ง LINE แล้ว&#39;)" class="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant flex items-center justify-center gap-2 font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">image</span>
+              <span>รูปภาพ (LINE)</span>
+            </button>
+            <a href="../customer-confirm/CustomerConfirm.html" class="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant flex items-center justify-center gap-2 font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">link</span>
+              <span>ลิงก์ยืนยันเอง</span>
+            </a>
+            <button type="button" onclick="flashSaved(&#39;สร้างไฟล์ PDF แล้ว&#39;)" class="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant flex items-center justify-center gap-2 font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">picture_as_pdf</span>
+              <span>ไฟล์ PDF</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Supervisor Approval Form (ยืนราคาทั้งสัปดาห์) -->
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md">ฟอร์มขออนุมัติหัวหน้า (ยืนราคา)</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">รออนุมัติ</span>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <input type="text" value="เจ๊นุช ตลาดไท" placeholder="ลูกค้า" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-body text-body-md">
+            <input type="text" value="อกไก่" placeholder="สินค้า" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-body text-body-md">
+            <input type="number" value="68" placeholder="ราคาประกาศ" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-mono text-mono-md tabular-nums">
+            <input type="number" value="65" placeholder="ราคาที่ขอ" class="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-mono text-mono-md tabular-nums">
+            <input type="text" value="1–7 ธ.ค. (ทั้งสัปดาห์)" placeholder="ช่วงวันที่" class="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-body text-body-md">
+            <input type="text" value="ลูกค้าประจำรับเหมา 500 กก./สัปดาห์" placeholder="เหตุผล" class="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant font-body text-body-md">
+          </div>
+          <button type="button" onclick="flashSaved(&#39;ส่งคำขออนุมัติแล้ว&#39;)" class="min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg">
+            ส่งขออนุมัติหัวหน้า
+          </button>
+        </article>
+      </section>
+
+    </main>
+
+    <!-- Sticky Bottom 5-Tab Navigation -->
+    <nav aria-label="เมนูโมดูลขายล่วงหน้า" class="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant">
+      <div role="tablist" class="max-w-md mx-auto grid grid-cols-5 py-1.5">
+        <button role="tab" id="tab-prod" aria-selected="true" aria-controls="panel-prod" onclick="switchTab(&#39;prod&#39;)" class="flex flex-col items-center justify-center gap-0.5 py-1 text-brand-red dark:text-dark-primary">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">inventory_2</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">ยอดผลิต</span>
+        </button>
+        <button role="tab" id="tab-deduct" aria-selected="false" aria-controls="panel-deduct" onclick="switchTab(&#39;deduct&#39;)" class="flex flex-col items-center justify-center gap-0.5 py-1 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">content_cut</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">หักยอด</span>
+        </button>
+        <button role="tab" id="tab-reserve" aria-selected="false" aria-controls="panel-reserve" onclick="switchTab(&#39;reserve&#39;)" class="flex flex-col items-center justify-center gap-0.5 py-1 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">bookmark_added</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">จอง</span>
+        </button>
+        <button role="tab" id="tab-audit" aria-selected="false" aria-controls="panel-audit" onclick="switchTab(&#39;audit&#39;)" class="flex flex-col items-center justify-center gap-0.5 py-1 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">fact_check</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">ตรวจ/ย้าย</span>
+        </button>
+        <button role="tab" id="tab-docs" aria-selected="false" aria-controls="panel-docs" onclick="switchTab(&#39;docs&#39;)" class="flex flex-col items-center justify-center gap-0.5 py-1 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">description</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">เอกสาร</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <script>
+    const products = [
+      { name: 'อก', kg: 620, deducted: 420, reserved: 120 },
+      { name: 'โครง', kg: 540, deducted: 365, reserved: 80 },
+      { name: 'น่องติดสะโพก', kg: 480, deducted: 360, reserved: 80 },
+      { name: 'สันใน', kg: 310, deducted: 150, reserved: 50 }
+    ];
+
+    function getRemaining(p) {
+      return Math.max(0, p.kg - p.deducted - p.reserved);
+    }
+
+    function renderProdInputs() {
+      const container = document.getElementById('prod-inputs-list');
+      container.innerHTML = products.map((p, idx) => `
+        <article class="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
+          <div>
+            <h3 class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">${p.name}</h3>
+            <span class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">น้ำหนักที่ได้มา (กก.)</span>
+          </div>
+          <input type="number" value="${p.kg}" oninput="updateProdKg(${idx}, this.value)" class="w-28 min-h-[44px] px-3 text-right rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums">
+        </article>
+      `).join('');
+      syncAllTabs();
+    }
+
+    function syncAllTabs() {
+      updateShiftTotal();
+      // Sync remaining stock chip for breast
+      const remBreast = document.getElementById('rem-breast');
+      if (remBreast) {
+        remBreast.textContent = `เหลือ ${getRemaining(products[0])} กก.`;
+      }
+      // Sync reconciliation table
+      const tbody = document.querySelector('#panel-audit tbody');
+      if (tbody) {
+        tbody.innerHTML = products.map(p => {
+          const rem = getRemaining(p);
+          const colorCls = rem <= 40 ? 'text-warning' : 'text-success';
+          return `<tr><td class="py-2 font-body">${p.name}</td><td class="py-2 text-right">${p.kg}</td><td class="py-2 text-right">${p.deducted}</td><td class="py-2 text-right">${p.reserved}</td><td class="py-2 text-right ${colorCls}">${rem}</td></tr>`;
+        }).join('');
+      }
+    }
+
+    function updateProdKg(idx, val) {
+      products[idx].kg = Number(val) || 0;
+      syncAllTabs();
+      flashSaved('บันทึกแล้ว');
+    }
+
+    function updateShiftTotal() {
+      const sum = products.reduce((a, b) => a + b.kg, 0);
+      document.getElementById('prod-shift-total').textContent = sum.toLocaleString() + ' กก.';
+    }
+
+    function addNewProductPrompt() {
+      products.push({ name: 'ปีกบน (เพิ่มใหม่)', kg: 150, deducted: 0, reserved: 0 });
+      renderProdInputs();
+      flashSaved('เพิ่มสินค้าแล้ว');
+    }
+
+    function selectProdDay(idx) {
+      document.querySelectorAll('.prod-day-btn').forEach((btn, i) => {
+        if (i === idx) {
+          btn.className = 'prod-day-btn min-h-[40px] rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm';
+        } else {
+          btn.className = 'prod-day-btn min-h-[40px] rounded-md bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm';
+        }
+      });
+    }
+
+    function selectProdShift(shift) {
+      const btnA = document.getElementById('btn-prod-A');
+      const btnB = document.getElementById('btn-prod-B');
+      if (shift === 'A') {
+        btnA.className = 'min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg';
+        btnB.className = 'min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg';
+      } else {
+        btnB.className = 'min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg';
+        btnA.className = 'min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg';
+      }
+    }
+
+    function setDeductMode(mode) {
+      const d = document.getElementById('deduct-mode-day');
+      const s = document.getElementById('deduct-mode-shift');
+      if (mode === 'day') {
+        d.className = 'min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg';
+        s.className = 'min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg';
+      } else {
+        s.className = 'min-h-[40px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary font-label text-label-lg';
+        d.className = 'min-h-[40px] rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-lg';
+      }
+    }
+
+    function recalcDeduct() {
+      let sum = 0;
+      document.querySelectorAll('.deduct-input').forEach(el => sum += Number(el.value) || 0);
+      products[0].deducted = sum;
+      document.getElementById('deduct-sum-badge').textContent = `รวม ${sum} กก. (ตรงยอด)`;
+      syncAllTabs();
+      flashSaved('บันทึกแล้ว');
+    }
+
+    function addChannelPrompt() {
+      flashSaved('เพิ่มช่องหักใหม่แล้ว');
+    }
+
+    function checkOverbook() {
+      const prodName = document.getElementById('res-product').value;
+      const prod = products.find(p => p.name === prodName) || products[0];
+      const kg = Number(document.getElementById('res-kg').value) || 0;
+      const alertBox = document.getElementById('overbook-alert');
+      if (kg > getRemaining(prod)) {
+        alertBox.classList.remove('hidden');
+      } else {
+        alertBox.classList.add('hidden');
+      }
+    }
+
+    function addReservation() {
+      const name = document.getElementById('res-customer').value || 'ลูกค้าใหม่';
+      const shift = document.getElementById('res-shift').value.split(' (')[0];
+      const prodName = document.getElementById('res-product').value;
+      const kg = Number(document.getElementById('res-kg').value) || 50;
+      const price = document.getElementById('res-price').value || '68';
+      const prod = products.find(p => p.name === prodName);
+      if (prod) { prod.reserved += kg; }
+      const isShiftB = shift.includes('กะ B');
+      const list = document.getElementById('res-list');
+      const card = document.createElement('article');
+      card.className = 'rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm';
+      card.innerHTML = `
+        <div>
+          <h4 class="font-title text-title-md">${name}</h4>
+          <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">${shift} • ${prodName} ${kg} กก. @ ${price} บ.</p>
+          ${isShiftB ? '<span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm">ชำระก่อน 16:00 น.</span>' : ''}
+        </div>
+        <span class="px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm shrink-0">จอง</span>
+      `;
+      list.prepend(card);
+      syncAllTabs();
+      flashSaved('จองสำเร็จ');
+    }
+
+    function switchTab(id) {
+      const tabs = ['prod', 'deduct', 'reserve', 'audit', 'docs'];
+      tabs.forEach(t => {
+        const panel = document.getElementById('panel-' + t);
+        const btn = document.getElementById('tab-' + t);
+        if (t === id) {
+          panel.classList.remove('hidden');
+          btn.setAttribute('aria-selected', 'true');
+          btn.classList.add('text-brand-red', 'dark:text-dark-primary');
+          btn.classList.remove('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+        } else {
+          panel.classList.add('hidden');
+          btn.setAttribute('aria-selected', 'false');
+          btn.classList.remove('text-brand-red', 'dark:text-dark-primary');
+          btn.classList.add('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+        }
+      });
+    }
+
+    function flashSaved(msg) {
+      const badge = document.getElementById('save-status');
+      badge.textContent = msg;
+      setTimeout(() => { badge.textContent = 'บันทึกแล้ว'; }, 1800);
+    }
+
+    function toggleTheme() {
+      document.documentElement.classList.toggle('dark');
+      document.getElementById('theme-icon').textContent = document.documentElement.classList.contains('dark') ? 'light_mode' : 'dark_mode';
+    }
+
+    function filterRes(shiftFilter) {
+      document.querySelectorAll('.res-card').forEach(card => {
+        if (shiftFilter === 'all' || card.dataset.shift === shiftFilter) {
+          card.classList.remove('hidden');
+        } else {
+          card.classList.add('hidden');
+        }
+      });
+    }
+
+    function setResStatus(btn, newStatus) {
+      const card = btn.closest('.res-card');
+      const badge = card.querySelector('.res-status-badge');
+      const prevStatus = badge.textContent.trim();
+      const prodName = card.dataset.prod;
+      const kg = Number(card.dataset.kg) || 0;
+      const prod = products.find(p => p.name === prodName);
+      if (newStatus === 'ยกเลิก' && prevStatus !== 'ยกเลิก' && prod) {
+        prod.reserved = Math.max(0, prod.reserved - kg);
+        badge.className = 'res-status-badge px-2.5 py-1 rounded-full bg-light-error-container text-light-on-error-container font-label text-label-sm shrink-0';
+        badge.textContent = 'ยกเลิก';
+        syncAllTabs();
+        flashSaved('คืนยอดเข้าสต็อกแล้ว');
+      } else if (newStatus === 'คอนเฟิร์ม') {
+        if (prevStatus === 'ยกเลิก' && prod) { prod.reserved += kg; }
+        badge.className = 'res-status-badge px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm shrink-0';
+        badge.textContent = 'คอนเฟิร์ม';
+        syncAllTabs();
+        flashSaved('คอนเฟิร์มยอดแล้ว');
+      }
+    }
+
+    renderProdInputs();
+  </script>
+
+
+</body></html>
