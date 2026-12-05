@@ -92,6 +92,8 @@ service cloud.firestore {
         'discountRules',
         'archivedWeeks',
         'customerConfirmState',
+        'activeTeamLinkHash',
+        'teamPasscodeHint',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -112,6 +114,8 @@ service cloud.firestore {
       data.discountRules is map &&
       (!('archivedWeeks' in data) || (data.archivedWeeks is list && data.archivedWeeks.size() <= 52)) &&
       (!('customerConfirmState' in data) || data.customerConfirmState is map) &&
+      (!('activeTeamLinkHash' in data) || (data.activeTeamLinkHash is string && data.activeTeamLinkHash.size() <= 128 && (data.activeTeamLinkHash == '' || data.activeTeamLinkHash.matches('^[a-f0-9]{64}$')))) &&
+      (!('teamPasscodeHint' in data) || (data.teamPasscodeHint is string && data.teamPasscodeHint.size() <= 80)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -132,6 +136,7 @@ service cloud.firestore {
         'role',
         'displayName',
         'addedBy',
+        'joinLinkHash',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -140,7 +145,52 @@ service cloud.firestore {
       data.role in ['owner', 'staff'] &&
       data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
       isValidId(data.addedBy) &&
+      (!('joinLinkHash' in data) || isValidId(data.joinLinkHash)) &&
       data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTeamLink(data) {
+      return data.keys().hasAll([
+        'workspaceId',
+        'workspaceOwnerId',
+        'createdBy',
+        'active',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'workspaceId',
+        'workspaceOwnerId',
+        'createdBy',
+        'active',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.workspaceId) &&
+      isValidId(data.workspaceOwnerId) &&
+      isValidId(data.createdBy) &&
+      data.active is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserWorkspace(data) {
+      return data.keys().hasAll([
+        'uid',
+        'workspaceId',
+        'workspaceOwnerId',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'workspaceId',
+        'workspaceOwnerId',
+        'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      isValidId(data.workspaceId) &&
+      isValidId(data.workspaceOwnerId) &&
       data.updatedAt is timestamp;
     }
 
@@ -320,25 +370,71 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'workspaceOwnerId',
+        'docNumber',
+        'docDate',
+        'requesterName',
+        'salesZone',
         'customer',
+        'customerContact',
         'product',
         'announcedPrice',
         'requestedPrice',
+        'priceItems',
+        'expectedQty',
         'dateRange',
         'reason',
+        'requestType',
+        'requestTypeOther',
+        'marketSource',
+        'marketRefPrice',
+        'marketRefProduct',
+        'marketRefDate',
+        'marketSourceFlag',
+        'evidenceType',
+        'evidenceOtherText',
+        'attachmentName',
+        'attachmentSummary',
         'status',
+        'approvedPrice',
+        'approvedDateRange',
+        'approvalNote',
+        'approvedBy',
+        'approvedAtLabel',
         'createdAtLabel',
         'createdAt',
         'updatedAt'
       ]) &&
       isValidId(data.workspaceOwnerId) &&
+      (!('docNumber' in data) || (data.docNumber is string && data.docNumber.size() <= 60)) &&
+      (!('docDate' in data) || (data.docDate is string && data.docDate.size() <= 40)) &&
+      (!('requesterName' in data) || (data.requesterName is string && data.requesterName.size() <= 120)) &&
+      (!('salesZone' in data) || (data.salesZone is string && data.salesZone.size() <= 120)) &&
       data.customer is string && data.customer.size() >= 1 && data.customer.size() <= 120 &&
+      (!('customerContact' in data) || (data.customerContact is string && data.customerContact.size() <= 120)) &&
       data.product is string && data.product.size() >= 1 && data.product.size() <= 80 &&
       data.announcedPrice is number && data.announcedPrice >= 0 && data.announcedPrice <= 10000 &&
       data.requestedPrice is number && data.requestedPrice >= 0 && data.requestedPrice <= 10000 &&
+      (!('priceItems' in data) || (data.priceItems is list && data.priceItems.size() >= 1 && data.priceItems.size() <= 10 && data.priceItems[0] is map)) &&
+      (!('expectedQty' in data) || (data.expectedQty is string && data.expectedQty.size() <= 120)) &&
       data.dateRange is string && data.dateRange.size() >= 1 && data.dateRange.size() <= 100 &&
-      data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240 &&
-      data.status in ['รออนุมัติ', 'อนุมัติแล้ว', 'ไม่อนุมัติ'] &&
+      data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 400 &&
+      (!('requestType' in data) || data.requestType in ['ยืนราคาทั้งสัปดาห์', 'ขอราคาต่างจากประกาศ', 'ขอยืนราคาเดิม', 'ขอราคาต่ำกว่าราคาประกาศ', 'อื่น ๆ']) &&
+      (!('requestTypeOther' in data) || (data.requestTypeOther is string && data.requestTypeOther.size() <= 120)) &&
+      (!('marketSource' in data) || (data.marketSource is string && data.marketSource.size() <= 120)) &&
+      (!('marketRefPrice' in data) || (data.marketRefPrice is number && data.marketRefPrice >= 0 && data.marketRefPrice <= 10000)) &&
+      (!('marketRefProduct' in data) || (data.marketRefProduct is string && data.marketRefProduct.size() <= 120)) &&
+      (!('marketRefDate' in data) || (data.marketRefDate is string && data.marketRefDate.size() <= 40)) &&
+      (!('marketSourceFlag' in data) || data.marketSourceFlag in ['verbal', 'competitor', 'both', '']) &&
+      (!('evidenceType' in data) || data.evidenceType in ['quotation', 'chat', 'other', 'none']) &&
+      (!('evidenceOtherText' in data) || (data.evidenceOtherText is string && data.evidenceOtherText.size() <= 120)) &&
+      (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 120)) &&
+      (!('attachmentSummary' in data) || (data.attachmentSummary is string && data.attachmentSummary.size() <= 300)) &&
+      data.status in ['รออนุมัติ', 'อนุมัติแล้ว', 'ไม่อนุมัติ', 'อนุมัติโดยมีเงื่อนไข', 'ขอข้อมูลเพิ่มเติม'] &&
+      (!('approvedPrice' in data) || (data.approvedPrice is string && data.approvedPrice.size() <= 80)) &&
+      (!('approvedDateRange' in data) || (data.approvedDateRange is string && data.approvedDateRange.size() <= 100)) &&
+      (!('approvalNote' in data) || (data.approvalNote is string && data.approvalNote.size() <= 300)) &&
+      (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 120)) &&
+      (!('approvedAtLabel' in data) || (data.approvedAtLabel is string && data.approvedAtLabel.size() <= 40)) &&
       data.createdAtLabel is string && data.createdAtLabel.size() <= 40 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
@@ -367,6 +463,56 @@ service cloud.firestore {
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isBootstrapAdmin());
       allow list, create, update, delete: if false;
+    }
+
+    match /teamLinks/{linkHash} {
+      allow get: if isValidId(linkHash) && isVerifiedUser();
+      allow list: if false;
+
+      allow create: if isValidId(linkHash) &&
+        isVerifiedUser() &&
+        isValidTeamLink(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isWorkspaceOwner(incoming().workspaceId)) &&
+        incoming().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)).data.ownerId;
+
+      allow update: if isValidId(linkHash) &&
+        isVerifiedUser() &&
+        isValidTeamLink(incoming()) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().workspaceOwnerId == existing().workspaceOwnerId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isWorkspaceOwner(existing().workspaceId)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']);
+
+      allow delete: if isValidId(linkHash) &&
+        isVerifiedUser() &&
+        (isAdmin() || isWorkspaceOwner(existing().workspaceId));
+    }
+
+    match /userWorkspaces/{uid} {
+      allow get: if isValidId(uid) && isVerifiedUser() && request.auth.uid == uid;
+      allow list: if false;
+
+      allow create, update: if isValidId(uid) &&
+        isVerifiedUser() &&
+        request.auth.uid == uid &&
+        isValidUserWorkspace(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          isWorkspaceOwner(incoming().workspaceId) ||
+          exists(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)/members/$(request.auth.uid)) ||
+          existsAfter(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)/members/$(request.auth.uid))
+        ) &&
+        incoming().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)).data.ownerId;
+
+      allow delete: if isValidId(uid) && isVerifiedUser() && request.auth.uid == uid;
     }
 
     match /workspaces/{workspaceId} {
@@ -409,20 +555,27 @@ service cloud.firestore {
               'discountRules',
               'archivedWeeks',
               'customerConfirmState',
+              'activeTeamLinkHash',
+              'teamPasscodeHint',
               'updatedAt'
             ])
           ) ||
           (
             isWorkspaceMember(workspaceId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
+              'weekStartDate',
+              'products',
+              'channels',
+              'announcedPrices',
+              'specialPriceNote',
               'shiftProduction',
               'closedShifts',
               'deductionMode',
               'deductions',
               'deductionsByDay',
               'deductionsByShift',
-              'announcedPrices',
-              'specialPriceNote',
+              'discountRules',
+              'archivedWeeks',
               'customerConfirmState',
               'updatedAt'
             ])
@@ -436,17 +589,32 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(memberUid) && (
           canAccessWorkspace(workspaceId) || (isVerifiedUser() && request.auth.uid == memberUid)
         );
-        allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().workspaceOwnerId == request.auth.uid);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
 
         allow create: if isValidId(workspaceId) && isValidId(memberUid) &&
           isVerifiedUser() &&
           isValidMember(incoming()) &&
           incoming().uid == memberUid &&
-          incoming().addedBy == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          (isAdmin() || isWorkspaceOwner(workspaceId)) &&
-          incoming().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
+          incoming().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId && (
+            (
+              incoming().addedBy == request.auth.uid &&
+              (isAdmin() || isWorkspaceOwner(workspaceId))
+            ) ||
+            (
+              memberUid == request.auth.uid &&
+              incoming().addedBy == request.auth.uid &&
+              incoming().role == 'staff' &&
+              ('joinLinkHash' in incoming()) &&
+              exists(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)) &&
+              get(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)).data.active == true &&
+              get(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)).data.workspaceId == workspaceId &&
+              get(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)).data.workspaceOwnerId == incoming().workspaceOwnerId
+            )
+          );
 
         allow update: if isValidId(workspaceId) && isValidId(memberUid) &&
           isVerifiedUser() &&
@@ -454,19 +622,36 @@ service cloud.firestore {
           incoming().uid == existing().uid &&
           incoming().workspaceOwnerId == existing().workspaceOwnerId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          (isAdmin() || (
-            isWorkspaceOwner(workspaceId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt'])
-          ));
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              isWorkspaceOwner(workspaceId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt'])
+            ) ||
+            (
+              memberUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'joinLinkHash', 'updatedAt']) &&
+              ('joinLinkHash' in incoming()) &&
+              exists(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)) &&
+              get(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)).data.active == true &&
+              get(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)).data.workspaceId == workspaceId &&
+              get(/databases/$(database)/documents/teamLinks/$(incoming().joinLinkHash)).data.workspaceOwnerId == existing().workspaceOwnerId
+            )
+          );
 
-        allow delete: if isValidId(workspaceId) && isValidId(memberUid) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow delete: if isValidId(workspaceId) && isValidId(memberUid) && (
+          isAdmin() ||
+          isWorkspaceOwner(workspaceId) ||
+          (isVerifiedUser() && request.auth.uid == memberUid)
+        );
       }
 
       // Reservations
       match /reservations/{reservationId} {
         allow get: if isValidId(workspaceId) && isValidId(reservationId) && canAccessWorkspace(workspaceId);
-        allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().workspaceOwnerId == request.auth.uid);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
 
         allow create: if isValidId(workspaceId) && isValidId(reservationId) &&
           isVerifiedUser() &&
@@ -493,13 +678,15 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isValidId(workspaceId) && isValidId(reservationId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow delete: if isValidId(workspaceId) && isValidId(reservationId) && canAccessWorkspace(workspaceId);
       }
 
       // Incoming Pending Orders Queue (lump-sum & daily breakdown)
       match /pendingOrders/{orderId} {
         allow get: if isValidId(workspaceId) && isValidId(orderId) && canAccessWorkspace(workspaceId);
-        allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().workspaceOwnerId == request.auth.uid);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
 
         allow create: if isValidId(workspaceId) && isValidId(orderId) &&
           isVerifiedUser() &&
@@ -534,7 +721,9 @@ service cloud.firestore {
       // Daily Surplus Lots
       match /surplusLots/{lotId} {
         allow get: if isValidId(workspaceId) && isValidId(lotId) && canAccessWorkspace(workspaceId);
-        allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().workspaceOwnerId == request.auth.uid);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
 
         allow create: if isValidId(workspaceId) && isValidId(lotId) &&
           isVerifiedUser() &&
@@ -555,13 +744,15 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['remainingKg', 'soldKg', 'condition', 'updatedAt'])
           );
 
-        allow delete: if isValidId(workspaceId) && isValidId(lotId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+        allow delete: if isValidId(workspaceId) && isValidId(lotId) && canAccessWorkspace(workspaceId);
       }
 
       // Daily Surplus Bids
       match /surplusBids/{bidId} {
         allow get: if isValidId(workspaceId) && isValidId(bidId) && canAccessWorkspace(workspaceId);
-        allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().workspaceOwnerId == request.auth.uid);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
 
         allow create: if isValidId(workspaceId) && isValidId(bidId) &&
           isVerifiedUser() &&
@@ -585,10 +776,12 @@ service cloud.firestore {
         allow delete: if isValidId(workspaceId) && isValidId(bidId) && canAccessWorkspace(workspaceId);
       }
 
-      // Supervisor Approvals
+      // Supervisor Approvals (S&F-SPA Memo)
       match /approvals/{approvalId} {
         allow get: if isValidId(workspaceId) && isValidId(approvalId) && canAccessWorkspace(workspaceId);
-        allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().workspaceOwnerId == request.auth.uid);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
 
         allow create: if isValidId(workspaceId) && isValidId(approvalId) &&
           isVerifiedUser() &&
@@ -607,19 +800,30 @@ service cloud.firestore {
           incoming().updatedAt == request.time && (
             isAdmin() ||
             (
-              isWorkspaceOwner(workspaceId) &&
-              existing().status == 'รออนุมัติ' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              (isWorkspaceOwner(workspaceId) ||
+                (canAccessWorkspace(workspaceId) &&
+                  (existing().status == 'รออนุมัติ' || existing().status == 'ขอข้อมูลเพิ่มเติม'))) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'approvedPrice',
+                'approvedDateRange',
+                'approvalNote',
+                'approvedBy',
+                'approvedAtLabel',
+                'updatedAt'
+              ])
             )
           );
 
-        allow delete: if isValidId(workspaceId) && isValidId(approvalId) && isAdmin();
+        allow delete: if isValidId(workspaceId) && isValidId(approvalId) && (isAdmin() || isWorkspaceOwner(workspaceId));
       }
 
       // Append-Only Audit Logs
       match /auditLogs/{logId} {
         allow get: if isValidId(workspaceId) && isValidId(logId) && canAccessWorkspace(workspaceId);
-        allow list: if isVerifiedUser() && (isBootstrapAdmin() || existing().workspaceOwnerId == request.auth.uid);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
 
         allow create: if isValidId(workspaceId) && isValidId(logId) &&
           isVerifiedUser() &&

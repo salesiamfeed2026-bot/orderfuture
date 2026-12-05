@@ -8,6 +8,10 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import type {
+  ApprovalEvidenceType,
+  ApprovalMarketSourceFlag,
+  ApprovalPriceItem,
+  ApprovalRequestType,
   PendingOrderItem,
   PendingOrderPriority,
   PendingOrderType,
@@ -16,6 +20,17 @@ import type {
   ShiftCode,
   WeeklyAllocationStrategy,
 } from '../types';
+import {
+  type CachedApprovalAttachment,
+  type PreparedDocumentInput,
+  type ProductionExtractionEntry,
+  analyzeProductionDocument,
+  analyzeQuoteDocument,
+  getLocalApprovalAttachment,
+  prepareDocumentForAi,
+  saveLocalApprovalAttachment,
+} from '../utils/aiDocumentClient';
+import { PriceApprovalMemoModal } from './PriceApprovalMemoModal';
 
 export const PreorderHub: React.FC = () => {
   const {
@@ -33,8 +48,8 @@ export const PreorderHub: React.FC = () => {
     selectedConfirmCustomer,
     setSelectedConfirmCustomer,
     updateShiftCell,
+    applyAiProductionImport,
     toggleShiftClosed,
-    toggleDayClosed,
     toggleSaleDayClosed,
     getSaleDayInfo,
     setDeductMode,
@@ -69,17 +84,24 @@ export const PreorderHub: React.FC = () => {
     reconciliationRows,
   } = useAppStore();
 
-  // Tab 1 state (ยอดผลิต 14 กะ)
-  const [selectedDay, setSelectedDay] = useState(1);
-  const [selectedShift, setSelectedShift] = useState<ShiftCode>('A');
+  // Tab 1 state (ยอดผลิต 14 กะ — เริ่มที่ กะ B คืนก่อนหน้า → กะ A เช้าวันขาย)
+  const [selectedShift, setSelectedShift] = useState<ShiftCode>('B');
   const [showAddProd, setShowAddProd] = useState(false);
   const [newProdName, setNewProdName] = useState('');
+  const [showAiProdPanel, setShowAiProdPanel] = useState(false);
+  const [aiProdFile, setAiProdFile] = useState<File | null>(null);
+  const [aiProdText, setAiProdText] = useState('');
+  const [aiProdLoading, setAiProdLoading] = useState(false);
+  const [aiProdError, setAiProdError] = useState<string | null>(null);
+  const [aiProdSummary, setAiProdSummary] = useState<string | null>(null);
+  const [aiProdEntries, setAiProdEntries] = useState<ProductionExtractionEntry[]>([]);
+  const aiProdInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Shared Sale Day selector for Tab 2 (หักยอด), Tab 3 (จอง), and Tab 4 (ตรวจ)
+  // Shared Sale Day selector for Tab 1 (ผลิต), Tab 2 (หักยอด), Tab 3 (จอง), and Tab 4 (ตรวจ)
   const [selectedSaleDay, setSelectedSaleDay] = useState(1); // 0=อา., 1=จ., ... 6=ส.
 
   // Tab 2 state
-  const [deductShift, setDeductShift] = useState<ShiftCode>('A');
+  const [deductShift, setDeductShift] = useState<ShiftCode>('B');
   const [deductProd, setDeductProd] = useState<string>(state.products[0] || 'อก');
   const [showAddChan, setShowAddChan] = useState(false);
   const [newChanName, setNewChanName] = useState('');
@@ -89,6 +111,7 @@ export const PreorderHub: React.FC = () => {
   const [resShiftCode, setResShiftCode] = useState<ShiftCode>('B');
   const [resProduct, setResProduct] = useState(state.products[0] || 'อก');
   const [resKg, setResKg] = useState('');
+  const [resUseAnnouncedPrice, setResUseAnnouncedPrice] = useState(true);
   const [resPrice, setResPrice] = useState(String(state.announcedPrices[state.products[0] || 'อก'] || 68));
   const [resPaid, setResPaid] = useState(false);
   const [draftItems, setDraftItems] = useState<{ product: string; kg: number; price: number }[]>([]);
@@ -124,37 +147,71 @@ export const PreorderHub: React.FC = () => {
   const [poProduct, setPoProduct] = useState(state.products[0] || 'อก');
   const [poQty, setPoQty] = useState('');
   const [poLumpUnit, setPoLumpUnit] = useState<'kg' | 'ton'>('ton');
+  const [poUseAnnouncedPrice, setPoUseAnnouncedPrice] = useState(true);
   const [poPrice, setPoPrice] = useState(String(state.announcedPrices[state.products[0] || 'อก'] || 68));
   const [poItems, setPoItems] = useState<PendingOrderItem[]>([]);
 
   // Tab 4 state
-  const [fromShiftId, setFromShiftId] = useState('1-A');
-  const [toShiftId, setToShiftId] = useState('1-B');
+  const [fromShiftId, setFromShiftId] = useState('0-B');
+  const [toShiftId, setToShiftId] = useState('1-A');
   const [transferProd, setTransferProd] = useState(state.products[0] || 'อก');
   const [transferKg, setTransferKg] = useState('');
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Tab 5 state
+  // Tab 5 state (Official SIAM FEED & FOOD S&F-SPA Memo)
+  const defaultFirstProd = state.products[0] || 'อก';
+  const defaultFirstAnnounced = state.announcedPrices[defaultFirstProd] || 68;
+  const [appRequesterName, setAppRequesterName] = useState('');
+  const [appSalesZone, setAppSalesZone] = useState('');
   const [appCustomer, setAppCustomer] = useState('');
-  const [appProduct, setAppProduct] = useState(state.products[0] || 'อก');
-  const [appAnnounced, setAppAnnounced] = useState('68');
-  const [appRequested, setAppRequested] = useState('65');
+  const [appCustomerContact, setAppCustomerContact] = useState('');
+  const [appRequestType, setAppRequestType] = useState<ApprovalRequestType>('ขอยืนราคาเดิม');
+  const [appRequestTypeOther, setAppRequestTypeOther] = useState('');
+  const [appPriceItems, setAppPriceItems] = useState<ApprovalPriceItem[]>([
+    {
+      product: defaultFirstProd,
+      announcedPrice: defaultFirstAnnounced,
+      customerTargetPrice: defaultFirstAnnounced,
+      requestedPrice: defaultFirstAnnounced,
+    },
+  ]);
+  const [appExpectedQty, setAppExpectedQty] = useState('');
   const [appDateRange, setAppDateRange] = useState(() => `${formatThaiWeekRange(state.weekStartDate)} (ทั้งสัปดาห์)`);
+  const [appMarketSource, setAppMarketSource] = useState('');
+  const [appMarketRefPrice, setAppMarketRefPrice] = useState('');
+  const [appMarketRefProduct, setAppMarketRefProduct] = useState('');
+  const [appMarketRefDate, setAppMarketRefDate] = useState('');
+  const [appMarketSourceFlag, setAppMarketSourceFlag] = useState<ApprovalMarketSourceFlag>('');
+  const [appEvidenceType, setAppEvidenceType] = useState<ApprovalEvidenceType>('none');
+  const [appEvidenceOtherText, setAppEvidenceOtherText] = useState('');
   const [appReason, setAppReason] = useState('');
+  const [appAttachmentFile, setAppAttachmentFile] = useState<File | null>(null);
+  const [appPreparedAttachment, setAppPreparedAttachment] = useState<PreparedDocumentInput | null>(null);
+  const [appAttachmentSummary, setAppAttachmentSummary] = useState('');
+  const [appAiLoading, setAppAiLoading] = useState(false);
+  const [appAiError, setAppAiError] = useState<string | null>(null);
+  const appFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeMemoRequestId, setActiveMemoRequestId] = useState<string | null>(null);
+  const [previewAttachmentModal, setPreviewAttachmentModal] = useState<{
+    title: string;
+    attachment: CachedApprovalAttachment | null;
+    summary?: string;
+  } | null>(null);
   const [copiedTextPreview, setCopiedTextPreview] = useState<string | null>(null);
-
-  const activeShiftId = `${selectedDay}-${selectedShift}`;
-  const isActiveShiftClosed = !!state.closedShifts?.[activeShiftId];
-  const isSelectedDayFullyClosed =
-    !!state.closedShifts?.[`${selectedDay}-A`] && !!state.closedShifts?.[`${selectedDay}-B`];
-  const currentShiftMap = state.shiftProduction[activeShiftId] || {};
-  const rawShiftTotal = state.products.reduce((s, p) => s + (currentShiftMap[p] || 0), 0);
-  const currentShiftTotal = isActiveShiftClosed ? 0 : rawShiftTotal;
 
   const saleDayInfo = useMemo(
     () => getSaleDayInfo(selectedSaleDay),
     [getSaleDayInfo, selectedSaleDay]
   );
+
+  const activeProdShift = selectedShift === 'B' ? saleDayInfo.prevBShift : saleDayInfo.currAShift;
+  const activeShiftId = activeProdShift.id;
+  const isActiveShiftClosed = !!state.closedShifts?.[activeShiftId];
+  const isSelectedSaleDayFullyClosed = saleDayInfo.isSaleDayClosed;
+  const currentShiftMap = state.shiftProduction[activeShiftId] || {};
+  const rawShiftTotal = state.products.reduce((s, p) => s + (currentShiftMap[p] || 0), 0);
+  const currentShiftTotal = isActiveShiftClosed ? 0 : rawShiftTotal;
+  const saleDayCombinedProdTotal = saleDayInfo.rows.reduce((s, r) => s + r.sourceKg, 0);
 
   // Determine effective reserve shift for selectedSaleDay (auto-fallback if selected shift is closed)
   const effectiveResShiftCode: ShiftCode =
@@ -239,13 +296,196 @@ export const PreorderHub: React.FC = () => {
     }
   };
 
+  const currentResAnnounced = state.announcedPrices[resProduct] || state.announcedPrices[normalizeProductBaseName(resProduct)] || 60;
+  const effectiveResPriceValue = resUseAnnouncedPrice
+    ? currentResAnnounced
+    : Number(resPrice) || currentResAnnounced;
+
+  const currentPoAnnounced = state.announcedPrices[poProduct] || state.announcedPrices[normalizeProductBaseName(poProduct)] || 60;
+  const effectivePoPriceValue = poUseAnnouncedPrice
+    ? currentPoAnnounced
+    : Number(poPrice) || currentPoAnnounced;
+
+  const weeklyDeficitItems = useMemo(() => {
+    const items: {
+      key: string;
+      dayIndex: number;
+      label: string;
+      product: string;
+      signedRemainingKg: number;
+      suggestedToShiftId: string;
+    }[] = [];
+    for (let d = 0; d < 7; d++) {
+      const info = getSaleDayInfo(d);
+      if (info.isSaleDayClosed) continue;
+      info.rows.forEach((row) => {
+        if (row.signedRemainingKg < 0) {
+          items.push({
+            key: `${d}-${row.product}`,
+            dayIndex: d,
+            label: `วันขาย${DAYS_SHORT[d]} • ${row.product}`,
+            product: row.product,
+            signedRemainingKg: row.signedRemainingKg,
+            suggestedToShiftId: !info.isCurrAClosed ? info.currAShift.id : info.prevBShift.id,
+          });
+        }
+      });
+    }
+    return items;
+  }, [getSaleDayInfo]);
+
+  const handleAnalyzeProductionWithAi = async () => {
+    setAiProdLoading(true);
+    setAiProdError(null);
+    try {
+      const { result } = await analyzeProductionDocument({
+        products: state.products,
+        weekStartDate: state.weekStartDate,
+        file: aiProdFile,
+        pastedText: aiProdText,
+      });
+      setAiProdSummary(result.summary);
+      setAiProdEntries(result.entries || []);
+      if ((result.entries || []).length === 0) {
+        setAiProdError('AI อ่านไฟล์แล้วไม่พบตัวเลขยอดผลิต ลองแนบรูปที่ชัดขึ้นหรือวางข้อความตารางเพิ่ม');
+      } else {
+        showToast(`AI อ่านยอดผลิตได้ ${result.entries.length} รายการ`);
+      }
+    } catch (err) {
+      setAiProdError(err instanceof Error ? err.message : 'ไม่สามารถวิเคราะห์เอกสารได้');
+    } finally {
+      setAiProdLoading(false);
+    }
+  };
+
+  const handleApplyAiProduction = (mode: 'merge' | 'replace') => {
+    if (aiProdEntries.length === 0) return;
+    applyAiProductionImport(aiProdEntries, mode);
+    setShowAiProdPanel(false);
+    setAiProdEntries([]);
+    setAiProdSummary(null);
+    setAiProdFile(null);
+    setAiProdText('');
+  };
+
+  const handleSelectApprovalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAppAttachmentFile(file);
+    setAppAiError(null);
+    try {
+      const prepared = await prepareDocumentForAi(file);
+      setAppPreparedAttachment(prepared);
+      if (prepared.mimeType.startsWith('image/')) {
+        setAppEvidenceType('chat');
+      } else if (prepared.mimeType === 'application/pdf') {
+        setAppEvidenceType('quotation');
+      } else {
+        setAppEvidenceType('other');
+      }
+      if (!appAttachmentSummary) {
+        setAppAttachmentSummary(`แนบไฟล์: ${file.name}`);
+      }
+      showToast(`แนบไฟล์ ${file.name} แล้ว`);
+    } catch (err) {
+      setAppAiError(err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์แนบได้');
+    }
+    e.target.value = '';
+  };
+
+  const handleAnalyzeQuoteWithAi = async () => {
+    if (!appAttachmentFile && !appAttachmentSummary.trim()) {
+      setAppAiError('กรุณาแนบไฟล์ใบเสนอราคา หรือรูปแชทลูกค้าก่อนให้ AI อ่าน');
+      return;
+    }
+    setAppAiLoading(true);
+    setAppAiError(null);
+    try {
+      const { result, prepared } = await analyzeQuoteDocument({
+        products: state.products,
+        announcedPrices: state.announcedPrices,
+        file: appAttachmentFile,
+        pastedText: appAttachmentSummary.trim() || undefined,
+      });
+      if (prepared) setAppPreparedAttachment(prepared);
+      if (result.customer) setAppCustomer(result.customer);
+      if (result.customerContact) setAppCustomerContact(result.customerContact);
+
+      const resolveProductAndAnnounced = (rawName: string) => {
+        const matched =
+          state.products.find(
+            (p) =>
+              p === rawName ||
+              normalizeProductBaseName(p) === normalizeProductBaseName(rawName)
+          ) ||
+          rawName ||
+          state.products[0] ||
+          'อก';
+        const ann =
+          state.announcedPrices[matched] ??
+          state.announcedPrices[normalizeProductBaseName(matched)] ??
+          60;
+        return { matched, ann };
+      };
+
+      if (result.priceItems && result.priceItems.length > 0) {
+        setAppPriceItems(
+          result.priceItems.map((it) => {
+            const { matched, ann } = resolveProductAndAnnounced(it.product);
+            const reqPrice = it.requestedPrice > 0 ? it.requestedPrice : ann;
+            const custTarget =
+              it.customerTargetPrice > 0 ? it.customerTargetPrice : reqPrice;
+            return {
+              product: matched,
+              announcedPrice: ann,
+              customerTargetPrice: custTarget,
+              requestedPrice: reqPrice,
+            };
+          })
+        );
+      } else if (result.product) {
+        const { matched, ann } = resolveProductAndAnnounced(result.product);
+        const reqPrice = result.requestedPrice > 0 ? result.requestedPrice : ann;
+        setAppPriceItems([
+          {
+            product: matched,
+            announcedPrice: ann,
+            customerTargetPrice: reqPrice,
+            requestedPrice: reqPrice,
+          },
+        ]);
+      }
+
+      if (result.expectedQty) setAppExpectedQty(result.expectedQty);
+      setAppRequestType(result.requestType);
+      if (result.dateRange) setAppDateRange(result.dateRange);
+      if (result.reason) setAppReason(result.reason);
+      if (result.marketSource) setAppMarketSource(result.marketSource);
+      if (result.marketRefPrice && result.marketRefPrice > 0) {
+        setAppMarketRefPrice(String(result.marketRefPrice));
+      }
+      if (result.marketRefProduct) setAppMarketRefProduct(result.marketRefProduct);
+      if (result.marketRefDate) setAppMarketRefDate(result.marketRefDate);
+      if (result.marketSource || (result.marketRefPrice && result.marketRefPrice > 0)) {
+        setAppMarketSourceFlag('competitor');
+      }
+      if (result.evidenceType) setAppEvidenceType(result.evidenceType);
+      if (result.attachmentSummary) setAppAttachmentSummary(result.attachmentSummary);
+      showToast('AI อ่านข้อมูลลงแบบฟอร์ม S&F-SPA แล้ว');
+    } catch (err) {
+      setAppAiError(err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ขอราคาได้');
+    } finally {
+      setAppAiLoading(false);
+    }
+  };
+
   const handleAddDraftItem = () => {
     const kg = Number(resKg) || 0;
     if (kg <= 0) {
       showToast('กรุณาระบุน้ำหนัก (กก.) ก่อนเพิ่มลงบิล');
       return;
     }
-    const price = Number(resPrice) || state.announcedPrices[resProduct] || 68;
+    const price = effectiveResPriceValue;
     setDraftItems((prev) => [...prev, { product: resProduct, kg, price }]);
     setResKg('');
     showToast(`เพิ่ม ${resProduct} ${kg} กก. ลงบิลแล้ว`);
@@ -258,7 +498,7 @@ export const PreorderHub: React.FC = () => {
     }
     const customer = resCustomer.trim() || 'ลูกค้าใหม่';
     const currentKg = Number(resKg) || 0;
-    const currentPrice = Number(resPrice) || state.announcedPrices[resProduct] || 68;
+    const currentPrice = effectiveResPriceValue;
 
     if (draftItems.length > 0) {
       const itemsToSave =
@@ -298,7 +538,7 @@ export const PreorderHub: React.FC = () => {
 
   const handleSaveWeeklyBulk = () => {
     const customer = resCustomer.trim() || 'ลูกค้าเหมาสัปดาห์';
-    const price = Number(resPrice) || state.announcedPrices[resProduct] || 68;
+    const price = effectiveResPriceValue;
     if (allocatedSumKg <= 0) {
       showToast('กรุณาระบุยอดสั่งซื้อ');
       return;
@@ -336,7 +576,7 @@ export const PreorderHub: React.FC = () => {
       showToast('กรุณาระบุจำนวนสินค้าก่อนเพิ่ม');
       return;
     }
-    const price = Number(poPrice) || state.announcedPrices[poProduct] || 60;
+    const price = effectivePoPriceValue;
     const item: PendingOrderItem =
       poOrderType === 'daily'
         ? { product: poProduct, kg, price, dayIndex: poDayIndex, shiftCode: poShiftCode }
@@ -351,7 +591,7 @@ export const PreorderHub: React.FC = () => {
       poOrderType === 'lump' && poLumpUnit === 'ton'
         ? Math.round(rawNum * 1000)
         : Math.round(rawNum);
-    const price = Number(poPrice) || state.announcedPrices[poProduct] || 60;
+    const price = effectivePoPriceValue;
     const extraItem: PendingOrderItem | null =
       inlineKg > 0
         ? poOrderType === 'daily'
@@ -522,15 +762,102 @@ export const PreorderHub: React.FC = () => {
   };
 
   const handleSubmitApproval = () => {
-    submitApproval({
+    const cleanItems: ApprovalPriceItem[] = (
+      appPriceItems.length > 0
+        ? appPriceItems
+        : [
+            {
+              product: defaultFirstProd,
+              announcedPrice: defaultFirstAnnounced,
+              customerTargetPrice: defaultFirstAnnounced,
+              requestedPrice: defaultFirstAnnounced,
+            },
+          ]
+    ).map((it) => ({
+      product: it.product.trim() || defaultFirstProd,
+      announcedPrice: Math.max(0, Number(it.announcedPrice) || 0),
+      customerTargetPrice: Math.max(0, Number(it.customerTargetPrice) || 0),
+      requestedPrice: Math.max(0, Number(it.requestedPrice) || Number(it.announcedPrice) || 0),
+    }));
+
+    const primary = cleanItems[0];
+    const createdId = submitApproval({
+      requesterName: appRequesterName.trim() || undefined,
+      salesZone: appSalesZone.trim() || undefined,
       customer: appCustomer.trim() || 'ลูกค้าประจำ',
-      product: appProduct.trim() || 'อกไก่',
-      announcedPrice: Number(appAnnounced) || 68,
-      requestedPrice: Number(appRequested) || 65,
+      customerContact: appCustomerContact.trim() || undefined,
+      product: primary.product,
+      announcedPrice: primary.announcedPrice,
+      requestedPrice: primary.requestedPrice,
+      priceItems: cleanItems,
+      expectedQty: appExpectedQty.trim() || undefined,
       dateRange: appDateRange.trim() || formatThaiWeekRange(state.weekStartDate),
-      reason: appReason.trim() || 'ยืนราคาลูกค้าประจำ',
+      reason:
+        appReason.trim() ||
+        (appRequestType === 'ขอยืนราคาเดิม' || appRequestType === 'ยืนราคาทั้งสัปดาห์'
+          ? 'ลูกค้าขอยืนราคาเดิมทั้งสัปดาห์'
+          : 'ขออนุมัติราคาขายพิเศษ'),
+      requestType: appRequestType,
+      ...(appRequestType === 'อื่น ๆ' && appRequestTypeOther.trim()
+        ? { requestTypeOther: appRequestTypeOther.trim() }
+        : {}),
+      ...(appMarketSource.trim() ? { marketSource: appMarketSource.trim() } : {}),
+      ...(Number(appMarketRefPrice) > 0 ? { marketRefPrice: Number(appMarketRefPrice) } : {}),
+      ...(appMarketRefProduct.trim() ? { marketRefProduct: appMarketRefProduct.trim() } : {}),
+      ...(appMarketRefDate.trim() ? { marketRefDate: appMarketRefDate.trim() } : {}),
+      ...(appMarketSourceFlag ? { marketSourceFlag: appMarketSourceFlag } : {}),
+      evidenceType: appEvidenceType,
+      ...(appEvidenceType === 'other' && appEvidenceOtherText.trim()
+        ? { evidenceOtherText: appEvidenceOtherText.trim() }
+        : {}),
+      ...(appPreparedAttachment?.fileName || appAttachmentFile?.name
+        ? { attachmentName: (appPreparedAttachment?.fileName || appAttachmentFile?.name || '').slice(0, 120) }
+        : {}),
+      ...(appAttachmentSummary.trim()
+        ? { attachmentSummary: appAttachmentSummary.trim().slice(0, 240) }
+        : {}),
     });
+
+    if (appPreparedAttachment) {
+      saveLocalApprovalAttachment(createdId, {
+        name: appPreparedAttachment.fileName,
+        mimeType: appPreparedAttachment.mimeType,
+        dataUrl: appPreparedAttachment.previewDataUrl,
+        textSnippet: appPreparedAttachment.textContent,
+      });
+    }
+
+    setAppCustomer('');
+    setAppCustomerContact('');
+    setAppExpectedQty('');
+    setAppMarketSource('');
+    setAppMarketRefPrice('');
+    setAppMarketRefProduct('');
+    setAppMarketRefDate('');
+    setAppMarketSourceFlag('');
+    setAppEvidenceType('none');
+    setAppEvidenceOtherText('');
+    setAppRequestTypeOther('');
+    setAppReason('');
+    setAppPriceItems([
+      {
+        product: defaultFirstProd,
+        announcedPrice: defaultFirstAnnounced,
+        customerTargetPrice: defaultFirstAnnounced,
+        requestedPrice: defaultFirstAnnounced,
+      },
+    ]);
+    setAppAttachmentFile(null);
+    setAppPreparedAttachment(null);
+    setAppAttachmentSummary('');
+    setAppAiError(null);
+    setActiveMemoRequestId(createdId);
   };
+
+  const activeMemoRequest = useMemo(
+    () => (activeMemoRequestId ? state.approvals.find((a) => a.id === activeMemoRequestId) || null : null),
+    [activeMemoRequestId, state.approvals]
+  );
 
   const filteredReservations = state.reservations.filter((r) => {
     if (resFilter === 'all') return true;
@@ -612,17 +939,184 @@ export const PreorderHub: React.FC = () => {
               <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                 ยอดผลิต 14 กะ
               </h2>
-              <button
-                type="button"
-                onClick={() => setShowAddProd((v) => !v)}
-                className="px-3 py-1.5 min-h-[36px] rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-label text-label-sm flex items-center gap-1 whitespace-nowrap shrink-0"
-              >
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                  add
-                </span>
-                <span>เพิ่มสินค้า</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowAiProdPanel((v) => !v)}
+                  className={`px-3 py-1.5 min-h-[36px] rounded-full font-label text-label-sm flex items-center gap-1 whitespace-nowrap transition-colors ${
+                    showAiProdPanel
+                      ? 'bg-brand-red text-light-on-primary-container'
+                      : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    auto_awesome
+                  </span>
+                  <span>AI อ่านไฟล์/รูป</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddProd((v) => !v)}
+                  className="px-3 py-1.5 min-h-[36px] rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-label text-label-sm flex items-center gap-1 whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    add
+                  </span>
+                  <span>เพิ่มสินค้า</span>
+                </button>
+              </div>
             </div>
+
+            {showAiProdPanel && (
+              <article className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-brand-red p-gutter-md flex flex-col gap-gutter-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-title text-title-md flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[20px] text-brand-red">
+                        document_scanner
+                      </span>
+                      <span>AI อ่านยอดผลิตจากรูป / Excel / PDF / ข้อความ</span>
+                    </h3>
+                    <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      แนบตารางแผนผลิตประจำสัปดาห์ AI จะแยกวันขายและกะ B→A ให้ตรวจสอบก่อนนำเข้า
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAiProdPanel(false)}
+                    className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-light-surface-container"
+                    aria-label="ปิดกล่อง AI อ่านยอดผลิต"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => aiProdInputRef.current?.click()}
+                    className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">upload_file</span>
+                    <span>{aiProdFile ? aiProdFile.name : 'เลือกไฟล์ / รูปภาพ (JPG, PNG, PDF, Excel, CSV)'}</span>
+                  </button>
+                  {aiProdFile && (
+                    <button
+                      type="button"
+                      onClick={() => setAiProdFile(null)}
+                      className="font-label text-label-sm text-light-error dark:text-dark-error underline"
+                    >
+                      ลบไฟล์
+                    </button>
+                  )}
+                  <input
+                    ref={aiProdInputRef}
+                    type="file"
+                    accept="image/*,.pdf,.xlsx,.xls,.csv,.txt"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setAiProdFile(f);
+                      setAiProdError(null);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </div>
+
+                <textarea
+                  rows={3}
+                  value={aiProdText}
+                  onChange={(e) => setAiProdText(e.target.value)}
+                  placeholder="หรือวางข้อความตารางผลิตจาก LINE / Excel เช่น 'จันทร์ กะ B: อก 500 โครง 300, อังคาร กะ A: อก 450...'"
+                  className="w-full p-2.5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                />
+
+                {aiProdError && (
+                  <div className="rounded-md bg-light-error-container text-light-on-error-container px-3 py-2 font-label text-label-sm">
+                    {aiProdError}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={aiProdLoading}
+                  onClick={() => void handleAnalyzeProductionWithAi()}
+                  className="min-h-[44px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  <span className="material-symbols-outlined text-[20px]">
+                    {aiProdLoading ? 'hourglass_top' : 'auto_awesome'}
+                  </span>
+                  <span>{aiProdLoading ? 'กำลังให้ AI อ่านตารางผลิต...' : 'ให้ AI อ่านยอดผลิต'}</span>
+                </button>
+
+                {aiProdEntries.length > 0 && (
+                  <div className="flex flex-col gap-2 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                    {aiProdSummary && (
+                      <p className="font-label text-label-sm text-success dark:text-success-container">
+                        {aiProdSummary}
+                      </p>
+                    )}
+                    <div className="max-h-60 overflow-y-auto flex flex-col gap-1.5">
+                      {aiProdEntries.map((entry, idx) => (
+                        <div
+                          key={`${entry.dayIndex}-${entry.shift}-${entry.product}-${idx}`}
+                          className="grid grid-cols-12 items-center gap-1.5 px-2 py-1.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container text-label-sm font-mono tabular-nums"
+                        >
+                          <span className="col-span-4 font-body truncate">
+                            {DAYS_SHORT[entry.dayIndex]} กะ {entry.shift} (ขาย{DAYS_SHORT[entry.saleDayIndex]})
+                          </span>
+                          <span className="col-span-3 font-body truncate">{entry.product}</span>
+                          {entry.isClosed ? (
+                            <span className="col-span-3 text-right text-light-error dark:text-dark-error">
+                              ปิดหยุด
+                            </span>
+                          ) : (
+                            <input
+                              type="number"
+                              min={0}
+                              value={entry.kg}
+                              onChange={(e) => {
+                                const val = Math.max(0, Math.round(Number(e.target.value) || 0));
+                                setAiProdEntries((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, kg: val } : item))
+                                );
+                              }}
+                              className="col-span-3 text-right px-1.5 py-0.5 rounded-sm border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAiProdEntries((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="ลบแถวนี้"
+                            className="col-span-2 text-right text-light-error dark:text-dark-error"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">close</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleApplyAiProduction('merge')}
+                        className="min-h-[42px] px-2 rounded-md bg-success-container text-on-success-container font-label text-label-sm"
+                      >
+                        เติม/อัปเดตเฉพาะรายการนี้ ({aiProdEntries.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyAiProduction('replace')}
+                        className="min-h-[42px] px-2 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm"
+                      >
+                        แทนที่ยอดทั้งสัปดาห์
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </article>
+            )}
 
             {showAddProd && (
               <form
@@ -645,61 +1139,69 @@ export const PreorderHub: React.FC = () => {
               </form>
             )}
 
-            {/* Day Pills (อา-ส) */}
-            <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวัน">
-              {DAYS_SHORT.map((label, idx) => {
-                const aClosed = !!state.closedShifts?.[`${idx}-A`];
-                const bClosed = !!state.closedShifts?.[`${idx}-B`];
-                const allClosed = aClosed && bClosed;
-                const partialClosed = aClosed !== bClosed;
-                return (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => setSelectedDay(idx)}
-                    className={`min-h-[48px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
-                      selectedDay === idx
-                        ? 'bg-brand-red text-light-on-primary-container'
-                        : allClosed
-                          ? 'bg-light-error-container/70 text-light-on-error-container'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                    }`}
-                  >
-                    <span className={allClosed ? 'line-through' : ''}>{label}</span>
-                    {allClosed && (
-                      <span className="text-[10px] leading-none opacity-90">หยุด</span>
-                    )}
-                    {partialClosed && (
-                      <span className="text-[10px] leading-none opacity-80">1 กะ</span>
-                    )}
-                  </button>
-                );
-              })}
+            {/* Sale Day Pills (ของขายวันไหน: อา-ส) */}
+            <div className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                เลือกวันขาย (ยอดผลิต กะ B คืนก่อนหน้า + กะ A เช้าวันขาย)
+              </span>
+              <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายสำหรับกรอกยอดผลิต">
+                {DAYS_SHORT.map((label, idx) => {
+                  const info = getSaleDayInfo(idx);
+                  const allClosed = info.isSaleDayClosed;
+                  const partialClosed = info.isPrevBClosed !== info.isCurrAClosed;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => setSelectedSaleDay(idx)}
+                      className={`min-h-[48px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
+                        selectedSaleDay === idx
+                          ? 'bg-brand-red text-light-on-primary-container'
+                          : allClosed
+                            ? 'bg-light-error-container/70 text-light-on-error-container'
+                            : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                      }`}
+                    >
+                      <span className={allClosed ? 'line-through' : ''}>{label}</span>
+                      {allClosed && (
+                        <span className="text-[10px] leading-none opacity-90">หยุด</span>
+                      )}
+                      {partialClosed && (
+                        <span className="text-[10px] leading-none opacity-80">1 กะ</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Shift Toggle */}
+            {/* Shift Toggle: B first (เริ่มผลิตก่อน) -> A second (ผลิตต่อเช้า) */}
             <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
-              {(['A', 'B'] as const).map((shiftCode) => {
-                const shiftClosed = !!state.closedShifts?.[`${selectedDay}-${shiftCode}`];
+              {(['B', 'A'] as const).map((shiftCode) => {
+                const targetShift = shiftCode === 'B' ? saleDayInfo.prevBShift : saleDayInfo.currAShift;
+                const shiftClosed = !!state.closedShifts?.[targetShift.id];
                 return (
                   <button
                     key={shiftCode}
                     type="button"
                     onClick={() => setSelectedShift(shiftCode)}
-                    className={`min-h-[44px] rounded-sm font-label text-label-sm sm:text-label-lg px-2 flex items-center justify-center gap-1.5 transition-colors duration-state-change ${
+                    className={`min-h-[50px] rounded-sm font-label text-label-sm sm:text-label-lg px-2 py-1 flex flex-col items-center justify-center transition-colors duration-state-change ${
                       selectedShift === shiftCode
                         ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary shadow-xs'
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                     }`}
                   >
-                    <span>
-                      {shiftCode === 'A' ? 'กะ A (06:00-15:40)' : 'กะ B (20:00-04:00)'}
+                    <div className="flex items-center gap-1.5">
+                      <span>{targetShift.shortLabel}</span>
+                      {shiftClosed && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[10px] whitespace-nowrap">
+                          ปิด
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] opacity-80 font-body">
+                      {shiftCode === 'B' ? '1. เริ่มผลิตก่อน (20:00-04:00)' : '2. ผลิตต่อเช้า (06:00-15:40)'}
                     </span>
-                    {shiftClosed && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[10px] whitespace-nowrap">
-                        ปิด
-                      </span>
-                    )}
                   </button>
                 );
               })}
@@ -719,8 +1221,8 @@ export const PreorderHub: React.FC = () => {
                   {isActiveShiftClosed ? 'event_busy' : 'storefront'}
                 </span>
                 <span className="font-label text-label-sm truncate">
-                  {DAYS_FULL[selectedDay]} กะ {selectedShift}:{' '}
-                  {isActiveShiftClosed ? 'ปิดวันหยุด (ยอดพร้อมขาย 0 กก.)' : 'เปิดผลิตและขายปกติ'}
+                  {activeProdShift.dayName} กะ {selectedShift} (ของขายวัน{DAYS_FULL[selectedSaleDay]}):{' '}
+                  {isActiveShiftClosed ? 'ปิดวันหยุด (0 กก.)' : 'เปิดผลิตปกติ'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -733,14 +1235,14 @@ export const PreorderHub: React.FC = () => {
                       : 'bg-light-error-container text-light-on-error-container'
                   }`}
                 >
-                  {isActiveShiftClosed ? `เปิดกะ ${selectedShift}` : `ปิดกะ ${selectedShift}`}
+                  {isActiveShiftClosed ? `เปิด${activeProdShift.shortLabel}` : `ปิด${activeProdShift.shortLabel}`}
                 </button>
                 <button
                   type="button"
-                  onClick={() => toggleDayClosed(selectedDay)}
+                  onClick={() => toggleSaleDayClosed(selectedSaleDay)}
                   className="min-h-[36px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm whitespace-nowrap"
                 >
-                  {isSelectedDayFullyClosed ? 'เปิดทั้งวัน' : 'หยุดทั้งวัน'}
+                  {isSelectedSaleDayFullyClosed ? 'เปิดวันขายนี้' : 'หยุดวันขายนี้'}
                 </button>
               </div>
             </div>
@@ -790,30 +1292,60 @@ export const PreorderHub: React.FC = () => {
               ))}
             </div>
 
-            {/* Weekly/Shift Total Summary Card */}
-            <article className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex items-center justify-between gap-3">
-              <div>
-                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  รวมกะนี้ทั้งหมด ({DAYS_SHORT[selectedDay]} กะ {selectedShift})
+            {/* Full Sale-Day Summary Card */}
+            <article className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    รวมกะนี้ ({activeProdShift.shortLabel}) • สรุปทั้งวันขาย{DAYS_FULL[selectedSaleDay]} (B+A)
+                  </span>
+                  <p className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                    กะนี้ {currentShiftTotal.toLocaleString()} กก. • ทั้งวัน {saleDayCombinedProdTotal.toLocaleString()} กก.
+                    {isActiveShiftClosed && rawShiftTotal > 0 && (
+                      <span className="ml-2 font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        (ปิดหยุด • ค่าเดิม {rawShiftTotal.toLocaleString()} กก.)
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <span
+                  className={`px-3 py-1 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${
+                    isActiveShiftClosed
+                      ? 'bg-light-error-container text-light-on-error-container'
+                      : saleDayInfo.hasDeficit
+                        ? 'bg-light-error-container text-light-on-error-container'
+                        : 'bg-success-container text-on-success-container'
+                  }`}
+                >
+                  {isActiveShiftClosed
+                    ? 'ปิดหยุดขาย'
+                    : saleDayInfo.hasDeficit
+                      ? 'บางรายการติดลบ'
+                      : 'ซิงก์กับบัญชีแล้ว'}
                 </span>
-                <p className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
-                  {currentShiftTotal.toLocaleString()} กก.
-                  {isActiveShiftClosed && rawShiftTotal > 0 && (
-                    <span className="ml-2 font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      (ปิดหยุด • ค่าเดิม {rawShiftTotal.toLocaleString()} กก.)
-                    </span>
-                  )}
-                </p>
               </div>
-              <span
-                className={`px-3 py-1 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${
-                  isActiveShiftClosed
-                    ? 'bg-light-error-container text-light-on-error-container'
-                    : 'bg-success-container text-on-success-container'
-                }`}
-              >
-                {isActiveShiftClosed ? 'ปิดหยุดขาย' : 'ซิงก์กับบัญชีแล้ว'}
-              </span>
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant font-mono text-label-sm tabular-nums">
+                <div>
+                  <span className="block opacity-75">หักช่องทาง</span>
+                  {saleDayInfo.totalDeductedKg.toLocaleString()} กก.
+                </div>
+                <div>
+                  <span className="block opacity-75">ลูกค้าจอง ({saleDayInfo.reservationsCount})</span>
+                  {saleDayInfo.totalReservedKg.toLocaleString()} กก. ({saleDayInfo.totalReservedBaht.toLocaleString()} บ.)
+                </div>
+                <div>
+                  <span className="block opacity-75">คงเหลือ / ขาด</span>
+                  <span
+                    className={
+                      saleDayInfo.totalSignedRemainingKg < 0
+                        ? 'text-light-error dark:text-dark-error font-semibold'
+                        : 'text-success dark:text-success-container'
+                    }
+                  >
+                    {saleDayInfo.totalSignedRemainingKg.toLocaleString()} กก.
+                  </span>
+                </div>
+              </div>
             </article>
           </section>
         )}
@@ -905,7 +1437,7 @@ export const PreorderHub: React.FC = () => {
               </button>
             </div>
 
-            {/* Mode Switch (กะ A / B แยกได้เฉพาะวันจันทร์ หรือรวมรายวันทุกวัน) */}
+            {/* Mode Switch (กะ B / A แยกได้เฉพาะวันจันทร์ หรือรวมรายวันทุกวัน) */}
             {selectedSaleDay === 1 && (
               <>
                 <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
@@ -929,23 +1461,12 @@ export const PreorderHub: React.FC = () => {
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                     }`}
                   >
-                    แยกกะ A / B
+                    แยกกะ B / A
                   </button>
                 </div>
 
                 {state.deductionMode === 'shift' && (
                   <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setDeductShift('A')}
-                      className={`min-h-[40px] rounded-md font-label text-label-sm border ${
-                        deductShift === 'A'
-                          ? 'bg-brand-red text-light-on-primary border-brand-red'
-                          : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
-                      }`}
-                    >
-                      กำลังแก้ไข: กะ A (06:00-15:40)
-                    </button>
                     <button
                       type="button"
                       onClick={() => setDeductShift('B')}
@@ -955,7 +1476,18 @@ export const PreorderHub: React.FC = () => {
                           : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
                       }`}
                     >
-                      กำลังแก้ไข: กะ B (20:00-04:00)
+                      1. {saleDayInfo.prevBShift.shortLabel} (20:00-04:00)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeductShift('A')}
+                      className={`min-h-[40px] rounded-md font-label text-label-sm border ${
+                        deductShift === 'A'
+                          ? 'bg-brand-red text-light-on-primary border-brand-red'
+                          : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
+                      }`}
+                    >
+                      2. {saleDayInfo.currAShift.shortLabel} (06:00-15:40)
                     </button>
                   </div>
                 )}
@@ -1373,7 +1905,9 @@ export const PreorderHub: React.FC = () => {
                                 onChange={(e) => {
                                   const p = e.target.value;
                                   setPoProduct(p);
-                                  setPoPrice(String(state.announcedPrices[p] || 60));
+                                  if (poUseAnnouncedPrice) {
+                                    setPoPrice(String(state.announcedPrices[p] || 60));
+                                  }
                                 }}
                                 className="col-span-2 sm:col-span-1 min-h-[42px] px-2.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
                               >
@@ -1407,14 +1941,37 @@ export const PreorderHub: React.FC = () => {
                                   </button>
                                 )}
                               </div>
-                              <input
-                                type="number"
-                                min={0}
-                                value={poPrice}
-                                onChange={(e) => setPoPrice(e.target.value)}
-                                placeholder="ราคา/กก."
-                                className="min-h-[42px] px-2.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums"
-                              />
+                              <div className="flex flex-col gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  disabled={poUseAnnouncedPrice}
+                                  value={poUseAnnouncedPrice ? String(currentPoAnnounced) : poPrice}
+                                  onChange={(e) => {
+                                    setPoUseAnnouncedPrice(false);
+                                    setPoPrice(e.target.value);
+                                  }}
+                                  placeholder={`ประกาศ ${currentPoAnnounced} บ.`}
+                                  className="min-h-[42px] px-2.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums disabled:opacity-75"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = !poUseAnnouncedPrice;
+                                    setPoUseAnnouncedPrice(next);
+                                    if (next) setPoPrice(String(currentPoAnnounced));
+                                  }}
+                                  className={`px-2 py-0.5 rounded-sm font-label text-[11px] text-left transition-colors ${
+                                    poUseAnnouncedPrice
+                                      ? 'bg-success-container text-on-success-container'
+                                      : 'bg-light-surface-container dark:bg-dark-surface-container-low text-light-on-surface-variant'
+                                  }`}
+                                >
+                                  {poUseAnnouncedPrice
+                                    ? `✓ ราคาตามประกาศ (${currentPoAnnounced} บ.)`
+                                    : `ใช้ราคาประกาศ (${currentPoAnnounced} บ.)`}
+                                </button>
+                              </div>
                               <button
                                 type="button"
                                 onClick={handleAddPendingDraftItem}
@@ -1805,8 +2362,12 @@ export const PreorderHub: React.FC = () => {
                   {saleDayInfo.rows.map((row) => (
                     <div
                       key={row.product}
-                      className={`rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex items-center justify-between gap-2 ${
-                        saleDayInfo.isSaleDayClosed ? 'opacity-60' : ''
+                      className={`rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border p-gutter-sm flex items-center justify-between gap-2 ${
+                        saleDayInfo.isSaleDayClosed
+                          ? 'opacity-60 border-light-outline-variant dark:border-dark-outline-variant'
+                          : row.signedRemainingKg < 0
+                            ? 'border-light-error bg-light-error-container/30'
+                            : 'border-light-outline-variant dark:border-dark-outline-variant'
                       }`}
                     >
                       <span className="font-label text-label-lg truncate">{row.product}</span>
@@ -1814,15 +2375,31 @@ export const PreorderHub: React.FC = () => {
                         className={`font-mono text-mono-md tabular-nums whitespace-nowrap ${
                           saleDayInfo.isSaleDayClosed
                             ? 'text-light-error dark:text-dark-error'
-                            : row.remainingKg <= 45
-                              ? 'text-warning dark:text-warning-container'
-                              : 'text-success dark:text-success-container'
+                            : row.signedRemainingKg < 0
+                              ? 'text-light-error dark:text-dark-error font-semibold'
+                              : row.remainingKg <= 45
+                                ? 'text-warning dark:text-warning-container'
+                                : 'text-success dark:text-success-container'
                         }`}
                       >
-                        {saleDayInfo.isSaleDayClosed ? 'หยุดขาย' : `เหลือ ${row.remainingKg} กก.`}
+                        {saleDayInfo.isSaleDayClosed
+                          ? 'หยุดขาย'
+                          : row.signedRemainingKg < 0
+                            ? `ติดลบ ${row.signedRemainingKg.toLocaleString()} กก.`
+                            : `เหลือ ${row.remainingKg.toLocaleString()} กก.`}
                       </span>
                     </div>
                   ))}
+                </div>
+
+                {/* Compact Full-Day Totals Strip */}
+                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-mono text-label-sm tabular-nums">
+                  <span>
+                    สรุปทั้งวัน{DAYS_SHORT[selectedSaleDay]}: ผลิต {saleDayInfo.totalSourceKg.toLocaleString()} • หัก {saleDayInfo.totalDeductedKg.toLocaleString()} • จอง {saleDayInfo.totalReservedKg.toLocaleString()} กก.
+                  </span>
+                  <span className="font-semibold text-light-primary dark:text-dark-primary">
+                    ยอดขาย {saleDayInfo.totalReservedBaht.toLocaleString()} บ. (ค้าง {saleDayInfo.unpaidReservedBaht.toLocaleString()} บ.)
+                  </span>
                 </div>
               </>
             )}
@@ -1943,13 +2520,19 @@ export const PreorderHub: React.FC = () => {
                       onChange={(e) => {
                         const p = e.target.value;
                         setResProduct(p);
-                        setResPrice(String(state.announcedPrices[p] || 60));
+                        if (resUseAnnouncedPrice) {
+                          setResPrice(String(state.announcedPrices[p] || 60));
+                        }
                       }}
                       className="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
                     >
                       {saleDayInfo.rows.map((row) => (
                         <option key={row.product} value={row.product}>
-                          {row.product} (เหลือ {row.remainingKg} กก.)
+                          {row.product} (
+                          {row.signedRemainingKg < 0
+                            ? `ติดลบ ${row.signedRemainingKg} กก.`
+                            : `เหลือ ${row.remainingKg} กก.`}
+                          )
                         </option>
                       ))}
                     </select>
@@ -1961,14 +2544,37 @@ export const PreorderHub: React.FC = () => {
                       placeholder="น้ำหนัก (กก.)"
                       className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
                     />
-                    <input
-                      type="number"
-                      min={0}
-                      value={resPrice}
-                      onChange={(e) => setResPrice(e.target.value)}
-                      placeholder="ราคา/กก."
-                      className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
-                    />
+                    <div className="flex flex-col gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={resUseAnnouncedPrice}
+                        value={resUseAnnouncedPrice ? String(currentResAnnounced) : resPrice}
+                        onChange={(e) => {
+                          setResUseAnnouncedPrice(false);
+                          setResPrice(e.target.value);
+                        }}
+                        placeholder={`ประกาศ ${currentResAnnounced} บ.`}
+                        className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums disabled:opacity-75"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !resUseAnnouncedPrice;
+                          setResUseAnnouncedPrice(next);
+                          if (next) setResPrice(String(currentResAnnounced));
+                        }}
+                        className={`px-2 py-0.5 rounded-sm font-label text-[11px] text-left transition-colors ${
+                          resUseAnnouncedPrice
+                            ? 'bg-success-container text-on-success-container'
+                            : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant'
+                        }`}
+                      >
+                        {resUseAnnouncedPrice
+                          ? `✓ ใช้ราคาตามประกาศ (${currentResAnnounced} บ.)`
+                          : `ใช้ราคาตามประกาศ (${currentResAnnounced} บ.)`}
+                      </button>
+                    </div>
                   </div>
 
                   {!saleDayInfo.isSaleDayClosed && isOverbooked && (
@@ -2084,7 +2690,9 @@ export const PreorderHub: React.FC = () => {
                       onChange={(e) => {
                         const p = e.target.value;
                         setResProduct(p);
-                        setResPrice(String(state.announcedPrices[p] || 60));
+                        if (resUseAnnouncedPrice) {
+                          setResPrice(String(state.announcedPrices[p] || 60));
+                        }
                         setCustomAllocations(null);
                       }}
                       className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
@@ -2095,14 +2703,37 @@ export const PreorderHub: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="number"
-                      min={0}
-                      value={resPrice}
-                      onChange={(e) => setResPrice(e.target.value)}
-                      placeholder="ราคา/กก."
-                      className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
-                    />
+                    <div className="flex flex-col gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={resUseAnnouncedPrice}
+                        value={resUseAnnouncedPrice ? String(currentResAnnounced) : resPrice}
+                        onChange={(e) => {
+                          setResUseAnnouncedPrice(false);
+                          setResPrice(e.target.value);
+                        }}
+                        placeholder={`ประกาศ ${currentResAnnounced} บ.`}
+                        className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums disabled:opacity-75"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !resUseAnnouncedPrice;
+                          setResUseAnnouncedPrice(next);
+                          if (next) setResPrice(String(currentResAnnounced));
+                        }}
+                        className={`px-2 py-0.5 rounded-sm font-label text-[11px] text-left transition-colors ${
+                          resUseAnnouncedPrice
+                            ? 'bg-success-container text-on-success-container'
+                            : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant'
+                        }`}
+                      >
+                        {resUseAnnouncedPrice
+                          ? `✓ ราคาตามประกาศ (${currentResAnnounced} บ.)`
+                          : `ใช้ราคาตามประกาศ (${currentResAnnounced} บ.)`}
+                      </button>
+                    </div>
 
                     {/* Quantity + Ton/Kg Switch */}
                     <div className="col-span-2 flex gap-2">
@@ -2167,8 +2798,8 @@ export const PreorderHub: React.FC = () => {
                     >
                       <option value="capacity">สูตรกระจาย: ตามสต็อกเหลือจริงของแต่ละกะ</option>
                       <option value="even-14">สูตรกระจาย: เฉลี่ยเท่ากันทั้ง 14 กะ (7 วัน)</option>
-                      <option value="even-A">สูตรกระจาย: เฉลี่ยเฉพาะ กะ A (06:00-15:40)</option>
                       <option value="even-B">สูตรกระจาย: เฉลี่ยเฉพาะ กะ B (20:00-04:00)</option>
+                      <option value="even-A">สูตรกระจาย: เฉลี่ยเฉพาะ กะ A (06:00-15:40)</option>
                     </select>
                   </div>
 
@@ -2486,6 +3117,23 @@ export const PreorderHub: React.FC = () => {
                               className="w-20 min-h-[36px] px-2 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-mono tabular-nums text-right"
                             />
                           </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const p =
+                                state.announcedPrices[item.product] ||
+                                state.announcedPrices[normalizeProductBaseName(item.product)] ||
+                                60;
+                              setEditPrice(String(p));
+                            }}
+                            className="px-2 min-h-[32px] rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-light-primary dark:text-dark-primary"
+                          >
+                            ราคาประกาศ (
+                            {state.announcedPrices[item.product] ||
+                              state.announcedPrices[normalizeProductBaseName(item.product)] ||
+                              60}{' '}
+                            บ.)
+                          </button>
                           <div className="flex items-center gap-1.5 ml-auto">
                             <button
                               type="button"
@@ -2570,6 +3218,95 @@ export const PreorderHub: React.FC = () => {
             <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
               ตรวจยอด &amp; ย้ายข้ามกะ
             </h2>
+
+            {weeklyDeficitItems.length > 0 && (
+              <article
+                role="alert"
+                className="rounded-lg bg-light-error-container dark:bg-dark-error-container border-2 border-light-error dark:border-dark-error p-gutter-md flex flex-col gap-2"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[20px] text-light-error dark:text-dark-error">
+                    warning
+                  </span>
+                  <h3 className="font-title text-title-md text-light-on-error-container dark:text-dark-on-error-container">
+                    พบจุดที่ยอดติดลบในสัปดาห์ ({weeklyDeficitItems.length} รายการ)
+                  </h3>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {weeklyDeficitItems.map((def) => (
+                    <div
+                      key={def.key}
+                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container"
+                    >
+                      <span className="font-mono text-label-sm text-light-error dark:text-dark-error tabular-nums">
+                        {def.label}: {def.signedRemainingKg.toLocaleString()} กก.
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSaleDay(def.dayIndex);
+                            setPreorderTab('prod');
+                          }}
+                          className="px-2.5 py-1 rounded-sm bg-brand-red text-light-on-primary font-label text-[11px]"
+                        >
+                          เติมยอดผลิต
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToShiftId(def.suggestedToShiftId);
+                            setTransferProd(def.product);
+                            setTransferKg(String(Math.abs(def.signedRemainingKg)));
+                          }}
+                          className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px]"
+                        >
+                          เตรียมย้ายเข้ากะนี้
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </article>
+            )}
+
+            {/* Full-Day Sales Summary Card for Selected Day */}
+            <article className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-title text-title-md">
+                  สรุปทั้งวันขาย{DAYS_FULL[selectedSaleDay]} ({saleDayInfo.prevBShift.shortLabel} + {saleDayInfo.currAShift.shortLabel})
+                </span>
+                <span className="font-mono text-label-sm text-light-primary dark:text-dark-primary tabular-nums">
+                  ยอดขาย {saleDayInfo.totalReservedBaht.toLocaleString()} บ. (จ่ายแล้ว {saleDayInfo.paidReservedBaht.toLocaleString()} / ค้าง {saleDayInfo.unpaidReservedBaht.toLocaleString()})
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2 font-mono text-label-sm tabular-nums">
+                <div>
+                  <span className="block opacity-75">ผลิตได้</span>
+                  {saleDayInfo.totalSourceKg.toLocaleString()} กก.
+                </div>
+                <div>
+                  <span className="block opacity-75">หักช่องทาง</span>
+                  {saleDayInfo.totalDeductedKg.toLocaleString()} กก.
+                </div>
+                <div>
+                  <span className="block opacity-75">จองลูกค้า</span>
+                  {saleDayInfo.totalReservedKg.toLocaleString()} กก.
+                </div>
+                <div>
+                  <span className="block opacity-75">เหลือ/ขาด</span>
+                  <span
+                    className={
+                      saleDayInfo.totalSignedRemainingKg < 0
+                        ? 'text-light-error dark:text-dark-error font-semibold'
+                        : 'text-success dark:text-success-container'
+                    }
+                  >
+                    {saleDayInfo.totalSignedRemainingKg.toLocaleString()} กก.
+                  </span>
+                </div>
+              </div>
+            </article>
 
             {/* Reconciliation Table */}
             <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
@@ -2876,117 +3613,692 @@ export const PreorderHub: React.FC = () => {
               )}
             </article>
 
-            {/* Supervisor Approval Form */}
+            {/* Official SIAM FEED & FOOD (S&F-SPA) Approval Memo Form */}
             <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-title text-title-md">ฟอร์มขออนุมัติหัวหน้า (ยืนราคา)</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-light-outline-variant dark:border-dark-outline-variant">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-sm bg-brand-red text-white font-label text-[11px] font-bold">
+                      S&amp;F-SPA
+                    </span>
+                    <h3 className="font-title text-title-md">
+                      บันทึกข้อความขออนุมัติยืนราคา / ราคาขายพิเศษ
+                    </h3>
+                  </div>
+                  <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                    เรียน คุณนรินทร์ ยุรยาตร์สัมพันธ์ (หัวหน้าฝ่ายขาย) • พิมพ์เป็น PDF หรือคัดลอกส่ง LINE ได้ทันที
+                  </p>
+                </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm whitespace-nowrap shrink-0">
                   รออนุมัติ {state.approvals.filter((a) => a.status === 'รออนุมัติ').length} รายการ
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-gutter-sm">
+
+              {/* File Attachment + AI Auto-Fill */}
+              <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-2.5 flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-label text-label-sm font-semibold">
+                    แนบหลักฐานลูกค้า / ใบเสนอราคา (รูปแชท / PDF / Excel / CSV)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => appFileInputRef.current?.click()}
+                    className="min-h-[36px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">attach_file</span>
+                    <span>{appAttachmentFile ? appAttachmentFile.name : 'เลือกไฟล์แนบ'}</span>
+                  </button>
+                  <input
+                    ref={appFileInputRef}
+                    type="file"
+                    accept="image/*,.pdf,.xlsx,.xls,.csv,.txt"
+                    onChange={(e) => void handleSelectApprovalFile(e)}
+                    className="hidden"
+                  />
+                </div>
+
+                {appPreparedAttachment && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high">
+                    <span className="font-label text-label-sm truncate">
+                      แนบแล้ว: {appPreparedAttachment.fileName}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={appAiLoading}
+                        onClick={() => void handleAnalyzeQuoteWithAi()}
+                        className="px-2.5 py-1 rounded-sm bg-brand-red text-light-on-primary font-label text-[11px] flex items-center gap-1 disabled:opacity-60"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">
+                          {appAiLoading ? 'hourglass_top' : 'auto_awesome'}
+                        </span>
+                        <span>{appAiLoading ? 'กำลังอ่าน...' : 'ให้ AI อ่านกรอกใบ S&F-SPA'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppAttachmentFile(null);
+                          setAppPreparedAttachment(null);
+                          setAppAttachmentSummary('');
+                        }}
+                        className="font-label text-[11px] text-light-error dark:text-dark-error"
+                      >
+                        ลบ
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {appAiError && (
+                  <p className="font-label text-label-sm text-light-error dark:text-dark-error">
+                    {appAiError}
+                  </p>
+                )}
+
                 <input
                   type="text"
-                  value={appCustomer}
-                  onChange={(e) => setAppCustomer(e.target.value)}
-                  placeholder="ลูกค้า"
-                  className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
-                />
-                <input
-                  type="text"
-                  value={appProduct}
-                  onChange={(e) => setAppProduct(e.target.value)}
-                  placeholder="สินค้า"
-                  className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
-                />
-                <input
-                  type="number"
-                  value={appAnnounced}
-                  onChange={(e) => setAppAnnounced(e.target.value)}
-                  placeholder="ราคาประกาศ"
-                  className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
-                />
-                <input
-                  type="number"
-                  value={appRequested}
-                  onChange={(e) => setAppRequested(e.target.value)}
-                  placeholder="ราคาที่ขอ"
-                  className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
-                />
-                <input
-                  type="text"
-                  value={appDateRange}
-                  onChange={(e) => setAppDateRange(e.target.value)}
-                  placeholder="ช่วงวันที่"
-                  className="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
-                />
-                <input
-                  type="text"
-                  value={appReason}
-                  onChange={(e) => setAppReason(e.target.value)}
-                  placeholder="เหตุผล"
-                  className="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  value={appAttachmentSummary}
+                  onChange={(e) => setAppAttachmentSummary(e.target.value)}
+                  placeholder="หรือวางข้อความ/สรุปจากใบเสนอราคา (แล้วกดให้ AI ช่วยกรอกได้)"
+                  className="min-h-[40px] px-3 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-body text-label-sm"
                 />
               </div>
+
+              {/* Section 01: Requester & Customer Info */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-sm bg-brand-red text-white font-mono text-[11px] font-bold">
+                    01
+                  </span>
+                  <span className="font-title text-label-lg">ผู้เสนอเรื่องและข้อมูลลูกค้า</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={appRequesterName}
+                    onChange={(e) => setAppRequesterName(e.target.value)}
+                    placeholder="ผู้เสนอขออนุมัติ (ชื่อพนักงานขาย)"
+                    className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                  <input
+                    type="text"
+                    value={appSalesZone}
+                    onChange={(e) => setAppSalesZone(e.target.value)}
+                    placeholder="ศูนย์ / เขตการขาย"
+                    className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                  <input
+                    type="text"
+                    value={appCustomer}
+                    onChange={(e) => setAppCustomer(e.target.value)}
+                    placeholder="ลูกค้า / ชื่อร้าน *"
+                    className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                  <input
+                    type="text"
+                    value={appCustomerContact}
+                    onChange={(e) => setAppCustomerContact(e.target.value)}
+                    placeholder="รหัสลูกค้า / เบอร์ติดต่อ"
+                    className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                </div>
+              </div>
+
+              {/* Section 02: Request Type & Multi-Item Price Table */}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-sm bg-brand-red text-white font-mono text-[11px] font-bold">
+                      02
+                    </span>
+                    <span className="font-title text-label-lg">ประเภทคำขอและรายละเอียดราคา</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAppPriceItems((prev) => [
+                        ...prev,
+                        {
+                          product: defaultFirstProd,
+                          announcedPrice: defaultFirstAnnounced,
+                          customerTargetPrice: defaultFirstAnnounced,
+                          requestedPrice: defaultFirstAnnounced,
+                        },
+                      ])
+                    }
+                    className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-light-primary dark:text-dark-primary flex items-center gap-1"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">add</span>
+                    <span>เพิ่มรายการสินค้า</span>
+                  </button>
+                </div>
+
+                {/* Request Type Switch matching official S&F-SPA */}
+                <div className="grid grid-cols-3 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
+                  {(['ขอยืนราคาเดิม', 'ขอราคาต่ำกว่าราคาประกาศ', 'อื่น ๆ'] as const).map(
+                    (rType) => (
+                      <button
+                        key={rType}
+                        type="button"
+                        onClick={() => {
+                          setAppRequestType(rType);
+                          if (rType === 'ขอยืนราคาเดิม') {
+                            setAppPriceItems((prev) =>
+                              prev.map((it) => ({
+                                ...it,
+                                customerTargetPrice: it.announcedPrice,
+                                requestedPrice: it.announcedPrice,
+                              }))
+                            );
+                            if (!appDateRange) {
+                              setAppDateRange(
+                                `${formatThaiWeekRange(state.weekStartDate)} (ทั้งสัปดาห์)`
+                              );
+                            }
+                          }
+                        }}
+                        className={`min-h-[38px] px-2 rounded-sm font-label text-[11px] sm:text-label-sm transition-colors ${
+                          appRequestType === rType
+                            ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary shadow-xs font-semibold'
+                            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                      >
+                        {rType}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                {appRequestType === 'อื่น ๆ' && (
+                  <input
+                    type="text"
+                    value={appRequestTypeOther}
+                    onChange={(e) => setAppRequestTypeOther(e.target.value)}
+                    placeholder="ระบุประเภทคำขออื่น ๆ..."
+                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-label-sm"
+                  />
+                )}
+
+                {/* Multi-row Item Editor */}
+                <div className="flex flex-col gap-2">
+                  {appPriceItems.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-2.5 flex flex-col gap-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <select
+                          value={
+                            state.products.includes(item.product)
+                              ? item.product
+                              : state.products[0] || item.product
+                          }
+                          onChange={(e) => {
+                            const nextProd = e.target.value;
+                            const ann = state.announcedPrices[nextProd] || 60;
+                            setAppPriceItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? {
+                                      ...row,
+                                      product: nextProd,
+                                      announcedPrice: ann,
+                                      ...(appRequestType === 'ขอยืนราคาเดิม'
+                                        ? { customerTargetPrice: ann, requestedPrice: ann }
+                                        : {}),
+                                    }
+                                  : row
+                              )
+                            );
+                          }}
+                          className="flex-1 min-h-[40px] px-2.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                        >
+                          {state.products.map((p) => (
+                            <option key={p} value={p}>
+                              {p} (ประกาศ {state.announcedPrices[p] || 60} บ.)
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAppPriceItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? {
+                                      ...row,
+                                      customerTargetPrice: row.announcedPrice,
+                                      requestedPrice: row.announcedPrice,
+                                    }
+                                  : row
+                              )
+                            )
+                          }
+                          className="px-2 py-1 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant font-label text-[11px] text-light-primary dark:text-dark-primary whitespace-nowrap"
+                        >
+                          ใช้ราคาประกาศ
+                        </button>
+                        {appPriceItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAppPriceItems((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="ลบรายการสินค้านี้"
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-light-error dark:text-dark-error"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">close</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <label className="flex flex-col gap-0.5">
+                          <span className="font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            ราคาประกาศ S&amp;F
+                          </span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            value={item.announcedPrice}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              setAppPriceItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, announcedPrice: val } : row
+                                )
+                              );
+                            }}
+                            className="min-h-[38px] px-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            ราคาที่ลูกค้าต้องการ
+                          </span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            value={item.customerTargetPrice}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              setAppPriceItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, customerTargetPrice: val } : row
+                                )
+                              );
+                            }}
+                            className="min-h-[38px] px-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="font-label text-[10px] text-light-primary dark:text-dark-primary font-semibold">
+                            ราคาเสนอขออนุมัติ
+                          </span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            value={item.requestedPrice}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              setAppPriceItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, requestedPrice: val } : row
+                                )
+                              );
+                            }}
+                            className="min-h-[38px] px-2 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-brand-red/60 font-mono text-mono-md font-semibold tabular-nums"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={appExpectedQty}
+                    onChange={(e) => setAppExpectedQty(e.target.value)}
+                    placeholder="ปริมาณคาดว่าจะซื้อ เช่น 500 กก./สัปดาห์"
+                    className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                  <input
+                    type="text"
+                    value={appDateRange}
+                    onChange={(e) => setAppDateRange(e.target.value)}
+                    placeholder="ช่วงเวลาที่ขอใช้ราคา"
+                    className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                </div>
+              </div>
+
+              {/* Section 03: Market / Competitor Reference & Evidence */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-sm bg-brand-red text-white font-mono text-[11px] font-bold">
+                    03
+                  </span>
+                  <span className="font-title text-label-lg">
+                    ข้อมูลราคาอ้างอิงจากตลาด / คู่แข่ง (ถ้ามี)
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={appMarketSource}
+                    onChange={(e) => setAppMarketSource(e.target.value)}
+                    placeholder="แหล่งข้อมูล / คู่แข่ง"
+                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-label-sm"
+                  />
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={appMarketRefPrice}
+                    onChange={(e) => setAppMarketRefPrice(e.target.value)}
+                    placeholder="ราคาอ้างอิง (บาท/กก.)"
+                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-label-sm tabular-nums"
+                  />
+                  <input
+                    type="text"
+                    value={appMarketRefProduct}
+                    onChange={(e) => setAppMarketRefProduct(e.target.value)}
+                    placeholder="สินค้า / สเปกที่เปรียบเทียบ"
+                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-label-sm"
+                  />
+                  <input
+                    type="text"
+                    value={appMarketRefDate}
+                    onChange={(e) => setAppMarketRefDate(e.target.value)}
+                    placeholder="วันที่ได้รับข้อมูล"
+                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-label-sm"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { id: 'verbal', label: 'ลูกค้าแจ้งด้วยวาจา' },
+                      { id: 'competitor', label: 'คู่แข่ง / มีหลักฐาน' },
+                      { id: 'both', label: 'ทั้งคู่' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() =>
+                        setAppMarketSourceFlag((prev) => (prev === f.id ? '' : f.id))
+                      }
+                      className={`px-2.5 py-1 rounded-sm font-label text-[11px] border ${
+                        appMarketSourceFlag === f.id
+                          ? 'bg-brand-red text-white border-brand-red'
+                          : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    หลักฐานประกอบ:
+                  </span>
+                  {(
+                    [
+                      { id: 'quotation', label: 'ใบเสนอราคา' },
+                      { id: 'chat', label: 'ภาพแชต' },
+                      { id: 'other', label: 'เอกสารอื่น ๆ' },
+                      { id: 'none', label: 'ไม่มีหลักฐาน' },
+                    ] as const
+                  ).map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => setAppEvidenceType(ev.id)}
+                      className={`px-2.5 py-1 rounded-sm font-label text-[11px] border ${
+                        appEvidenceType === ev.id
+                          ? 'bg-light-tertiary dark:bg-dark-tertiary text-white dark:text-dark-on-tertiary border-transparent'
+                          : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
+                      }`}
+                    >
+                      {ev.label}
+                    </button>
+                  ))}
+                  {appEvidenceType === 'other' && (
+                    <input
+                      type="text"
+                      value={appEvidenceOtherText}
+                      onChange={(e) => setAppEvidenceOtherText(e.target.value)}
+                      placeholder="ระบุชื่อเอกสาร..."
+                      className="min-h-[32px] px-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant text-[11px]"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Section 04: Reason */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-sm bg-brand-red text-white font-mono text-[11px] font-bold">
+                    04
+                  </span>
+                  <span className="font-title text-label-lg">
+                    เหตุผลและข้อมูลประกอบการขออนุมัติ
+                  </span>
+                </div>
+                <textarea
+                  rows={2}
+                  value={appReason}
+                  onChange={(e) => setAppReason(e.target.value)}
+                  placeholder="ระบุเหตุผลโดยย่อ เช่น ลูกค้าขอยืนราคาเดิม / ราคาคู่แข่ง / รักษาฐานลูกค้า / เพิ่มปริมาณซื้อ"
+                  className="w-full p-2.5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                />
+              </div>
+
               <button
                 type="button"
                 onClick={handleSubmitApproval}
                 className="min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg hover:bg-light-primary active:scale-[0.98] transition-transform duration-state-change"
               >
-                ส่งขออนุมัติหัวหน้า
+                บันทึกใบขออนุมัติส่งคุณนรินทร์ (สร้างเอกสาร S&amp;F-SPA)
               </button>
 
               {state.approvals.length > 0 && (
-                <div className="flex flex-col gap-2 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
-                  {state.approvals.map((req) => (
-                    <div
-                      key={req.id}
-                      className="flex flex-col gap-2 text-body-md bg-light-surface-container-low dark:bg-dark-surface-container px-3 py-2.5 rounded-md"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <span className="font-title text-title-md block truncate">
-                            {req.customer} • {req.product} (@{req.requestedPrice} บ.)
-                          </span>
-                          <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
-                            ประกาศ {req.announcedPrice} บ. • {req.dateRange} • {req.reason}
+                <div className="flex flex-col gap-2.5 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                  {state.approvals.map((req) => {
+                    const localAtt = getLocalApprovalAttachment(req.id);
+                    const itemsList =
+                      req.priceItems && req.priceItems.length > 0
+                        ? req.priceItems
+                        : [
+                            {
+                              product: req.product,
+                              announcedPrice: req.announcedPrice,
+                              customerTargetPrice: req.requestedPrice,
+                              requestedPrice: req.requestedPrice,
+                            },
+                          ];
+                    return (
+                      <div
+                        key={req.id}
+                        className="flex flex-col gap-2 text-body-md bg-light-surface-container-low dark:bg-dark-surface-container px-3 py-2.5 rounded-md border border-light-outline-variant/60 dark:border-dark-outline-variant/60"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {req.docNumber && (
+                                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant/60">
+                                  {req.docNumber}
+                                </span>
+                              )}
+                              <span className="font-title text-title-md truncate">
+                                {req.customer}
+                              </span>
+                              {req.requestType && (
+                                <span className="px-2 py-0.5 rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-[11px] whitespace-nowrap">
+                                  {req.requestType}
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block mt-0.5">
+                              {itemsList
+                                .map(
+                                  (it) =>
+                                    `${it.product} (ประกาศ ${it.announcedPrice} → ขอ ${it.requestedPrice} บ.)`
+                                )
+                                .join(' • ')}
+                            </span>
+                            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                              ช่วงเวลา: {req.dateRange} • {req.reason}
+                            </span>
+                            {(req.attachmentName || req.attachmentSummary) && (
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-label-sm">
+                                {req.attachmentName && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-label text-[11px]">
+                                    <span className="material-symbols-outlined text-[14px]">attach_file</span>
+                                    <span>{req.attachmentName}</span>
+                                  </span>
+                                )}
+                                {(localAtt || req.attachmentSummary) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewAttachmentModal({
+                                        title: `${req.customer} — ${req.attachmentName || 'สรุปไฟล์แนบ'}`,
+                                        attachment: localAtt,
+                                        summary: req.attachmentSummary,
+                                      })
+                                    }
+                                    className="font-label text-[11px] text-light-primary dark:text-dark-primary underline"
+                                  >
+                                    ดูไฟล์แนบ
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${
+                              req.status === 'อนุมัติแล้ว'
+                                ? 'bg-success-container text-on-success-container'
+                                : req.status === 'ไม่อนุมัติ'
+                                  ? 'bg-light-error-container text-light-on-error-container'
+                                  : req.status === 'อนุมัติโดยมีเงื่อนไข'
+                                    ? 'bg-light-tertiary-container text-light-on-tertiary-container'
+                                    : 'bg-warning-container text-on-warning-container'
+                            }`}
+                          >
+                            {req.status}
                           </span>
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${
-                            req.status === 'อนุมัติแล้ว'
-                              ? 'bg-success-container text-on-success-container'
-                              : req.status === 'ไม่อนุมัติ'
-                                ? 'bg-light-error-container text-light-on-error-container'
-                                : 'bg-warning-container text-on-warning-container'
-                          }`}
-                        >
-                          {req.status}
-                        </span>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40">
+                          <button
+                            type="button"
+                            onClick={() => setActiveMemoRequestId(req.id)}
+                            className="px-3 py-1.5 min-h-[34px] rounded-sm bg-brand-red text-white font-label text-label-sm flex items-center gap-1.5"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">
+                              description
+                            </span>
+                            <span>ดูบันทึกข้อความ / พิมพ์ PDF ส่งคุณนรินทร์</span>
+                          </button>
+
+                          {req.status === 'รออนุมัติ' && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => updateApprovalStatus(req.id, 'อนุมัติแล้ว')}
+                                className="px-2.5 py-1 min-h-[32px] rounded-sm bg-success-container text-on-success-container font-label text-[11px]"
+                              >
+                                อนุมัติ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateApprovalStatus(req.id, 'อนุมัติโดยมีเงื่อนไข')
+                                }
+                                className="px-2.5 py-1 min-h-[32px] rounded-sm bg-light-tertiary-container text-light-on-tertiary-container font-label text-[11px]"
+                              >
+                                มีเงื่อนไข
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateApprovalStatus(req.id, 'ไม่อนุมัติ')}
+                                className="px-2.5 py-1 min-h-[32px] rounded-sm bg-light-error-container text-light-on-error-container font-label text-[11px]"
+                              >
+                                ไม่อนุมัติ
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      {req.status === 'รออนุมัติ' && (
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => updateApprovalStatus(req.id, 'อนุมัติแล้ว')}
-                            className="px-3 py-1 min-h-[34px] rounded-sm bg-success-container text-on-success-container font-label text-label-sm"
-                          >
-                            อนุมัติ
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateApprovalStatus(req.id, 'ไม่อนุมัติ')}
-                            className="px-3 py-1 min-h-[34px] rounded-sm bg-light-error-container text-light-on-error-container font-label text-label-sm"
-                          >
-                            ไม่อนุมัติ
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </article>
+
+            {/* Official Printable S&F-SPA Memo Modal */}
+            {activeMemoRequest && (
+              <PriceApprovalMemoModal
+                request={activeMemoRequest}
+                onClose={() => setActiveMemoRequestId(null)}
+                onSaveDecision={(id, decision) => updateApprovalStatus(id, decision)}
+                onCopySuccess={(msg) => showToast(msg)}
+              />
+            )}
+
+            {/* Attachment Preview Modal */}
+            {previewAttachmentModal && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+                onClick={() => setPreviewAttachmentModal(null)}
+              >
+                <div
+                  className="max-w-lg w-full max-h-[85vh] overflow-y-auto rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-title text-title-md truncate">
+                      {previewAttachmentModal.title}
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewAttachmentModal(null)}
+                      className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-light-surface-container"
+                      aria-label="ปิดหน้าต่างไฟล์แนบ"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">close</span>
+                    </button>
+                  </div>
+                  {previewAttachmentModal.summary && (
+                    <p className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5 font-body text-body-md">
+                      {previewAttachmentModal.summary}
+                    </p>
+                  )}
+                  {previewAttachmentModal.attachment?.dataUrl &&
+                    previewAttachmentModal.attachment.mimeType.startsWith('image/') && (
+                      <img
+                        src={previewAttachmentModal.attachment.dataUrl}
+                        alt={previewAttachmentModal.attachment.name}
+                        className="w-full rounded-md border border-light-outline-variant"
+                      />
+                    )}
+                  {previewAttachmentModal.attachment?.textSnippet && (
+                    <pre className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5 font-mono text-[11px] whitespace-pre-wrap overflow-x-auto">
+                      {previewAttachmentModal.attachment.textSnippet}
+                    </pre>
+                  )}
+                  {!previewAttachmentModal.attachment?.dataUrl &&
+                    !previewAttachmentModal.attachment?.textSnippet && (
+                      <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        ไฟล์ต้นฉบับถูกเก็บในเครื่องผู้ส่ง (แสดงเฉพาะชื่อไฟล์และสรุปข้อความเมื่อเปิดจากเครื่องอื่น)
+                      </p>
+                    )}
+                </div>
+              </div>
+            )}
           </section>
         )}
       </main>

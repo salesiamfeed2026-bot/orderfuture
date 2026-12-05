@@ -1,5 +1,11 @@
-import React from 'react';
-import { formatThaiDayDate, formatThaiWeekRange, useAppStore } from '../store/useAppStore';
+import React, { useMemo, useState } from 'react';
+import {
+  DAYS_FULL,
+  DAYS_SHORT,
+  formatThaiDayDate,
+  formatThaiWeekRange,
+  useAppStore,
+} from '../store/useAppStore';
 
 export const HomeView: React.FC = () => {
   const {
@@ -17,7 +23,9 @@ export const HomeView: React.FC = () => {
     clearAuthError,
     toastMessage,
     signInWithGoogle,
+    getSaleDayInfo,
     totalWeeklyProductionKg,
+    totalRemainingPreorderSignedKg,
     totalSurplusRemainingKg,
     pendingOrdersCount,
     pendingOrdersTotalKg,
@@ -25,15 +33,42 @@ export const HomeView: React.FC = () => {
   } = useAppStore();
 
   const todayIdx = new Date().getDay();
+  const [selectedSummaryDay, setSelectedSummaryDay] = useState<number>(todayIdx);
   const todayLabel = formatThaiDayDate(state.weekStartDate, todayIdx);
   const weekRangeLabel = formatThaiWeekRange(state.weekStartDate);
   const topPending = prioritizedPendingOrders[0];
+
+  const daySummary = useMemo(
+    () => getSaleDayInfo(selectedSummaryDay),
+    [getSaleDayInfo, selectedSummaryDay]
+  );
+
+  const deficitDays = useMemo(() => {
+    const list: { dayIndex: number; dayShort: string; deficitKg: number }[] = [];
+    for (let d = 0; d < 7; d++) {
+      const info = getSaleDayInfo(d);
+      if (info.hasDeficit || info.totalSignedRemainingKg < 0) {
+        const minDeficit = info.rows.reduce(
+          (acc, r) => (r.signedRemainingKg < 0 ? acc + r.signedRemainingKg : acc),
+          0
+        );
+        list.push({
+          dayIndex: d,
+          dayShort: DAYS_SHORT[d],
+          deficitKg: minDeficit,
+        });
+      }
+    }
+    return list;
+  }, [getSaleDayInfo]);
 
   const handleOpenPendingQueue = () => {
     setPreorderTab('reserve');
     setPreorderReserveMode('queue');
     setScreen('preorder-hub');
   };
+
+  const isWeeklyShortfall = totalRemainingPreorderSignedKg < 0;
 
   return (
     <div className="min-h-screen bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background flex flex-col">
@@ -163,13 +198,23 @@ export const HomeView: React.FC = () => {
         <section className="grid grid-cols-2 gap-gutter-md">
           <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-1">
             <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              ยอดล่วงหน้าสัปดาห์นี้
+              ยอดผลิตสัปดาห์นี้
             </span>
             <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
               {totalWeeklyProductionKg.toLocaleString()} กก.
             </span>
-            <span className="font-label text-label-sm text-success dark:text-success-container">
-              ตรวจยอดตรง 100%
+            <span
+              className={`font-label text-label-sm tabular-nums ${
+                isWeeklyShortfall || deficitDays.length > 0
+                  ? 'text-light-error dark:text-dark-error'
+                  : 'text-success dark:text-success-container'
+              }`}
+            >
+              {isWeeklyShortfall
+                ? `ขาดผลิต ${totalRemainingPreorderSignedKg.toLocaleString()} กก.`
+                : deficitDays.length > 0
+                  ? `มี ${deficitDays.length} วันยอดติดลบ`
+                  : `เหลือพร้อมขาย ${totalRemainingPreorderSignedKg.toLocaleString()} กก.`}
             </span>
           </article>
           <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-1">
@@ -185,6 +230,166 @@ export const HomeView: React.FC = () => {
                 : 'ยังไม่มีข้อเสนอใหม่'}
             </span>
           </article>
+        </section>
+
+        {/* Negative Stock Alert Banner (if any day has deficit) */}
+        {deficitDays.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setPreorderTab('audit');
+              setScreen('preorder-hub');
+            }}
+            className="text-left rounded-lg bg-light-error-container dark:bg-dark-error-container border border-light-error dark:border-dark-error px-gutter-md py-gutter-sm flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="material-symbols-outlined text-[20px] text-light-error dark:text-dark-error shrink-0">
+                warning
+              </span>
+              <p className="font-label text-label-sm text-light-on-error-container dark:text-dark-on-error-container truncate">
+                พบยอดติดลบในวันขาย:{' '}
+                {deficitDays.map((d) => `${d.dayShort} (${d.deficitKg.toLocaleString()} กก.)`).join(', ')}
+              </p>
+            </div>
+            <span className="font-label text-label-sm text-light-error dark:text-dark-error whitespace-nowrap shrink-0 underline">
+              ตรวจ/แก้
+            </span>
+          </button>
+        )}
+
+        {/* Full-Day Summary Card (อา.–ส.) */}
+        <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                สรุปยอดขายทั้งวัน — วันขาย{DAYS_FULL[selectedSummaryDay]}
+              </h2>
+              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                รวม {daySummary.prevBShift.shortLabel} + {daySummary.currAShift.shortLabel}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPreorderTab('reserve');
+                setPreorderReserveMode('single');
+                setScreen('preorder-hub');
+              }}
+              className="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high hover:border-brand-red border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm whitespace-nowrap shrink-0"
+            >
+              จัดการวันขายนี้ →
+            </button>
+          </div>
+
+          {/* 7-Day Selector */}
+          <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายดูสรุปทั้งวัน">
+            {DAYS_SHORT.map((label, idx) => {
+              const dInfo = getSaleDayInfo(idx);
+              const isSelected = selectedSummaryDay === idx;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => setSelectedSummaryDay(idx)}
+                  className={`min-h-[42px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors ${
+                    isSelected
+                      ? 'bg-brand-red text-light-on-primary-container'
+                      : dInfo.isSaleDayClosed
+                        ? 'bg-light-error-container/60 text-light-on-error-container'
+                        : dInfo.hasDeficit
+                          ? 'bg-light-error-container/40 border border-light-error text-light-error dark:text-dark-error'
+                          : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  <span className={dInfo.isSaleDayClosed ? 'line-through' : ''}>{label}</span>
+                  <span className="text-[10px] leading-none opacity-85 tabular-nums">
+                    {dInfo.isSaleDayClosed
+                      ? 'หยุด'
+                      : dInfo.hasDeficit
+                        ? 'ติดลบ'
+                        : `${dInfo.totalReservedKg.toLocaleString()}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Daily KPI Row */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 tabular-nums">
+            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
+              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                ผลิตได้รวม (B+A)
+              </span>
+              <span className="font-mono text-title-md">
+                {daySummary.totalSourceKg.toLocaleString()} กก.
+              </span>
+            </div>
+            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
+              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                หักช่องทาง
+              </span>
+              <span className="font-mono text-title-md">
+                {daySummary.totalDeductedKg.toLocaleString()} กก.
+              </span>
+            </div>
+            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
+              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                ขายลูกค้า ({daySummary.reservationsCount} บิล)
+              </span>
+              <span className="font-mono text-title-md text-light-primary dark:text-dark-primary">
+                {daySummary.totalReservedKg.toLocaleString()} กก.
+              </span>
+              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {daySummary.totalReservedBaht.toLocaleString()} บ. (ค้าง {daySummary.unpaidReservedBaht.toLocaleString()})
+              </span>
+            </div>
+            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
+              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {daySummary.totalSignedRemainingKg < 0 ? 'ขาดกำลังผลิต' : 'เหลือพร้อมขาย'}
+              </span>
+              <span
+                className={`font-mono text-title-md ${
+                  daySummary.totalSignedRemainingKg < 0
+                    ? 'text-light-error dark:text-dark-error'
+                    : 'text-success dark:text-success-container'
+                }`}
+              >
+                {daySummary.totalSignedRemainingKg.toLocaleString()} กก.
+              </span>
+            </div>
+          </div>
+
+          {/* Per-Product Breakdown Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 tabular-nums">
+            {daySummary.rows.map((row) => (
+              <div
+                key={row.product}
+                className={`rounded-sm px-2.5 py-1.5 border text-label-sm ${
+                  row.signedRemainingKg < 0
+                    ? 'bg-light-error-container/50 border-light-error text-light-on-error-container'
+                    : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-label truncate">{row.product}</span>
+                  <span
+                    className={`font-mono text-[11px] whitespace-nowrap ${
+                      row.signedRemainingKg < 0
+                        ? 'text-light-error dark:text-dark-error font-semibold'
+                        : 'text-success dark:text-success-container'
+                    }`}
+                  >
+                    {row.signedRemainingKg < 0
+                      ? `ลบ ${row.signedRemainingKg}`
+                      : `เหลือ ${row.remainingKg}`}
+                  </span>
+                </div>
+                <div className="font-mono text-[11px] opacity-80">
+                  ผลิต {row.sourceKg} • หัก {row.deductedKg} • จอง {row.reservedKg}
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
 
         {/* Pending Queue Quick Alert Strip */}
@@ -243,7 +448,7 @@ export const HomeView: React.FC = () => {
                 </span>
               </div>
               <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ยอดผลิต 14 กะ, หักยอด, คิวรอลงยอด/จองลูกค้า, ตรวจย้าย และเอกสาร
+                ยอดผลิต 14 กะ, AI อ่านตาราง, หักยอด, จองลูกค้า และเอกสาร
               </p>
             </div>
           </button>
@@ -308,10 +513,13 @@ export const HomeView: React.FC = () => {
           </h3>
           <div className="grid grid-cols-1 gap-gutter-xs font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
             <p>
-              <strong className="text-light-on-surface dark:text-dark-on-surface">กะ A:</strong> 06:00 – 15:40 (โหลดศูนย์กระจายและลูกค้าพิเศษก่อน)
+              <strong className="text-light-on-surface dark:text-dark-on-surface">1. กะ B (เริ่มผลิตก่อน):</strong> 20:00 – 04:00 คืนก่อนหน้า (ต้องชำระเงินก่อน 16:00 น.)
             </p>
             <p>
-              <strong className="text-light-on-surface dark:text-dark-on-surface">กะ B:</strong> 20:00 – 04:00 (ต้องชำระเงินก่อน 16:00 น.)
+              <strong className="text-light-on-surface dark:text-dark-on-surface">2. กะ A (ผลิตต่อเช้า):</strong> 06:00 – 15:40 เช้าวันขาย (โหลดศูนย์กระจายและลูกค้าพิเศษก่อน)
+            </p>
+            <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
+              ตัวอย่าง: อาทิตย์ กะ B + จันทร์ กะ A = ยอดพร้อมขายวันจันทร์
             </p>
           </div>
         </section>

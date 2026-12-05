@@ -81,6 +81,16 @@
           "type": "object",
           "description": "Latest customer confirmation banner state."
         },
+        "activeTeamLinkHash": {
+          "type": "string",
+          "description": "SHA-256 hash of the active shared team sync passcode.",
+          "maxLength": 128
+        },
+        "teamPasscodeHint": {
+          "type": "string",
+          "description": "Safe non-secret status note indicating when team passcode was set.",
+          "maxLength": 80
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -132,6 +142,10 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "joinLinkHash": {
+          "type": "string",
+          "maxLength": 128
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -141,7 +155,68 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "role", "displayName", "addedBy", "createdAt", "updatedAt"]
+      "required": ["uid", "workspaceOwnerId", "role", "displayName", "addedBy", "createdAt", "updatedAt"]
+    },
+    "TeamLink": {
+      "title": "TeamLink",
+      "description": "SHA-256 keyed invitation link allowing verified users with the shared team passcode to join a workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "workspaceOwnerId", "createdBy", "active", "createdAt", "updatedAt"]
+    },
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private pointer storing the user's active linked shared workspace ID across devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "workspaceId", "workspaceOwnerId", "updatedAt"]
     },
     "Reservation": {
       "title": "Reservation",
@@ -335,7 +410,7 @@
     },
     "ApprovalRequest": {
       "title": "ApprovalRequest",
-      "description": "Supervisor approval request for special customer price overrides.",
+      "description": "SIAM FEED & FOOD S&F-SPA supervisor approval request for price holding and special prices.",
       "type": "object",
       "properties": {
         "workspaceOwnerId": {
@@ -343,7 +418,27 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "docNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "docDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "requesterName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "salesZone": {
+          "type": "string",
+          "maxLength": 120
+        },
         "customer": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customerContact": {
           "type": "string",
           "maxLength": 120
         },
@@ -357,17 +452,88 @@
         "requestedPrice": {
           "type": "number"
         },
+        "priceItems": {
+          "type": "array",
+          "description": "Bounded multi-item pricing list (1..10 rows)."
+        },
+        "expectedQty": {
+          "type": "string",
+          "maxLength": 120
+        },
         "dateRange": {
           "type": "string",
           "maxLength": 100
         },
         "reason": {
           "type": "string",
-          "maxLength": 240
+          "maxLength": 400
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["ยืนราคาทั้งสัปดาห์", "ขอราคาต่างจากประกาศ", "ขอยืนราคาเดิม", "ขอราคาต่ำกว่าราคาประกาศ", "อื่น ๆ"]
+        },
+        "requestTypeOther": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "marketSource": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "marketRefPrice": {
+          "type": "number"
+        },
+        "marketRefProduct": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "marketRefDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "marketSourceFlag": {
+          "type": "string",
+          "enum": ["verbal", "competitor", "both", ""]
+        },
+        "evidenceType": {
+          "type": "string",
+          "enum": ["quotation", "chat", "other", "none"]
+        },
+        "evidenceOtherText": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "attachmentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "attachmentSummary": {
+          "type": "string",
+          "maxLength": 300
         },
         "status": {
           "type": "string",
-          "enum": ["รออนุมัติ", "อนุมัติแล้ว", "ไม่อนุมัติ"]
+          "enum": ["รออนุมัติ", "อนุมัติแล้ว", "ไม่อนุมัติ", "อนุมัติโดยมีเงื่อนไข", "ขอข้อมูลเพิ่มเติม"]
+        },
+        "approvedPrice": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "approvedDateRange": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "approvalNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "approvedAtLabel": {
+          "type": "string",
+          "maxLength": 40
         },
         "createdAtLabel": {
           "type": "string",
@@ -490,6 +656,14 @@
     }
   },
   "firestore": {
+    "/teamLinks/{linkHash}": {
+      "schema": { "$ref": "#/entities/TeamLink" },
+      "description": "Hashed shared-passcode links for multi-device workspace joining."
+    },
+    "/userWorkspaces/{uid}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Private user preference storing their active linked workspace ID."
+    },
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
       "description": "Primary chicken sales workspace document storing production, deductions, and settings."

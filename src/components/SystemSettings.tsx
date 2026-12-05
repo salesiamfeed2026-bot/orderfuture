@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { formatThaiWeekRange, shiftWeekStartDate, useAppStore } from '../store/useAppStore';
 
 export const SystemSettings: React.FC = () => {
@@ -10,11 +10,22 @@ export const SystemSettings: React.FC = () => {
     toastMessage,
     user,
     cloudStatus,
+    workspaceId,
+    isWorkspaceOwner,
+    activeTeamLinkHash,
+    teamPasscodeHint,
+    teamMembers,
     authError,
     isSigningInGoogle,
+    isSyncingTeamLink,
     clearAuthError,
     signInWithGoogle,
     signOutGoogle,
+    setTeamPasscode,
+    disableTeamPasscode,
+    joinWorkspaceWithPasscode,
+    leaveSharedWorkspace,
+    removeTeamMember,
     setWeekStartDate,
     archiveAndStartNextWeek,
     addProduct,
@@ -30,6 +41,13 @@ export const SystemSettings: React.FC = () => {
   const [newChanName, setNewChanName] = useState('');
   const [pinInput, setPinInput] = useState(state.pin);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [teamPasscodeDraft, setTeamPasscodeDraft] = useState('');
+  const [joinPasscodeDraft, setJoinPasscodeDraft] = useState('');
+  const [joinDeviceLabel, setJoinDeviceLabel] = useState('');
+
+  useEffect(() => {
+    setPinInput(state.pin);
+  }, [state.pin]);
 
   const handleAddProduct = () => {
     if (addProduct(newProdName)) {
@@ -83,7 +101,7 @@ export const SystemSettings: React.FC = () => {
       </header>
 
       <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-3xl mx-auto w-full flex flex-col gap-gutter-lg">
-        {/* 0. ฐานข้อมูลออนไลน์ (Firebase Cloud Sync) */}
+        {/* 0. ฐานข้อมูลออนไลน์ (Firebase Cloud Sync) + รหัสเชื่อมทีมข้ามเครื่อง */}
         <section className="surface-card rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
@@ -93,7 +111,7 @@ export const SystemSettings: React.FC = () => {
                 </span>
                 <span>ซิงก์ฐานข้อมูลออนไลน์ (Firebase)</span>
               </h2>
-              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant break-words">
                 {user
                   ? `เชื่อมต่อแล้ว: ${user.email} (${cloudStatus === 'synced' ? 'ข้อมูลตรงกันเรียลไทม์' : 'กำลังซิงก์'})`
                   : 'ตอนนี้เก็บเฉพาะในเครื่องนี้ • เข้าสู่ระบบ Google เพื่อซิงก์มือถือ–คอมพ์'}
@@ -118,6 +136,162 @@ export const SystemSettings: React.FC = () => {
               </button>
             )}
           </div>
+
+          {user && (
+            <div className="pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-title text-label-lg flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[18px] text-brand-red" aria-hidden="true">
+                      vpn_key
+                    </span>
+                    <span>รหัสเชื่อมข้อมูลทีมข้ามเครื่อง (ใส่รหัสเดียวกันทุกเครื่อง)</span>
+                  </h3>
+                  <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {isWorkspaceOwner
+                      ? 'ตั้งรหัสเชื่อมทีม (อย่างน้อย 6 ตัว) แล้วนำรหัสนี้ไปกรอกในมือถือ/คอมพ์เครื่องอื่น ไม่ว่าจะใช้ Gmail ใดก็เห็นข้อมูลชุดเดียวกันทันที'
+                      : 'เครื่องนี้เชื่อมต่ออยู่กับฐานข้อมูลร่วมของทีมแล้ว — ข้อมูลทุกหน้าจะซิงก์ตรงกันแบบเรียลไทม์'}
+                  </p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-[11px] whitespace-nowrap">
+                  {workspaceId === 'main'
+                    ? 'ฐานข้อมูลหลัก (ส่วนกลาง)'
+                    : isWorkspaceOwner
+                      ? 'เจ้าของฐานข้อมูล'
+                      : 'สมาชิกทีมที่เชื่อมอยู่'}
+                </span>
+              </div>
+
+              {isWorkspaceOwner && (
+                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-3 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-label text-label-sm">
+                      {activeTeamLinkHash
+                        ? teamPasscodeHint || 'เปิดใช้รหัสเชื่อมทีมอยู่'
+                        : 'ยังไม่ได้ตั้งรหัสเชื่อมทีมสำหรับเครื่องอื่น'}
+                    </span>
+                    {activeTeamLinkHash && (
+                      <button
+                        type="button"
+                        disabled={isSyncingTeamLink}
+                        onClick={() => void disableTeamPasscode()}
+                        className="px-2.5 py-1 rounded-sm bg-light-error-container text-light-on-error-container font-label text-[11px] disabled:opacity-60"
+                      >
+                        ปิดรหัสเชื่อมเดิม
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="password"
+                      value={teamPasscodeDraft}
+                      onChange={(e) => setTeamPasscodeDraft(e.target.value)}
+                      placeholder={
+                        activeTeamLinkHash
+                          ? 'ตั้งรหัสเชื่อมทีมใหม่ (6–40 ตัว)'
+                          : 'ตั้งรหัสเชื่อมทีม (เช่น siam2026)'
+                      }
+                      className="flex-1 min-w-[180px] min-h-[40px] px-3 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-body-md"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSyncingTeamLink || teamPasscodeDraft.trim().length < 6}
+                      onClick={async () => {
+                        const ok = await setTeamPasscode(teamPasscodeDraft);
+                        if (ok) setTeamPasscodeDraft('');
+                      }}
+                      className="min-h-[40px] px-4 rounded-sm bg-brand-red text-light-on-primary-container font-label text-label-sm disabled:opacity-50"
+                    >
+                      {isSyncingTeamLink
+                        ? 'กำลังบันทึก...'
+                        : activeTeamLinkHash
+                          ? 'เปลี่ยนรหัสเชื่อม'
+                          : 'บันทึกรหัสเชื่อมทีม'}
+                    </button>
+                  </div>
+
+                  {teamMembers.length > 0 && (
+                    <div className="pt-2 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex flex-col gap-1.5">
+                      <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        เครื่องที่เชื่อมเข้าทีมนี้ ({teamMembers.length})
+                      </span>
+                      {teamMembers.map((mem) => (
+                        <div
+                          key={mem.uid}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-label-sm"
+                        >
+                          <span className="truncate font-body">
+                            {mem.displayName} ({mem.role === 'owner' ? 'เจ้าของ' : 'ทีมงาน'})
+                          </span>
+                          {mem.uid !== user.uid && (
+                            <button
+                              type="button"
+                              onClick={() => void removeTeamMember(mem.uid)}
+                              className="font-label text-[11px] text-light-error dark:text-dark-error shrink-0"
+                            >
+                              ถอดสิทธิ์
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Join another team workspace OR leave current joined workspace */}
+              <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-3 flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-label text-label-sm">
+                    {isWorkspaceOwner
+                      ? 'หรือใส่รหัสเพื่อดึงข้อมูลจากเครื่องอื่นมาแสดงแทน'
+                      : 'จัดการการเชื่อมต่อฐานข้อมูลทีม'}
+                  </span>
+                  {!isWorkspaceOwner && (
+                    <button
+                      type="button"
+                      disabled={isSyncingTeamLink}
+                      onClick={() => void leaveSharedWorkspace()}
+                      className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant font-label text-[11px]"
+                    >
+                      สลับกลับฐานข้อมูลส่วนตัว
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="password"
+                    value={joinPasscodeDraft}
+                    onChange={(e) => setJoinPasscodeDraft(e.target.value)}
+                    placeholder="กรอกรหัสเชื่อมทีมที่ได้รับ"
+                    className="min-h-[40px] px-3 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-body-md"
+                  />
+                  <input
+                    type="text"
+                    value={joinDeviceLabel}
+                    onChange={(e) => setJoinDeviceLabel(e.target.value)}
+                    placeholder="ชื่อเครื่อง (เช่น มือถือคุณนรินทร์)"
+                    className="min-h-[40px] px-3 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-body text-label-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSyncingTeamLink || joinPasscodeDraft.trim().length < 6}
+                    onClick={async () => {
+                      const ok = await joinWorkspaceWithPasscode(joinPasscodeDraft, joinDeviceLabel);
+                      if (ok) {
+                        setJoinPasscodeDraft('');
+                        setJoinDeviceLabel('');
+                      }
+                    }}
+                    className="min-h-[40px] px-3 rounded-sm bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-label-sm disabled:opacity-50"
+                  >
+                    {isSyncingTeamLink ? 'กำลังเชื่อม...' : 'เชื่อมข้อมูลด้วยรหัสนี้'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {authError && (
             <div
               role="alert"

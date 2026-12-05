@@ -16,7 +16,12 @@ import {
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AppState,
+  ApprovalEvidenceType,
+  ApprovalMarketSourceFlag,
+  ApprovalPriceItem,
   ApprovalRequest,
+  ApprovalRequestType,
+  ApprovalStatus,
   ArchivedWeekSummary,
   DiscountRules,
   PendingOrder,
@@ -55,28 +60,43 @@ export const THAI_MONTHS_SHORT = [
   'ธ.ค.',
 ] as const;
 
-export const SHIFTS_14: ShiftDefinition[] = DAYS_FULL.flatMap((dayName, dayIndex) => [
-  {
-    id: `${dayIndex}-A`,
-    dayIndex,
-    dayName,
-    dayShort: DAYS_SHORT[dayIndex],
-    shift: 'A' as ShiftCode,
-    timeRange: '06:00-15:40',
-    label: `${dayName} — กะ A (06:00-15:40)`,
-    shortLabel: `กะ A ${DAYS_SHORT[dayIndex]}`,
-  },
-  {
-    id: `${dayIndex}-B`,
-    dayIndex,
-    dayName,
-    dayShort: DAYS_SHORT[dayIndex],
-    shift: 'B' as ShiftCode,
-    timeRange: '20:00-04:00',
-    label: `${dayName} — กะ B (20:00-04:00)`,
-    shortLabel: `กะ B ${DAYS_SHORT[dayIndex]}`,
-  },
-]);
+// Ordered chronologically by Sale Day (เริ่มผลิต กะ B คืนก่อนหน้า → กะ A เช้าวันขาย)
+// Example: Sale Day Monday (1) = Sunday Shift B (0-B) + Monday Shift A (1-A)
+const SALE_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+
+export const SHIFTS_14: ShiftDefinition[] = SALE_DAY_ORDER.flatMap((saleDayIndex) => {
+  const prevDayIndex = (saleDayIndex + 6) % 7;
+  const saleDayName = DAYS_FULL[saleDayIndex];
+  const prevDayName = DAYS_FULL[prevDayIndex];
+  const prevDayShort = DAYS_SHORT[prevDayIndex];
+  const currDayShort = DAYS_SHORT[saleDayIndex];
+  return [
+    {
+      id: `${prevDayIndex}-B`,
+      dayIndex: prevDayIndex,
+      dayName: prevDayName,
+      dayShort: prevDayShort,
+      shift: 'B' as ShiftCode,
+      timeRange: '20:00-04:00',
+      label: `${prevDayName} — กะ B (20:00-04:00)`,
+      shortLabel: `กะ B ${prevDayShort}`,
+      saleDayIndex,
+      saleDayName,
+    },
+    {
+      id: `${saleDayIndex}-A`,
+      dayIndex: saleDayIndex,
+      dayName: saleDayName,
+      dayShort: currDayShort,
+      shift: 'A' as ShiftCode,
+      timeRange: '06:00-15:40',
+      label: `${saleDayName} — กะ A (06:00-15:40)`,
+      shortLabel: `กะ A ${currDayShort}`,
+      saleDayIndex,
+      saleDayName,
+    },
+  ];
+});
 
 const STORAGE_KEY = 'siam_poultry_app_state_v1';
 const THEME_KEY = 'siam_poultry_theme_v1';
@@ -219,6 +239,8 @@ export interface SaleDayRow {
   sourceKg: number;
   deductedKg: number;
   reservedKg: number;
+  reservedBaht: number;
+  announcedPrice: number;
   remainingKg: number;
   signedRemainingKg: number;
 }
@@ -232,6 +254,16 @@ export interface SaleDayInfo {
   isCurrAClosed: boolean;
   isSaleDayClosed: boolean;
   rows: SaleDayRow[];
+  totalSourceKg: number;
+  totalDeductedKg: number;
+  totalReservedKg: number;
+  totalRemainingKg: number;
+  totalSignedRemainingKg: number;
+  totalReservedBaht: number;
+  paidReservedBaht: number;
+  unpaidReservedBaht: number;
+  reservationsCount: number;
+  hasDeficit: boolean;
 }
 
 const INITIAL_STATE: AppState = {
@@ -433,6 +465,20 @@ export interface PrioritizedPendingOrder {
   reasons: string[];
 }
 
+export interface TeamMemberInfo {
+  uid: string;
+  displayName: string;
+  role: 'owner' | 'staff';
+}
+
+export interface ApprovalDecisionInput {
+  status: ApprovalStatus;
+  approvedPrice?: string;
+  approvedDateRange?: string;
+  approvalNote?: string;
+  approvedBy?: string;
+}
+
 export type PreorderReserveMode = 'queue' | 'single' | 'weekly';
 
 interface AppContextValue {
@@ -453,21 +499,41 @@ interface AppContextValue {
   lockApp: () => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
-  // Cloud auth & sync
+  // Cloud auth & cross-device team sync
   user: User | null;
   authReady: boolean;
   cloudStatus: CloudSyncStatus;
   workspaceId: string | null;
+  isWorkspaceOwner: boolean;
+  activeTeamLinkHash: string;
+  teamPasscodeHint: string;
+  teamMembers: TeamMemberInfo[];
   authError: string | null;
   isSigningInGoogle: boolean;
+  isSyncingTeamLink: boolean;
   clearAuthError: () => void;
   signInWithGoogle: () => Promise<boolean>;
   signOutGoogle: () => Promise<void>;
+  setTeamPasscode: (passcode: string) => Promise<boolean>;
+  disableTeamPasscode: () => Promise<boolean>;
+  joinWorkspaceWithPasscode: (passcode: string, deviceName?: string) => Promise<boolean>;
+  leaveSharedWorkspace: () => Promise<void>;
+  removeTeamMember: (memberUid: string) => Promise<void>;
   // Customer confirm target
   selectedConfirmCustomer: string;
   setSelectedConfirmCustomer: (name: string) => void;
   // Preorder actions
   updateShiftCell: (shiftId: string, product: string, kg: number) => void;
+  applyAiProductionImport: (
+    entries: {
+      dayIndex: number;
+      shift: ShiftCode;
+      product: string;
+      kg: number;
+      isClosed: boolean;
+    }[],
+    mode?: 'merge' | 'replace'
+  ) => number;
   toggleShiftClosed: (shiftId: string) => void;
   toggleDayClosed: (dayIndex: number) => void;
   toggleSaleDayClosed: (dayIndex: number) => void;
@@ -526,8 +592,8 @@ interface AppContextValue {
   markPendingOrderScheduled: (id: string) => void;
   commitPendingOrderToSchedule: (id: string, strategy?: WeeklyAllocationStrategy) => boolean;
   transferStock: (fromShiftId: string, toShiftId: string, product: string, kg: number) => boolean;
-  submitApproval: (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>) => void;
-  updateApprovalStatus: (id: string, status: 'อนุมัติแล้ว' | 'ไม่อนุมัติ') => void;
+  submitApproval: (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>) => string;
+  updateApprovalStatus: (id: string, decision: ApprovalStatus | ApprovalDecisionInput) => void;
   // Week calendar & archiving
   setWeekStartDate: (isoDate: string) => void;
   archiveAndStartNextWeek: () => void;
@@ -669,18 +735,96 @@ function buildSurplusBidDocPayload(bid: SurplusBid, ownerId: string): Record<str
   return payload;
 }
 
+function formatThaiNumericDate(): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const beYear = now.getFullYear() + 543;
+  return `${dd} / ${mm} / ${beYear}`;
+}
+
+async function hashTeamPasscode(rawPasscode: string): Promise<string> {
+  const normalized = `siamfeed-team-link:${rawPasscode.trim()}`;
+  const bytes = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+const ALLOWED_REQUEST_TYPES = new Set<ApprovalRequestType>([
+  'ยืนราคาทั้งสัปดาห์',
+  'ขอราคาต่างจากประกาศ',
+  'ขอยืนราคาเดิม',
+  'ขอราคาต่ำกว่าราคาประกาศ',
+  'อื่น ๆ',
+]);
+
 function buildApprovalDocPayload(req: ApprovalRequest, ownerId: string): Record<string, unknown> {
-  return {
+  const payload: Record<string, unknown> = {
     workspaceOwnerId: ownerId,
     customer: String(req.customer || 'ลูกค้า').slice(0, 120),
     product: String(req.product || 'อกไก่').slice(0, 80),
     announcedPrice: Math.max(0, Math.min(10000, Number(req.announcedPrice) || 0)),
     requestedPrice: Math.max(0, Math.min(10000, Number(req.requestedPrice) || 0)),
     dateRange: String(req.dateRange || 'ทั้งสัปดาห์').slice(0, 100),
-    reason: String(req.reason || 'ขออนุมัติราคาพิเศษ').slice(0, 240),
+    reason: String(req.reason || 'ขออนุมัติราคาพิเศษ').slice(0, 400),
     status: req.status || 'รออนุมัติ',
     createdAtLabel: String(req.createdAt || formatNowTime()).slice(0, 40),
   };
+  if (req.docNumber) payload.docNumber = String(req.docNumber).slice(0, 60);
+  if (req.docDate) payload.docDate = String(req.docDate).slice(0, 40);
+  if (req.requesterName) payload.requesterName = String(req.requesterName).slice(0, 120);
+  if (req.salesZone) payload.salesZone = String(req.salesZone).slice(0, 120);
+  if (req.customerContact) payload.customerContact = String(req.customerContact).slice(0, 120);
+  if (Array.isArray(req.priceItems) && req.priceItems.length > 0) {
+    payload.priceItems = req.priceItems.slice(0, 10).map((it) => ({
+      product: String(it.product || 'อก').slice(0, 80),
+      announcedPrice: Math.max(0, Math.min(10000, Number(it.announcedPrice) || 0)),
+      customerTargetPrice: Math.max(0, Math.min(10000, Number(it.customerTargetPrice) || 0)),
+      requestedPrice: Math.max(0, Math.min(10000, Number(it.requestedPrice) || 0)),
+    }));
+  }
+  if (req.expectedQty) payload.expectedQty = String(req.expectedQty).slice(0, 120);
+  if (req.requestType && ALLOWED_REQUEST_TYPES.has(req.requestType)) {
+    payload.requestType = req.requestType;
+  }
+  if (req.requestTypeOther) payload.requestTypeOther = String(req.requestTypeOther).slice(0, 120);
+  if (req.marketSource) payload.marketSource = String(req.marketSource).slice(0, 120);
+  if (typeof req.marketRefPrice === 'number' && !Number.isNaN(req.marketRefPrice)) {
+    payload.marketRefPrice = Math.max(0, Math.min(10000, req.marketRefPrice));
+  }
+  if (req.marketRefProduct) payload.marketRefProduct = String(req.marketRefProduct).slice(0, 120);
+  if (req.marketRefDate) payload.marketRefDate = String(req.marketRefDate).slice(0, 40);
+  if (
+    req.marketSourceFlag === 'verbal' ||
+    req.marketSourceFlag === 'competitor' ||
+    req.marketSourceFlag === 'both' ||
+    req.marketSourceFlag === ''
+  ) {
+    payload.marketSourceFlag = req.marketSourceFlag;
+  }
+  if (
+    req.evidenceType === 'quotation' ||
+    req.evidenceType === 'chat' ||
+    req.evidenceType === 'other' ||
+    req.evidenceType === 'none'
+  ) {
+    payload.evidenceType = req.evidenceType;
+  }
+  if (req.evidenceOtherText) payload.evidenceOtherText = String(req.evidenceOtherText).slice(0, 120);
+  if (req.attachmentName) {
+    payload.attachmentName = String(req.attachmentName).slice(0, 120);
+  }
+  if (req.attachmentSummary) {
+    payload.attachmentSummary = String(req.attachmentSummary).slice(0, 300);
+  }
+  if (req.approvedPrice) payload.approvedPrice = String(req.approvedPrice).slice(0, 80);
+  if (req.approvedDateRange) payload.approvedDateRange = String(req.approvedDateRange).slice(0, 100);
+  if (req.approvalNote) payload.approvalNote = String(req.approvalNote).slice(0, 300);
+  if (req.approvedBy) payload.approvedBy = String(req.approvedBy).slice(0, 120);
+  if (req.approvedAtLabel) payload.approvedAtLabel = String(req.approvedAtLabel).slice(0, 40);
+  return payload;
 }
 
 function buildAuditLogDocPayload(entry: { time: string; message: string }, ownerId: string): Record<string, unknown> {
@@ -806,8 +950,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('local');
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(null);
+  const [activeTeamLinkHash, setActiveTeamLinkHash] = useState<string>('');
+  const [teamPasscodeHint, setTeamPasscodeHint] = useState<string>('');
+  const [teamMembers, setTeamMembers] = useState<TeamMemberInfo[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSigningInGoogle, setIsSigningInGoogle] = useState(false);
+  const [isSyncingTeamLink, setIsSyncingTeamLink] = useState(false);
+  const [teamSyncNonce, setTeamSyncNonce] = useState(0);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -842,7 +991,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [state]);
 
-  // Firestore Auth + Real-Time Sync Listeners
+  // Firestore Auth + Real-Time Sync Listeners (supports shared team workspace linking)
   useEffect(() => {
     const unsubs: (() => void)[] = [];
     const clearListeners = () => {
@@ -865,15 +1014,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCloudStatus('local');
         setWorkspaceId(null);
         setWorkspaceOwnerId(null);
+        setActiveTeamLinkHash('');
+        setTeamPasscodeHint('');
+        setTeamMembers([]);
         return;
       }
 
       setCloudStatus('connecting');
-      const wsId = nextUser.email === 'salesiamfeed2026@gmail.com' ? 'main' : nextUser.uid;
-      const wsRef = doc(db, 'workspaces', wsId);
+      const defaultWsId = nextUser.email === 'salesiamfeed2026@gmail.com' ? 'main' : nextUser.uid;
+      let wsId = defaultWsId;
 
       try {
-        const snap = await getDoc(wsRef);
+        const userWsSnap = await getDoc(doc(db, 'userWorkspaces', nextUser.uid));
+        if (userWsSnap.exists()) {
+          const linkedWs = userWsSnap.data().workspaceId;
+          if (typeof linkedWs === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(linkedWs)) {
+            wsId = linkedWs;
+          }
+        }
+      } catch {
+        // Ignore userWorkspaces lookup failure and use default workspace
+      }
+
+      let wsRef = doc(db, 'workspaces', wsId);
+
+      try {
+        let snap;
+        try {
+          snap = await getDoc(wsRef);
+        } catch {
+          // If linked workspace access was revoked, fall back safely to user's default workspace
+          if (wsId !== defaultWsId) {
+            wsId = defaultWsId;
+            wsRef = doc(db, 'workspaces', wsId);
+            snap = await getDoc(wsRef);
+            setAuthError('รหัสเชื่อมทีมเดิมถูกยกเลิกหรือถูกถอดสิทธิ์ — กรุณาใส่รหัสเชื่อมทีมใหม่อีกครั้ง');
+          } else {
+            throw new Error('Cannot access default workspace');
+          }
+        }
         let resolvedOwnerId = nextUser.uid;
 
         if (!snap.exists()) {
@@ -1042,6 +1221,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 discountRules: d.discountRules || prev.discountRules,
                 customerConfirmState: d.customerConfirmState || prev.customerConfirmState,
               }));
+              setActiveTeamLinkHash(
+                typeof d.activeTeamLinkHash === 'string' ? d.activeTeamLinkHash : ''
+              );
+              setTeamPasscodeHint(
+                typeof d.teamPasscodeHint === 'string' ? d.teamPasscodeHint : ''
+              );
               setCloudStatus('synced');
               setAuthError(null);
             },
@@ -1049,6 +1234,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               setCloudStatus('error');
               setAuthError('เชื่อมต่อฐานข้อมูลคลาวด์ไม่สำเร็จ (ตรวจสอบสิทธิ์การเข้าถึง Firebase)');
               handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`);
+            }
+          )
+        );
+
+        // 1b. Workspace Members listener (shows joined team devices)
+        const memPath = `workspaces/${wsId}/members`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, memPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const members: TeamMemberInfo[] = snap.docs.map((mDoc) => {
+                const md = mDoc.data();
+                return {
+                  uid: mDoc.id,
+                  displayName: String(md.displayName || mDoc.id),
+                  role: md.role === 'owner' ? 'owner' : 'staff',
+                };
+              });
+              setTeamMembers(members);
+            },
+            () => {
+              setTeamMembers([]);
             }
           )
         );
@@ -1199,15 +1406,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const list: ApprovalRequest[] = snap.docs
                 .map((d) => {
                   const data = d.data();
+                  const rawType = data.requestType ? String(data.requestType) : undefined;
+                  const requestType =
+                    rawType && ALLOWED_REQUEST_TYPES.has(rawType as ApprovalRequestType)
+                      ? (rawType as ApprovalRequestType)
+                      : undefined;
+                  const priceItems: ApprovalPriceItem[] | undefined = Array.isArray(data.priceItems)
+                    ? data.priceItems.map((it: Record<string, unknown>) => ({
+                        product: String(it.product || ''),
+                        announcedPrice: Number(it.announcedPrice) || 0,
+                        customerTargetPrice: Number(it.customerTargetPrice) || 0,
+                        requestedPrice: Number(it.requestedPrice) || 0,
+                      }))
+                    : undefined;
+                  const rawFlag = String(data.marketSourceFlag || '');
+                  const marketSourceFlag: ApprovalMarketSourceFlag | undefined =
+                    rawFlag === 'verbal' || rawFlag === 'competitor' || rawFlag === 'both'
+                      ? rawFlag
+                      : undefined;
+                  const rawEv = data.evidenceType ? String(data.evidenceType) : '';
+                  const evidenceType: ApprovalEvidenceType | undefined =
+                    rawEv === 'quotation' || rawEv === 'chat' || rawEv === 'other' || rawEv === 'none'
+                      ? rawEv
+                      : undefined;
+
                   return {
                     id: d.id,
+                    ...(data.docNumber ? { docNumber: String(data.docNumber) } : {}),
+                    ...(data.docDate ? { docDate: String(data.docDate) } : {}),
+                    ...(data.requesterName ? { requesterName: String(data.requesterName) } : {}),
+                    ...(data.salesZone ? { salesZone: String(data.salesZone) } : {}),
                     customer: String(data.customer || ''),
+                    ...(data.customerContact ? { customerContact: String(data.customerContact) } : {}),
                     product: String(data.product || ''),
                     announcedPrice: Number(data.announcedPrice) || 0,
                     requestedPrice: Number(data.requestedPrice) || 0,
+                    ...(priceItems && priceItems.length > 0 ? { priceItems } : {}),
+                    ...(data.expectedQty ? { expectedQty: String(data.expectedQty) } : {}),
                     dateRange: String(data.dateRange || ''),
                     reason: String(data.reason || ''),
-                    status: (data.status || 'รออนุมัติ') as ApprovalRequest['status'],
+                    ...(requestType ? { requestType } : {}),
+                    ...(data.requestTypeOther
+                      ? { requestTypeOther: String(data.requestTypeOther) }
+                      : {}),
+                    ...(data.marketSource ? { marketSource: String(data.marketSource) } : {}),
+                    ...(typeof data.marketRefPrice === 'number'
+                      ? { marketRefPrice: data.marketRefPrice }
+                      : {}),
+                    ...(data.marketRefProduct
+                      ? { marketRefProduct: String(data.marketRefProduct) }
+                      : {}),
+                    ...(data.marketRefDate ? { marketRefDate: String(data.marketRefDate) } : {}),
+                    ...(marketSourceFlag ? { marketSourceFlag } : {}),
+                    ...(evidenceType ? { evidenceType } : {}),
+                    ...(data.evidenceOtherText
+                      ? { evidenceOtherText: String(data.evidenceOtherText) }
+                      : {}),
+                    ...(data.attachmentName ? { attachmentName: String(data.attachmentName) } : {}),
+                    ...(data.attachmentSummary
+                      ? { attachmentSummary: String(data.attachmentSummary) }
+                      : {}),
+                    status: (data.status || 'รออนุมัติ') as ApprovalStatus,
+                    ...(data.approvedPrice ? { approvedPrice: String(data.approvedPrice) } : {}),
+                    ...(data.approvedDateRange
+                      ? { approvedDateRange: String(data.approvedDateRange) }
+                      : {}),
+                    ...(data.approvalNote ? { approvalNote: String(data.approvalNote) } : {}),
+                    ...(data.approvedBy ? { approvedBy: String(data.approvedBy) } : {}),
+                    ...(data.approvedAtLabel ? { approvedAtLabel: String(data.approvedAtLabel) } : {}),
                     createdAt: String(data.createdAtLabel || ''),
                     _ts: data.createdAt?.toMillis?.() || 0,
                   };
@@ -1256,7 +1522,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearListeners();
       unsubAuth();
     };
-  }, []);
+  }, [teamSyncNonce]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -1325,6 +1591,186 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('ออกจากบัญชี Google แล้ว (โหมดในเครื่อง)');
   };
 
+  const isWorkspaceOwnerUser =
+    !!user &&
+    !!workspaceOwnerId &&
+    (user.uid === workspaceOwnerId || user.email === 'salesiamfeed2026@gmail.com');
+
+  const setTeamPasscode = async (rawPasscode: string): Promise<boolean> => {
+    const clean = rawPasscode.trim();
+    if (clean.length < 6 || clean.length > 40) {
+      setAuthError('รหัสเชื่อมทีมต้องยาว 6–40 ตัวอักษร (ตัวเลขหรือตัวอักษรก็ได้)');
+      return false;
+    }
+    if (!user || !workspaceId || !workspaceOwnerId || !isWorkspaceOwnerUser) {
+      setAuthError('กรุณาเข้าสู่ระบบ Google ในฐานะเจ้าของข้อมูลก่อนตั้งรหัสเชื่อมทีม');
+      return false;
+    }
+    setIsSyncingTeamLink(true);
+    setAuthError(null);
+    try {
+      const newHash = await hashTeamPasscode(clean);
+      const batch = writeBatch(db);
+      if (activeTeamLinkHash && activeTeamLinkHash !== newHash) {
+        batch.delete(doc(db, 'teamLinks', activeTeamLinkHash));
+      }
+      batch.set(doc(db, 'teamLinks', newHash), {
+        workspaceId,
+        workspaceOwnerId,
+        createdBy: user.uid,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const hint = `ตั้งรหัสเชื่อมทีมแล้ว • ล่าสุด ${formatNowTime()}`;
+      batch.update(doc(db, 'workspaces', workspaceId), {
+        activeTeamLinkHash: newHash,
+        teamPasscodeHint: hint,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setActiveTeamLinkHash(newHash);
+      setTeamPasscodeHint(hint);
+      showToast('ตั้งรหัสเชื่อมทีมสำเร็จ — นำรหัสนี้ไปกรอกในเครื่องอื่นได้ทันที');
+      return true;
+    } catch (err) {
+      const msg = 'ไม่สามารถบันทึกรหัสเชื่อมทีมได้ (กรุณาตรวจสอบการ Deploy Firestore Rules)';
+      setAuthError(msg);
+      console.error('setTeamPasscode error:', err);
+      return false;
+    } finally {
+      setIsSyncingTeamLink(false);
+    }
+  };
+
+  const disableTeamPasscode = async (): Promise<boolean> => {
+    if (!user || !workspaceId || !isWorkspaceOwnerUser) return false;
+    setIsSyncingTeamLink(true);
+    setAuthError(null);
+    try {
+      const batch = writeBatch(db);
+      if (activeTeamLinkHash) {
+        batch.delete(doc(db, 'teamLinks', activeTeamLinkHash));
+      }
+      batch.update(doc(db, 'workspaces', workspaceId), {
+        activeTeamLinkHash: '',
+        teamPasscodeHint: '',
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setActiveTeamLinkHash('');
+      setTeamPasscodeHint('');
+      showToast('ปิดรหัสเชื่อมทีมแล้ว');
+      return true;
+    } catch (err) {
+      setAuthError('ไม่สามารถปิดรหัสเชื่อมทีมได้');
+      console.error('disableTeamPasscode error:', err);
+      return false;
+    } finally {
+      setIsSyncingTeamLink(false);
+    }
+  };
+
+  const joinWorkspaceWithPasscode = async (
+    rawPasscode: string,
+    deviceName?: string
+  ): Promise<boolean> => {
+    const clean = rawPasscode.trim();
+    if (clean.length < 6) {
+      setAuthError('รหัสเชื่อมทีมต้องยาวอย่างน้อย 6 ตัวอักษร');
+      return false;
+    }
+    if (!user) {
+      setAuthError('กรุณากด "เข้าสู่ระบบ Google" ก่อน จากนั้นกรอกรหัสเชื่อมทีมเพื่อดึงข้อมูลตรงกัน');
+      return false;
+    }
+    setIsSyncingTeamLink(true);
+    setAuthError(null);
+    try {
+      const linkHash = await hashTeamPasscode(clean);
+      const linkSnap = await getDoc(doc(db, 'teamLinks', linkHash));
+      if (!linkSnap.exists() || !linkSnap.data().active) {
+        setAuthError('ไม่พบรหัสเชื่อมทีมนี้ หรือรหัสถูกยกเลิกแล้ว กรุณาตรวจสอบกับเครื่องหลัก');
+        return false;
+      }
+      const targetWsId = String(linkSnap.data().workspaceId || '');
+      const targetOwnerId = String(linkSnap.data().workspaceOwnerId || '');
+      if (!targetWsId || !targetOwnerId) {
+        setAuthError('ข้อมูลรหัสเชื่อมทีมไม่สมบูรณ์');
+        return false;
+      }
+      if (targetWsId === workspaceId) {
+        showToast('เครื่องนี้เชื่อมต่อฐานข้อมูลนี้อยู่แล้ว');
+        return true;
+      }
+
+      const displayName = (
+        deviceName?.trim() ||
+        user.displayName ||
+        user.email ||
+        'สมาชิกทีม'
+      ).slice(0, 120);
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'workspaces', targetWsId, 'members', user.uid), {
+        uid: user.uid,
+        workspaceOwnerId: targetOwnerId,
+        role: 'staff',
+        displayName,
+        addedBy: user.uid,
+        joinLinkHash: linkHash,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'userWorkspaces', user.uid), {
+        uid: user.uid,
+        workspaceId: targetWsId,
+        workspaceOwnerId: targetOwnerId,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+
+      setTeamSyncNonce((n) => n + 1);
+      showToast('เชื่อมข้อมูลทีมเดียวกันสำเร็จ! กำลังโหลดข้อมูลจากคลาวด์...');
+      return true;
+    } catch (err) {
+      setAuthError('เชื่อมทีมไม่สำเร็จ — ตรวจสอบว่ารหัสถูกต้องและบัญชี Google ยืนยันอีเมลแล้ว');
+      console.error('joinWorkspaceWithPasscode error:', err);
+      return false;
+    } finally {
+      setIsSyncingTeamLink(false);
+    }
+  };
+
+  const leaveSharedWorkspace = async (): Promise<void> => {
+    if (!user || !workspaceId) return;
+    setIsSyncingTeamLink(true);
+    try {
+      const batch = writeBatch(db);
+      if (workspaceOwnerId && user.uid !== workspaceOwnerId) {
+        batch.delete(doc(db, 'workspaces', workspaceId, 'members', user.uid));
+      }
+      batch.delete(doc(db, 'userWorkspaces', user.uid));
+      await batch.commit();
+      setTeamSyncNonce((n) => n + 1);
+      showToast('ออกจากฐานข้อมูลทีมที่เชื่อมไว้แล้ว');
+    } catch (err) {
+      console.error('leaveSharedWorkspace error:', err);
+    } finally {
+      setIsSyncingTeamLink(false);
+    }
+  };
+
+  const removeTeamMember = async (memberUid: string): Promise<void> => {
+    if (!user || !workspaceId || !isWorkspaceOwnerUser || memberUid === user.uid) return;
+    try {
+      await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', memberUid));
+      showToast('ถอดสิทธิ์อุปกรณ์สมาชิกแล้ว');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `workspaces/${workspaceId}/members/${memberUid}`);
+    }
+  };
+
   // Helpers to persist workspace/subcollection writes safely when authenticated
   const syncWorkspacePatch = async (patch: Record<string, unknown>) => {
     if (!user || !workspaceId) return;
@@ -1383,6 +1829,113 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void syncWorkspacePatch({ shiftProduction: nextShiftProd });
       return { ...prev, shiftProduction: nextShiftProd };
     });
+  };
+
+  const applyAiProductionImport = (
+    entries: {
+      dayIndex: number;
+      shift: ShiftCode;
+      product: string;
+      kg: number;
+      isClosed: boolean;
+    }[],
+    mode: 'merge' | 'replace' = 'merge'
+  ): number => {
+    if (!entries || entries.length === 0) return 0;
+
+    let updatedCount = 0;
+    const nowTime = formatNowTime();
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `AI นำเข้ายอดผลิต (${mode === 'replace' ? 'แทนที่ทั้งสัปดาห์' : 'เติม/อัปเดตรายการ'}) ${entries.length} รายการ`,
+    };
+
+    setState((prev) => {
+      const nextProducts = [...prev.products];
+      const nextPrices = { ...prev.announcedPrices };
+      const nextDed = { ...prev.deductions };
+      const nextDedByDay = { ...(prev.deductionsByDay || {}) };
+      const nextDedByShift = {
+        A: { ...prev.deductionsByShift.A },
+        B: { ...prev.deductionsByShift.B },
+      };
+
+      const resolveProductKey = (rawName: string): string => {
+        const trimmed = rawName.trim().slice(0, 80);
+        if (!trimmed) return nextProducts[0] || 'อก';
+        const exact = nextProducts.find((p) => p === trimmed);
+        if (exact) return exact;
+        const norm = normalizeProductBaseName(trimmed);
+        const byNorm = nextProducts.find((p) => normalizeProductBaseName(p) === norm);
+        if (byNorm) return byNorm;
+        if (nextProducts.length < 30) {
+          nextProducts.push(trimmed);
+          nextPrices[trimmed] = nextPrices[trimmed] || 60;
+          const emptyChan: Record<string, number> = {};
+          prev.channels.forEach((c) => {
+            emptyChan[c] = 0;
+          });
+          nextDed[trimmed] = { ...emptyChan };
+          DAYS_FULL.forEach((_, idx) => {
+            nextDedByDay[idx] = { ...(nextDedByDay[idx] || {}), [trimmed]: { ...emptyChan } };
+          });
+          nextDedByShift.A[trimmed] = { ...emptyChan };
+          nextDedByShift.B[trimmed] = { ...emptyChan };
+          return trimmed;
+        }
+        return nextProducts[0] || 'อก';
+      };
+
+      const nextShiftProd =
+        mode === 'replace' ? buildEmptyProduction(nextProducts) : { ...prev.shiftProduction };
+      const nextClosed = mode === 'replace' ? {} : { ...(prev.closedShifts || {}) };
+
+      entries.forEach((entry) => {
+        const dIdx = ((Math.round(entry.dayIndex) % 7) + 7) % 7;
+        const sCode: ShiftCode = entry.shift === 'A' ? 'A' : 'B';
+        const shiftId = `${dIdx}-${sCode}`;
+        const prodKey = resolveProductKey(entry.product);
+        const cleanKg = Math.max(0, Math.round(Number(entry.kg) || 0));
+
+        nextShiftProd[shiftId] = {
+          ...(nextShiftProd[shiftId] || {}),
+          [prodKey]: entry.isClosed ? 0 : cleanKg,
+        };
+        if (entry.isClosed) {
+          nextClosed[shiftId] = true;
+        } else if (cleanKg > 0) {
+          nextClosed[shiftId] = false;
+        }
+        updatedCount += 1;
+      });
+
+      void syncWorkspacePatch({
+        products: nextProducts,
+        announcedPrices: nextPrices,
+        shiftProduction: nextShiftProd,
+        closedShifts: nextClosed,
+        deductions: nextDed,
+        deductionsByDay: nextDedByDay,
+        deductionsByShift: nextDedByShift,
+      });
+      void writeAuditLogCloud(logEntry);
+
+      return {
+        ...prev,
+        products: nextProducts,
+        announcedPrices: nextPrices,
+        shiftProduction: nextShiftProd,
+        closedShifts: nextClosed,
+        deductions: nextDed,
+        deductionsByDay: nextDedByDay,
+        deductionsByShift: nextDedByShift,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      };
+    });
+
+    showToast(`นำเข้ายอดผลิตจาก AI สำเร็จ (${entries.length} รายการ)`);
+    return updatedCount;
   };
 
   const toggleShiftClosed = (shiftId: string) => {
@@ -1467,13 +2020,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const getSaleDayInfo = (dayIndex: number): SaleDayInfo => {
     const { dayIndex: normalized, prevDayIndex, prevBShiftId, currAShiftId } = getSaleDayShiftIds(dayIndex);
-    const prevBShift = SHIFTS_14.find((s) => s.id === prevBShiftId) || SHIFTS_14[1];
-    const currAShift = SHIFTS_14.find((s) => s.id === currAShiftId) || SHIFTS_14[2];
+    const prevBShift = SHIFTS_14.find((s) => s.id === prevBShiftId) || SHIFTS_14[0];
+    const currAShift = SHIFTS_14.find((s) => s.id === currAShiftId) || SHIFTS_14[1];
     const isPrevBClosed = !!state.closedShifts?.[prevBShiftId];
     const isCurrAClosed = !!state.closedShifts?.[currAShiftId];
     const isSaleDayClosed = isPrevBClosed && isCurrAClosed;
     const dayDeducts =
       state.deductionsByDay?.[normalized] || (normalized === 1 ? state.deductions : {}) || {};
+
+    const activeDayReservations = state.reservations.filter(
+      (r) =>
+        r.status !== 'ยกเลิก' &&
+        (r.shiftId === prevBShiftId || r.shiftId === currAShiftId || (!r.shiftId && normalized === 1))
+    );
 
     const rows: SaleDayRow[] = state.products.map((prod) => {
       const prevBKg = isPrevBClosed ? 0 : state.shiftProduction[prevBShiftId]?.[prod] || 0;
@@ -1484,24 +2043,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? 0
         : state.channels.reduce((s, ch) => s + (prodChannels[ch] || 0), 0);
       const baseProd = normalizeProductBaseName(prod);
-      const reservedKg = state.reservations
-        .filter(
-          (r) =>
-            r.status !== 'ยกเลิก' &&
-            normalizeProductBaseName(r.product) === baseProd &&
-            (r.shiftId === prevBShiftId || r.shiftId === currAShiftId || (!r.shiftId && normalized === 1))
-        )
-        .reduce((s, r) => s + r.kg, 0);
+      const matchingRes = activeDayReservations.filter(
+        (r) => normalizeProductBaseName(r.product) === baseProd
+      );
+      const reservedKg = matchingRes.reduce((s, r) => s + r.kg, 0);
+      const reservedBaht = Math.round(matchingRes.reduce((s, r) => s + r.kg * r.price, 0));
       const signedRemainingKg = sourceKg - deductedKg - reservedKg;
       return {
         product: prod,
         sourceKg,
         deductedKg,
         reservedKg,
+        reservedBaht,
+        announcedPrice: state.announcedPrices[prod] || state.announcedPrices[baseProd] || 60,
         remainingKg: Math.max(0, signedRemainingKg),
         signedRemainingKg,
       };
     });
+
+    const totalSourceKg = rows.reduce((s, r) => s + r.sourceKg, 0);
+    const totalDeductedKg = rows.reduce((s, r) => s + r.deductedKg, 0);
+    const totalReservedKg = rows.reduce((s, r) => s + r.reservedKg, 0);
+    const totalSignedRemainingKg = totalSourceKg - totalDeductedKg - totalReservedKg;
+    const totalReservedBaht = Math.round(
+      activeDayReservations.reduce((s, r) => s + r.kg * r.price, 0)
+    );
+    const paidReservedBaht = Math.round(
+      activeDayReservations.filter((r) => !!r.paid).reduce((s, r) => s + r.kg * r.price, 0)
+    );
+    const unpaidReservedBaht = Math.max(0, totalReservedBaht - paidReservedBaht);
 
     return {
       dayIndex: normalized,
@@ -1512,6 +2082,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isCurrAClosed,
       isSaleDayClosed,
       rows,
+      totalSourceKg,
+      totalDeductedKg,
+      totalReservedKg,
+      totalRemainingKg: Math.max(0, totalSignedRemainingKg),
+      totalSignedRemainingKg,
+      totalReservedBaht,
+      paidReservedBaht,
+      unpaidReservedBaht,
+      reservationsCount: activeDayReservations.length,
+      hasDeficit: rows.some((r) => r.signedRemainingKg < 0),
     };
   };
 
@@ -1826,7 +2406,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let totalAvail = 0;
 
     openShifts.forEach((s) => {
-      const prodKg = state.shiftProduction[s.id]?.[product] ?? state.shiftProduction[s.id]?.[baseProd] ?? 0;
+      const prodKg =
+        state.shiftProduction[s.id]?.[product] ?? state.shiftProduction[s.id]?.[baseProd] ?? 0;
+
+      // Subtract proportional channel deduction for this shift's Sale Day so capacity allocation
+      // never pushes orders onto shifts already consumed by channel deductions (causing negative stock)
+      const { prevBShiftId, currAShiftId } = getSaleDayShiftIds(s.saleDayIndex);
+      const dayDeducts =
+        state.deductionsByDay?.[s.saleDayIndex] ||
+        (s.saleDayIndex === 1 ? state.deductions : {}) ||
+        {};
+      const prodChannels = dayDeducts[product] || dayDeducts[baseProd] || {};
+      const dayDedKg = state.channels.reduce((sum, ch) => sum + (prodChannels[ch] || 0), 0);
+
+      const bOpen = !state.closedShifts?.[prevBShiftId];
+      const aOpen = !state.closedShifts?.[currAShiftId];
+      const bProd = bOpen
+        ? state.shiftProduction[prevBShiftId]?.[product] ??
+          state.shiftProduction[prevBShiftId]?.[baseProd] ??
+          0
+        : 0;
+      const aProd = aOpen
+        ? state.shiftProduction[currAShiftId]?.[product] ??
+          state.shiftProduction[currAShiftId]?.[baseProd] ??
+          0
+        : 0;
+      const saleDayProdTotal = bProd + aProd;
+
+      let shiftDedShare = 0;
+      if (dayDedKg > 0) {
+        if (saleDayProdTotal > 0) {
+          shiftDedShare = Math.round((dayDedKg * prodKg) / saleDayProdTotal);
+        } else if (bOpen && aOpen) {
+          shiftDedShare = Math.round(dayDedKg / 2);
+        } else {
+          shiftDedShare = dayDedKg;
+        }
+      }
+
       const alreadyReserved = state.reservations
         .filter(
           (r) =>
@@ -1835,7 +2452,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             normalizeProductBaseName(r.product) === baseProd
         )
         .reduce((acc, r) => acc + r.kg, 0);
-      const avail = Math.max(0, prodKg - alreadyReserved);
+
+      const avail = Math.max(0, prodKg - shiftDedShare - alreadyReserved);
       availablePerShift[s.id] = avail;
       totalAvail += avail;
     });
@@ -2373,10 +2991,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const submitApproval = (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>) => {
+  const submitApproval = (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>): string => {
     const nowTime = formatNowTime();
+    const fallbackDocNum = `S&F-SPA-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${String(
+      state.approvals.length + 1
+    ).padStart(2, '0')}`;
     const nextReq: ApprovalRequest = {
       ...req,
+      docNumber: req.docNumber?.trim() || fallbackDocNum,
+      docDate: req.docDate?.trim() || formatThaiNumericDate(),
       id: makeDocId('app'),
       status: 'รออนุมัติ',
       createdAt: nowTime,
@@ -2384,7 +3007,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const logEntry = {
       id: makeDocId('log'),
       time: nowTime,
-      message: `ส่งขออนุมัติยืนราคา ${req.customer} (${req.product} @${req.requestedPrice} บ.)`,
+      message: `ส่งขออนุมัติ (${nextReq.docNumber}) ${req.customer} (${req.product} @${req.requestedPrice} บ.)`,
     };
     setState((prev) => ({
       ...prev,
@@ -2407,33 +3030,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, appPath));
     }
-    showToast('ส่งคำขออนุมัติแล้ว');
+    showToast('บันทึกใบขออนุมัติ (S&F-SPA) ส่งคุณนรินทร์แล้ว');
+    return nextReq.id;
   };
 
-  const updateApprovalStatus = (id: string, status: 'อนุมัติแล้ว' | 'ไม่อนุมัติ') => {
+  const updateApprovalStatus = (id: string, decision: ApprovalStatus | ApprovalDecisionInput) => {
     const target = state.approvals.find((a) => a.id === id);
-    if (!target || target.status === status) return;
+    if (!target) return;
+
+    const payload: ApprovalDecisionInput =
+      typeof decision === 'string' ? { status: decision } : decision;
+    const status = payload.status;
+    const approvedAtLabel = formatThaiNumericDate();
+    const approvedBy = (payload.approvedBy || 'คุณนรินทร์ ยุรยาตร์สัมพันธ์').slice(0, 120);
+    const approvedPrice = payload.approvedPrice?.trim()
+      ? payload.approvedPrice.trim().slice(0, 80)
+      : target.approvedPrice || String(target.requestedPrice);
+    const approvedDateRange = payload.approvedDateRange?.trim()
+      ? payload.approvedDateRange.trim().slice(0, 100)
+      : target.approvedDateRange || target.dateRange;
+    const approvalNote = payload.approvalNote?.trim()
+      ? payload.approvalNote.trim().slice(0, 300)
+      : target.approvalNote;
+
     const logEntry = {
       id: makeDocId('log'),
       time: formatNowTime(),
-      message: `${status === 'อนุมัติแล้ว' ? 'อนุมัติ' : 'ไม่อนุมัติ'}ยืนราคา ${target.customer} (${target.product} @${target.requestedPrice} บ.)`,
+      message: `${status}: ${target.customer} (${target.docNumber || target.product})`,
     };
 
     setState((prev) => ({
       ...prev,
-      approvals: prev.approvals.map((a) => (a.id === id ? { ...a, status } : a)),
+      approvals: prev.approvals.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              status,
+              approvedPrice,
+              approvedDateRange,
+              ...(approvalNote ? { approvalNote } : {}),
+              approvedBy,
+              approvedAtLabel,
+            }
+          : a
+      ),
       auditLogs: [logEntry, ...prev.auditLogs],
     }));
 
     if (user && workspaceId) {
       const docPath = `workspaces/${workspaceId}/approvals/${id}`;
-      void updateDoc(doc(db, docPath), {
+      const patch: Record<string, unknown> = {
         status,
+        approvedPrice,
+        approvedDateRange,
+        approvedBy,
+        approvedAtLabel,
         updatedAt: serverTimestamp(),
-      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      };
+      if (approvalNote) patch.approvalNote = approvalNote;
+      void updateDoc(doc(db, docPath), patch).catch((err) =>
+        handleFirestoreError(err, OperationType.UPDATE, docPath)
+      );
       void writeAuditLogCloud(logEntry);
     }
-    showToast(status === 'อนุมัติแล้ว' ? 'อนุมัติคำขอแล้ว' : 'ปฏิเสธคำขอแล้ว');
+    showToast(`อัปเดตผลพิจารณา: ${status}`);
   };
 
   const setWeekStartDate = (isoDate: string) => {
@@ -3209,14 +3869,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authReady,
     cloudStatus,
     workspaceId,
+    isWorkspaceOwner: isWorkspaceOwnerUser,
+    activeTeamLinkHash,
+    teamPasscodeHint,
+    teamMembers,
     authError,
     isSigningInGoogle,
+    isSyncingTeamLink,
     clearAuthError,
     signInWithGoogle,
     signOutGoogle,
+    setTeamPasscode,
+    disableTeamPasscode,
+    joinWorkspaceWithPasscode,
+    leaveSharedWorkspace,
+    removeTeamMember,
     selectedConfirmCustomer,
     setSelectedConfirmCustomer,
     updateShiftCell,
+    applyAiProductionImport,
     toggleShiftClosed,
     toggleDayClosed,
     toggleSaleDayClosed,

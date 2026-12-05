@@ -396,14 +396,45 @@ export const DailySurplus: React.FC = () => {
                   placeholder="จำนวน (กก.)"
                   className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
                 />
-                <input
-                  type="number"
-                  min={1}
-                  value={bidPrice}
-                  onChange={(e) => setBidPrice(e.target.value)}
-                  placeholder="ราคาที่เสนอ (บ./กก.)"
-                  className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
-                />
+                <div className="flex flex-col gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    value={bidPrice}
+                    onChange={(e) => setBidPrice(e.target.value)}
+                    placeholder="ราคาที่เสนอ (บ./กก.)"
+                    className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
+                  />
+                  {(() => {
+                    const baseProd = normalizeProductBaseName(bidProduct);
+                    const annPrice =
+                      state.announcedPrices[bidProduct] || state.announcedPrices[baseProd] || 60;
+                    const matchingLot = state.surplusLots.find((l) => l.product === bidProduct);
+                    const recPrice = matchingLot
+                      ? getRecommendedSurplusPrice(matchingLot, state.discountRules)
+                      : null;
+                    return (
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setBidPrice(String(annPrice))}
+                          className="px-2 py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-light-primary dark:text-dark-primary hover:underline tabular-nums"
+                        >
+                          ราคาประกาศ ({annPrice} บ.)
+                        </button>
+                        {recPrice !== null && (
+                          <button
+                            type="button"
+                            onClick={() => setBidPrice(String(recPrice))}
+                            className="px-2 py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-success dark:text-success-container hover:underline tabular-nums"
+                          >
+                            ราคาแนะนำ ({recPrice} บ.)
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
                 <input
                   type="text"
                   value={bidNote}

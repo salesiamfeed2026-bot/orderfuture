@@ -16,7 +16,7 @@ export type SurplusCondition = 'ดี' | 'พอใช้' | 'ควรรี�
 export type WeeklyAllocationStrategy = 'capacity' | 'even-14' | 'even-A' | 'even-B';
 
 export interface ShiftDefinition {
-  id: string; // e.g. '0-A'
+  id: string; // e.g. '0-B'
   dayIndex: number;
   dayName: string;
   dayShort: string;
@@ -24,6 +24,8 @@ export interface ShiftDefinition {
   timeRange: string;
   label: string;
   shortLabel: string;
+  saleDayIndex: number;
+  saleDayName: string;
 }
 
 export interface ReservationItem {
@@ -50,15 +52,62 @@ export interface AuditLogEntry {
   message: string;
 }
 
+export type ApprovalRequestType =
+  | 'ยืนราคาทั้งสัปดาห์'
+  | 'ขอราคาต่างจากประกาศ'
+  | 'ขอยืนราคาเดิม'
+  | 'ขอราคาต่ำกว่าราคาประกาศ'
+  | 'อื่น ๆ';
+
+export type ApprovalStatus =
+  | 'รออนุมัติ'
+  | 'อนุมัติแล้ว'
+  | 'ไม่อนุมัติ'
+  | 'อนุมัติโดยมีเงื่อนไข'
+  | 'ขอข้อมูลเพิ่มเติม';
+
+export type ApprovalEvidenceType = 'quotation' | 'chat' | 'other' | 'none';
+export type ApprovalMarketSourceFlag = 'verbal' | 'competitor' | 'both' | '';
+
+export interface ApprovalPriceItem {
+  product: string;
+  announcedPrice: number;
+  customerTargetPrice: number;
+  requestedPrice: number;
+}
+
 export interface ApprovalRequest {
   id: string;
+  docNumber?: string;
+  docDate?: string;
+  requesterName?: string;
+  salesZone?: string;
   customer: string;
+  customerContact?: string;
   product: string;
   announcedPrice: number;
   requestedPrice: number;
+  priceItems?: ApprovalPriceItem[];
+  expectedQty?: string;
   dateRange: string;
   reason: string;
-  status: 'รออนุมัติ' | 'อนุมัติแล้ว' | 'ไม่อนุมัติ';
+  requestType?: ApprovalRequestType;
+  requestTypeOther?: string;
+  marketSource?: string;
+  marketRefPrice?: number;
+  marketRefProduct?: string;
+  marketRefDate?: string;
+  marketSourceFlag?: ApprovalMarketSourceFlag;
+  evidenceType?: ApprovalEvidenceType;
+  evidenceOtherText?: string;
+  attachmentName?: string;
+  attachmentSummary?: string;
+  status: ApprovalStatus;
+  approvedPrice?: string;
+  approvedDateRange?: string;
+  approvalNote?: string;
+  approvedBy?: string;
+  approvedAtLabel?: string;
   createdAt: string;
 }
 

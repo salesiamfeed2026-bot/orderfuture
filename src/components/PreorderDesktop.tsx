@@ -1,5 +1,13 @@
-import React from 'react';
-import { SHIFTS_14, formatThaiWeekRange, useAppStore } from '../store/useAppStore';
+import React, { useMemo } from 'react';
+import {
+  DAYS_FULL,
+  DAYS_SHORT,
+  SHIFTS_14,
+  formatThaiWeekRange,
+  useAppStore,
+} from '../store/useAppStore';
+
+const SALE_DAY_LIST = [1, 2, 3, 4, 5, 6, 0] as const;
 
 export const PreorderDesktop: React.FC = () => {
   const {
@@ -12,6 +20,7 @@ export const PreorderDesktop: React.FC = () => {
     cloudStatus,
     updateShiftCell,
     toggleShiftClosed,
+    getSaleDayInfo,
     totalWeeklyProductionKg,
     totalChannelsDeductedKg,
     totalReservedKg,
@@ -37,7 +46,41 @@ export const PreorderDesktop: React.FC = () => {
     return acc;
   }, {});
 
-  const isShortfall = totalRemainingPreorderSignedKg < 0;
+  const saleDaysSummary = useMemo(
+    () => SALE_DAY_LIST.map((dayIdx) => getSaleDayInfo(dayIdx)),
+    [getSaleDayInfo]
+  );
+
+  // Collect exact negative stock alerts across shifts and sale days
+  const negativeAlerts = useMemo(() => {
+    const items: string[] = [];
+    SHIFTS_14.forEach((sh) => {
+      if (state.closedShifts?.[sh.id]) return;
+      const rowMap = state.shiftProduction[sh.id] || {};
+      const rowSum = state.products.reduce((s, p) => s + (rowMap[p] || 0), 0);
+      const rowReserved = reservedByShift[sh.id] || 0;
+      const rem = rowSum - rowReserved;
+      if (rem < 0) {
+        items.push(`${sh.shortLabel}: ${rem.toLocaleString()} กก.`);
+      }
+    });
+    saleDaysSummary.forEach((dInfo) => {
+      if (dInfo.isSaleDayClosed) return;
+      dInfo.rows.forEach((r) => {
+        if (r.signedRemainingKg < 0) {
+          items.push(`วันขาย${DAYS_SHORT[dInfo.dayIndex]} (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`);
+        }
+      });
+    });
+    return items;
+  }, [state.closedShifts, state.shiftProduction, state.products, reservedByShift, saleDaysSummary]);
+
+  const weeklyBookedBaht = useMemo(
+    () => saleDaysSummary.reduce((s, d) => s + d.totalReservedBaht, 0),
+    [saleDaysSummary]
+  );
+
+  const isShortfall = totalRemainingPreorderSignedKg < 0 || negativeAlerts.length > 0;
 
   return (
     <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
@@ -57,7 +100,7 @@ export const PreorderDesktop: React.FC = () => {
               ตารางขายล่วงหน้า 14 กะ (มุมมองคอมพิวเตอร์)
             </h1>
             <p className="font-label text-label-sm text-light-on-primary/90 truncate">
-              รอบ {formatThaiWeekRange(state.weekStartDate)} • กะ A (06:00-15:40) &amp; กะ B (20:00-04:00)
+              รอบ {formatThaiWeekRange(state.weekStartDate)} • เริ่มผลิต กะ B (20:00-04:00) → กะ A (06:00-15:40) รวมเป็นยอดขายวันนั้น
             </p>
           </div>
         </div>
@@ -107,7 +150,7 @@ export const PreorderDesktop: React.FC = () => {
           </article>
           <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
             <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              จองลูกค้าแล้ว
+              จองลูกค้าแล้ว ({weeklyBookedBaht.toLocaleString()} บ.)
             </span>
             <p className="font-display text-display-lg-mobile md:text-display-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">
               {totalReservedKg.toLocaleString()} กก.
@@ -115,11 +158,11 @@ export const PreorderDesktop: React.FC = () => {
           </article>
           <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
             <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              {isShortfall ? 'ขาดกำลังผลิต (ต้องเพิ่ม)' : 'คงเหลือพร้อมขาย'}
+              {totalRemainingPreorderSignedKg < 0 ? 'ขาดกำลังผลิต (ต้องเพิ่ม)' : 'คงเหลือพร้อมขาย'}
             </span>
             <p
               className={`font-display text-display-lg-mobile md:text-display-lg tabular-nums ${
-                isShortfall
+                totalRemainingPreorderSignedKg < 0
                   ? 'text-light-error dark:text-dark-error'
                   : 'text-success dark:text-success-container'
               }`}
@@ -129,15 +172,51 @@ export const PreorderDesktop: React.FC = () => {
           </article>
         </section>
 
+        {/* Negative Stock Alert Panel */}
+        {negativeAlerts.length > 0 && (
+          <section
+            role="alert"
+            className="rounded-xl bg-light-error-container dark:bg-dark-error-container border-2 border-light-error dark:border-dark-error p-gutter-md flex flex-col gap-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[22px] text-light-error dark:text-dark-error">
+                  warning
+                </span>
+                <h2 className="font-title text-title-md text-light-on-error-container dark:text-dark-on-error-container">
+                  แจ้งเตือนจุดที่ยอดติดลบ ({negativeAlerts.length} จุด) — กรุณาเพิ่มยอดผลิตหรือย้ายกะ
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScreen('preorder-hub')}
+                className="px-3 py-1 rounded-full bg-brand-red text-light-on-primary font-label text-label-sm whitespace-nowrap"
+              >
+                ไปตรวจ/ย้ายยอด →
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {negativeAlerts.map((msg) => (
+                <span
+                  key={msg}
+                  className="px-2.5 py-1 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-error dark:text-dark-error font-mono text-label-sm tabular-nums"
+                >
+                  {msg}
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Full 14-Shift Production Matrix */}
         <section className="surface-card rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg md:p-gutter-xl flex flex-col gap-gutter-md">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-headline-md">
-                ตารางกรอกยอดผลิต 14 กะ (อาทิตย์ – เสาร์)
+                ตารางกรอกยอดผลิต 14 กะ (เรียง กะ B คืนก่อนหน้า → กะ A เช้าวันขาย)
               </h2>
               <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                แก้ไขตัวเลขในช่องได้ทันที ระบบคำนวณยอดจองกระจายรายกะและคงเหลือให้อัตโนมัติ
+                แต่ละวันขายเริ่มจาก กะ B ของคืนก่อนหน้า + กะ A เช้าวันนั้น (เช่น อาทิตย์ กะ B + จันทร์ กะ A = ขายวันจันทร์)
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -149,11 +228,11 @@ export const PreorderDesktop: React.FC = () => {
               <span
                 className={`px-3 py-1 rounded-full font-label text-label-sm whitespace-nowrap ${
                   isShortfall
-                    ? 'bg-warning-container text-on-warning-container'
+                    ? 'bg-light-error-container text-light-on-error-container'
                     : 'bg-success-container text-on-success-container'
                 }`}
               >
-                {isShortfall ? 'มียอดสั่งเกินกำลังผลิต' : 'ตรวจบัญชีตรงกัน 100%'}
+                {isShortfall ? 'มียอดติดลบ/เกินกำลังผลิต' : 'ตรวจบัญชีตรงกัน 100%'}
               </span>
             </div>
           </div>
@@ -171,7 +250,7 @@ export const PreorderDesktop: React.FC = () => {
                   ))}
                   <th className="py-3 px-3 text-right whitespace-nowrap">รวมผลิต</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">จองแล้ว</th>
-                  <th className="py-3 pl-3 text-right whitespace-nowrap">เหลือ/ขาด</th>
+                  <th className="py-3 pl-3 text-right whitespace-nowrap">เหลือหลังจอง</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant font-mono text-mono-md tabular-nums">
@@ -188,17 +267,26 @@ export const PreorderDesktop: React.FC = () => {
                     <tr
                       key={shift.id}
                       className={`${
+                        isShiftB ? 'border-t-2 border-light-outline-variant dark:border-dark-outline-variant' : ''
+                      } ${
                         isClosed
                           ? 'bg-light-error-container/25 opacity-65'
-                          : isShiftB
-                            ? 'bg-light-surface-container-low dark:bg-dark-surface-container'
-                            : ''
+                          : rowRem < 0
+                            ? 'bg-light-error-container/35'
+                            : isShiftB
+                              ? 'bg-light-surface-container-low dark:bg-dark-surface-container'
+                              : ''
                       }`}
                     >
                       <td className="py-2.5 pr-3 font-body text-body-md whitespace-nowrap">
-                        <span className={`font-label text-label-lg ${isClosed ? 'line-through' : ''}`}>
-                          {shift.label}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className={`font-label text-label-lg ${isClosed ? 'line-through' : ''}`}>
+                            {shift.label}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-[11px] whitespace-nowrap">
+                            ขาย{shift.saleDayName}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-2 px-2 whitespace-nowrap">
                         <button
@@ -241,7 +329,7 @@ export const PreorderDesktop: React.FC = () => {
                             : 'text-success dark:text-success-container'
                         }`}
                       >
-                        {rowRem.toLocaleString()}
+                        {rowRem < 0 ? `${rowRem.toLocaleString()} (ขาด)` : rowRem.toLocaleString()}
                       </td>
                     </tr>
                   );
@@ -265,7 +353,7 @@ export const PreorderDesktop: React.FC = () => {
                   </td>
                   <td
                     className={`py-3 pl-3 text-right ${
-                      isShortfall
+                      totalWeeklyProductionKg - totalReservedKg < 0
                         ? 'text-light-error dark:text-dark-error'
                         : 'text-success dark:text-success-container'
                     }`}
@@ -274,6 +362,93 @@ export const PreorderDesktop: React.FC = () => {
                   </td>
                 </tr>
               </tfoot>
+            </table>
+          </div>
+        </section>
+
+        {/* Full-Day Sales Summary Across All 7 Sale Days */}
+        <section className="surface-card rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg md:p-gutter-xl flex flex-col gap-gutter-md">
+          <div>
+            <h2 className="font-headline text-headline-md">
+              สรุปยอดขายแยก 7 วัน (รวม กะ B คืนก่อน + กะ A เช้าวันขาย − หักช่องทาง − จองลูกค้า)
+            </h2>
+            <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              แสดงยอดขายรวมทั้งวันทั้งน้ำหนัก (กก.) และมูลค่าเงิน (บาท) พร้อมสถานะคงเหลือหรือติดลบรายวัน
+            </p>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b-2 border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  <th className="py-2.5 pr-3 whitespace-nowrap">วันขาย (กะที่รวม)</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">ผลิต (B+A)</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">หักช่องทาง</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">ลูกค้าจอง</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">ยอดขาย (บาท)</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">จ่ายแล้ว / ค้าง</th>
+                  <th className="py-2.5 pl-3 text-right whitespace-nowrap">เหลือสุทธิ / ขาด</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant font-mono text-mono-md tabular-nums">
+                {saleDaysSummary.map((dInfo) => {
+                  const hasShort = dInfo.hasDeficit || dInfo.totalSignedRemainingKg < 0;
+                  return (
+                    <tr
+                      key={dInfo.dayIndex}
+                      className={
+                        dInfo.isSaleDayClosed
+                          ? 'opacity-55 bg-light-error-container/20'
+                          : hasShort
+                            ? 'bg-light-error-container/30'
+                            : ''
+                      }
+                    >
+                      <td className="py-2.5 pr-3 font-body">
+                        <div className="font-label text-label-lg">
+                          วันขาย{DAYS_FULL[dInfo.dayIndex]}
+                          {dInfo.isSaleDayClosed && (
+                            <span className="ml-2 px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[11px]">
+                              ปิดวันหยุด
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          {dInfo.prevBShift.shortLabel} + {dInfo.currAShift.shortLabel}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2 text-right">{dInfo.totalSourceKg.toLocaleString()}</td>
+                      <td className="py-2.5 px-2 text-right">{dInfo.totalDeductedKg.toLocaleString()}</td>
+                      <td className="py-2.5 px-2 text-right">
+                        {dInfo.totalReservedKg.toLocaleString()} กก. ({dInfo.reservationsCount} บิล)
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-semibold">
+                        {dInfo.totalReservedBaht.toLocaleString()} บ.
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-label-sm">
+                        <span className="text-success dark:text-success-container">
+                          {dInfo.paidReservedBaht.toLocaleString()}
+                        </span>
+                        {' / '}
+                        <span className={dInfo.unpaidReservedBaht > 0 ? 'text-warning dark:text-warning-container' : ''}>
+                          {dInfo.unpaidReservedBaht.toLocaleString()}
+                        </span>
+                      </td>
+                      <td
+                        className={`py-2.5 pl-3 text-right font-semibold ${
+                          hasShort
+                            ? 'text-light-error dark:text-dark-error'
+                            : 'text-success dark:text-success-container'
+                        }`}
+                      >
+                        {dInfo.totalSignedRemainingKg < 0
+                          ? `${dInfo.totalSignedRemainingKg.toLocaleString()} กก. (ขาด)`
+                          : `${dInfo.totalSignedRemainingKg.toLocaleString()} กก.`}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
             </table>
           </div>
         </section>

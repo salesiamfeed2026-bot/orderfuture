@@ -201,4 +201,47 @@
   .no-print {
     display: none !important;
   }
+
+  body.printing-approval-memo {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  body.printing-approval-memo #root > div > header,
+  body.printing-approval-memo #root > div > main,
+  body.printing-approval-memo #root > div > nav {
+    display: none !important;
+  }
+
+  body.printing-approval-memo #approval-memo-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  body.printing-approval-memo #approval-memo-shell {
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  body.printing-approval-memo #approval-memo-print-root {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 9mm;
+  }
 }

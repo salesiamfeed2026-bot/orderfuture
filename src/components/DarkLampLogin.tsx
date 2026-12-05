@@ -6,15 +6,22 @@ export const DarkLampLogin: React.FC = () => {
     state,
     unlockWithPin,
     user,
-    signInWithGoogle,
+    cloudStatus,
+    workspaceId,
     authError,
     isSigningInGoogle,
+    isSyncingTeamLink,
     clearAuthError,
+    signInWithGoogle,
+    joinWorkspaceWithPasscode,
     toastMessage,
   } = useAppStore();
   const [lampOn, setLampOn] = useState(false);
   const [pinValue, setPinValue] = useState('');
   const [hasError, setHasError] = useState(false);
+  const [showTeamJoin, setShowTeamJoin] = useState(false);
+  const [teamPassInput, setTeamPassInput] = useState('');
+  const [deviceLabelInput, setDeviceLabelInput] = useState('');
 
   const attemptSubmit = (code: string) => {
     const ok = unlockWithPin(code);
@@ -48,6 +55,8 @@ export const DarkLampLogin: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!lampOn) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
         pressPin(e.key);
@@ -62,6 +71,20 @@ export const DarkLampLogin: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
+
+  const handleJoinTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      const signedOk = await signInWithGoogle();
+      if (!signedOk) return;
+    }
+    const ok = await joinWorkspaceWithPasscode(teamPassInput, deviceLabelInput);
+    if (ok) {
+      setTeamPassInput('');
+      setShowTeamJoin(false);
+      unlockWithPin('');
+    }
+  };
 
   return (
     <main className="min-h-screen relative overflow-hidden bg-dark-surface text-dark-on-surface flex flex-col items-center justify-between px-gutter-lg pb-gutter-xl">
@@ -151,10 +174,14 @@ export const DarkLampLogin: React.FC = () => {
               : 'opacity-0 translate-y-4 pointer-events-none'
           }`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-title text-title-md text-dark-on-surface">กรอกรหัส PIN</span>
-            <span className="font-mono text-label-sm text-dark-outline tabular-nums">
-              ทดสอบ: {state.pin}
+            <span className="font-label text-label-sm text-dark-outline">
+              {user
+                ? cloudStatus === 'synced'
+                  ? `ซิงก์คลาวด์แล้ว (${workspaceId === 'main' ? 'ข้อมูลหลัก' : 'เชื่อมทีม'})`
+                  : 'กำลังเชื่อมคลาวด์...'
+                : 'โหมดในเครื่อง'}
             </span>
           </div>
 
@@ -177,7 +204,7 @@ export const DarkLampLogin: React.FC = () => {
 
           {hasError && (
             <p role="alert" className="text-center font-label text-label-sm text-dark-error">
-              รหัส PIN ไม่ถูกต้อง (ลองใช้ {state.pin})
+              รหัส PIN ไม่ถูกต้อง (ตรวจดูได้ในเมนูตั้งค่า หรือเข้าสู่ระบบ Google ด้านล่าง)
             </p>
           )}
 
@@ -231,7 +258,7 @@ export const DarkLampLogin: React.FC = () => {
             onClick={async () => {
               if (!user) {
                 const ok = await signInWithGoogle();
-                if (ok) unlockWithPin('');
+                if (ok && !showTeamJoin) unlockWithPin('');
               } else {
                 unlockWithPin('');
               }
@@ -249,6 +276,60 @@ export const DarkLampLogin: React.FC = () => {
                   : 'เข้าสู่ระบบ Google เพื่อซิงก์ข้ามเครื่อง'}
             </span>
           </button>
+
+          {/* Join Team by Shared Passcode */}
+          <div className="border-t border-dark-outline-variant/60 pt-2 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => setShowTeamJoin((v) => !v)}
+              className="inline-flex items-center justify-center gap-1.5 text-center font-label text-label-sm text-dark-primary hover:underline"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                group_add
+              </span>
+              <span>
+                {showTeamJoin
+                  ? 'ซ่อนช่องใส่รหัสเชื่อมทีม'
+                  : 'เชื่อมข้อมูลกับเครื่องอื่นด้วยรหัสผ่านทีมเดียวกัน'}
+              </span>
+            </button>
+
+            {showTeamJoin && (
+              <form
+                onSubmit={(e) => void handleJoinTeam(e)}
+                className="rounded-md bg-dark-surface-container border border-dark-outline-variant p-3 flex flex-col gap-2"
+              >
+                <p className="font-body text-[12px] text-dark-on-surface-variant">
+                  ใส่รหัสเชื่อมทีมเดียวกัน (ที่ตั้งไว้ในหน้าตั้งค่าเครื่องหลัก) ไม่ว่าจะเข้าด้วย Gmail ไหนก็จะเห็นข้อมูลตรงกันทันที
+                </p>
+                <input
+                  type="password"
+                  value={teamPassInput}
+                  onChange={(e) => setTeamPassInput(e.target.value)}
+                  placeholder="รหัสเชื่อมทีม (อย่างน้อย 6 ตัว)"
+                  className="min-h-[40px] px-3 rounded-sm bg-dark-surface-container-low border border-dark-outline-variant font-mono text-body-md text-dark-on-surface"
+                />
+                <input
+                  type="text"
+                  value={deviceLabelInput}
+                  onChange={(e) => setDeviceLabelInput(e.target.value)}
+                  placeholder="ชื่อเครื่อง/ผู้ใช้งาน (เช่น มือถือคุณนรินทร์)"
+                  className="min-h-[40px] px-3 rounded-sm bg-dark-surface-container-low border border-dark-outline-variant font-body text-label-sm text-dark-on-surface"
+                />
+                <button
+                  type="submit"
+                  disabled={isSyncingTeamLink || isSigningInGoogle}
+                  className="min-h-[40px] px-3 rounded-sm bg-dark-tertiary-container text-dark-on-tertiary-container font-label text-label-sm disabled:opacity-60"
+                >
+                  {isSyncingTeamLink
+                    ? 'กำลังเชื่อมฐานข้อมูล...'
+                    : user
+                      ? 'ยืนยันเชื่อมข้อมูลทีมนี้'
+                      : 'เข้าสู่ระบบ Google & เชื่อมทีมทันที'}
+                </button>
+              </form>
+            )}
+          </div>
 
           {authError && (
             <div
@@ -277,7 +358,7 @@ export const DarkLampLogin: React.FC = () => {
 
       <footer className="relative z-10 text-center">
         <p className="font-label text-label-sm text-dark-outline">
-          รองรับซิงก์ฐานข้อมูล Firebase ข้ามเครื่อง • สำหรับเจ้าของงาน
+          รองรับซิงก์ฐานข้อมูล Firebase ข้ามเครื่อง • รหัสเชื่อมทีมเดียวกัน
         </p>
       </footer>
     </main>
