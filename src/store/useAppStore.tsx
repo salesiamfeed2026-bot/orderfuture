@@ -62,7 +62,7 @@ export const THAI_MONTHS_SHORT = [
 
 // Ordered chronologically by Sale Day (เริ่มผลิต กะ B คืนก่อนหน้า → กะ A เช้าวันขาย)
 // Example: Sale Day Monday (1) = Sunday Shift B (0-B) + Monday Shift A (1-A)
-const SALE_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+export const SALE_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
 export const SHIFTS_14: ShiftDefinition[] = SALE_DAY_ORDER.flatMap((saleDayIndex) => {
   const prevDayIndex = (saleDayIndex + 6) % 7;
@@ -134,6 +134,86 @@ export function formatThaiDayDate(weekStartDate: string, dayIndex: number): stri
   const dayNum = d.getDate();
   const month = THAI_MONTHS_SHORT[d.getMonth()];
   return `${shortDay} ${dayNum} ${month}`;
+}
+
+export function formatThaiDayNumMonth(weekStartDate: string, dayIndex: number): string {
+  const d = parseIsoDate(weekStartDate);
+  d.setDate(d.getDate() + ((dayIndex % 7) + 7) % 7);
+  return `${d.getDate()} ${THAI_MONTHS_SHORT[d.getMonth()]}`;
+}
+
+export function getCustomerPickupWindow(shiftCode: ShiftCode): {
+  periodLabel: string;
+  timeRange: string;
+  shortLabel: string;
+} {
+  if (shiftCode === 'B') {
+    return {
+      periodLabel: 'รับรอบเช้า',
+      timeRange: '06:00–15:40',
+      shortLabel: 'รับเช้า (06:00–15:40)',
+    };
+  }
+  return {
+    periodLabel: 'รับรอบคืน',
+    timeRange: '20:00–04:00',
+    shortLabel: 'รับคืน (20:00–04:00)',
+  };
+}
+
+function resolveShiftContext(
+  shiftId: string | undefined,
+  shiftCode: ShiftCode | undefined,
+  fallbackLabel: string
+): { prodDayIndex: number; saleDayIndex: number; code: ShiftCode } {
+  const matched = shiftId ? SHIFTS_14.find((s) => s.id === shiftId) : undefined;
+  if (matched) {
+    return {
+      prodDayIndex: matched.dayIndex,
+      saleDayIndex: matched.saleDayIndex,
+      code: matched.shift,
+    };
+  }
+  const code: ShiftCode =
+    shiftCode === 'A' || shiftCode === 'B'
+      ? shiftCode
+      : fallbackLabel.includes('กะ A')
+        ? 'A'
+        : 'B';
+  const matchedDayIdx = DAYS_SHORT.findIndex((short) => fallbackLabel.includes(short));
+  const prodDayIndex = matchedDayIdx >= 0 ? matchedDayIdx : code === 'B' ? 0 : 1;
+  const saleDayIndex = code === 'B' ? (prodDayIndex + 1) % 7 : prodDayIndex;
+  return { prodDayIndex, saleDayIndex, code };
+}
+
+export function formatTeamShiftBadge(
+  shiftId: string | undefined,
+  shiftCode: ShiftCode | undefined,
+  fallbackLabel: string,
+  weekStartDate: string
+): string {
+  const { prodDayIndex, saleDayIndex, code } = resolveShiftContext(
+    shiftId,
+    shiftCode,
+    fallbackLabel
+  );
+  const prodDate = formatThaiDayDate(weekStartDate, prodDayIndex);
+  const saleDate = formatThaiDayDate(weekStartDate, saleDayIndex);
+  const pickup = getCustomerPickupWindow(code);
+  const prodVerb = code === 'B' ? 'ผลิตคืน' : 'ผลิตเช้า';
+  return `กะ ${code} (${prodVerb}${prodDate}) → ${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
+}
+
+export function formatCustomerPickupLabel(
+  shiftId: string | undefined,
+  shiftCode: ShiftCode | undefined,
+  fallbackLabel: string,
+  weekStartDate: string
+): string {
+  const { saleDayIndex, code } = resolveShiftContext(shiftId, shiftCode, fallbackLabel);
+  const saleDate = formatThaiDayDate(weekStartDate, saleDayIndex);
+  const pickup = getCustomerPickupWindow(code);
+  return `${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
 }
 
 export function formatThaiWeekRange(weekStartDate: string): string {

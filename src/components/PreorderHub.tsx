@@ -2,8 +2,14 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   DAYS_FULL,
   DAYS_SHORT,
+  SALE_DAY_ORDER,
   SHIFTS_14,
+  formatCustomerPickupLabel,
+  formatTeamShiftBadge,
+  formatThaiDayDate,
+  formatThaiDayNumMonth,
   formatThaiWeekRange,
+  getCustomerPickupWindow,
   normalizeProductBaseName,
   useAppStore,
 } from '../store/useAppStore';
@@ -323,7 +329,7 @@ export const PreorderHub: React.FC = () => {
           items.push({
             key: `${d}-${row.product}`,
             dayIndex: d,
-            label: `วันขาย${DAYS_SHORT[d]} • ${row.product}`,
+            label: `วันขาย ${formatThaiDayDate(state.weekStartDate, d)} • ${row.product}`,
             product: row.product,
             signedRemainingKg: row.signedRemainingKg,
             suggestedToShiftId: !info.isCurrAClosed ? info.currAShift.id : info.prevBShift.id,
@@ -332,7 +338,7 @@ export const PreorderHub: React.FC = () => {
       });
     }
     return items;
-  }, [getSaleDayInfo]);
+  }, [getSaleDayInfo, state.weekStartDate]);
 
   const handleAnalyzeProductionWithAi = async () => {
     setAiProdLoading(true);
@@ -716,28 +722,41 @@ export const PreorderHub: React.FC = () => {
     const hasShiftBUnpaid = activeDocsItems.some((r) => r.shiftCode === 'B' && !r.paid);
     const hasBatch = activeDocsItems.some((r) => !!r.batchId);
     const shiftsText = hasBatch
-      ? `เหมาสัปดาห์ ${formatThaiWeekRange(state.weekStartDate)} (${activeDocsItems.length} กะ)`
-      : Array.from(new Set(activeDocsItems.map((r) => r.shiftLabel))).join(', ') || 'ตามนัดหมาย';
+      ? `เหมาสัปดาห์ ${formatThaiWeekRange(state.weekStartDate)} (${activeDocsItems.length} รอบรับของ)`
+      : Array.from(
+          new Set(
+            activeDocsItems.map((r) =>
+              formatCustomerPickupLabel(r.shiftId, r.shiftCode, r.shiftLabel, state.weekStartDate)
+            )
+          )
+        ).join(', ') || 'ตามนัดหมาย';
 
     const itemLines =
       activeDocsItems.length > 0
         ? activeDocsItems
             .slice(0, 14)
-            .map(
-              (r) =>
-                `• ${r.product} (${r.shiftLabel}): ${r.kg.toLocaleString()} กก. x ${r.price} บ. = ${(
-                  r.kg * r.price
-                ).toLocaleString()} บ.`
-            )
+            .map((r) => {
+              const pickupText = formatCustomerPickupLabel(
+                r.shiftId,
+                r.shiftCode,
+                r.shiftLabel,
+                state.weekStartDate
+              );
+              return `• ${r.product} (${pickupText}): ${r.kg.toLocaleString()} กก. x ${r.price} บ. = ${(
+                r.kg * r.price
+              ).toLocaleString()} บ.`;
+            })
         : ['• ยังไม่มีรายการจองคงค้าง'];
 
     const summaryText = [
       `📋 สรุปยอดสั่งซื้อไก่สด (รอบ ${formatThaiWeekRange(state.weekStartDate)})`,
       `ลูกค้า: ${activeDocsCustomer}`,
-      `รอบรับของ: ${shiftsText}`,
+      `วัน/เวลารับของ: ${shiftsText}`,
       ...itemLines,
       `รวมทั้งหมด: ${totalKg.toLocaleString()} กก. | ยอดชำระ ${totalBaht.toLocaleString()} บ.`,
-      ...(hasShiftBUnpaid ? ['⚠️ รอบกะ B กรุณาชำระเงินก่อน 16:00 น. ของวันรับสินค้า'] : []),
+      ...(hasShiftBUnpaid
+        ? ['⚠️ รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า']
+        : []),
       `🔗 ยืนยันยอดเอง: ${window.location.origin}?confirm=${encodeURIComponent(activeDocsCustomer)}`,
     ].join('\n');
 
@@ -870,6 +889,12 @@ export const PreorderHub: React.FC = () => {
     }
     if (resFilter === 'unpaid-b') {
       return r.status !== 'ยกเลิก' && r.shiftCode === 'B' && !r.paid;
+    }
+    if (resFilter === 'กะ B') {
+      return r.shiftCode === 'B' || r.shiftLabel.includes('กะ B');
+    }
+    if (resFilter === 'กะ A') {
+      return r.shiftCode === 'A' || r.shiftLabel.includes('กะ A');
     }
     return r.shiftLabel.includes(resFilter);
   });
@@ -1063,7 +1088,7 @@ export const PreorderHub: React.FC = () => {
                           className="grid grid-cols-12 items-center gap-1.5 px-2 py-1.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container text-label-sm font-mono tabular-nums"
                         >
                           <span className="col-span-4 font-body truncate">
-                            {DAYS_SHORT[entry.dayIndex]} กะ {entry.shift} (ขาย{DAYS_SHORT[entry.saleDayIndex]})
+                            ผลิต {formatThaiDayDate(state.weekStartDate, entry.dayIndex)} กะ {entry.shift} (รับ {formatThaiDayDate(state.weekStartDate, entry.saleDayIndex)})
                           </span>
                           <span className="col-span-3 font-body truncate">{entry.product}</span>
                           {entry.isClosed ? (
@@ -1139,22 +1164,24 @@ export const PreorderHub: React.FC = () => {
               </form>
             )}
 
-            {/* Sale Day Pills (ของขายวันไหน: อา-ส) */}
+            {/* Sale Day Pills with Real Thai Dates */}
             <div className="flex flex-col gap-1">
               <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                เลือกวันขาย (ยอดผลิต กะ B คืนก่อนหน้า + กะ A เช้าวันขาย)
+                เลือกวันขาย (กะ B ผลิตคืนก่อน → รับเช้า • กะ A ผลิตเช้า → รับคืน)
               </span>
               <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายสำหรับกรอกยอดผลิต">
-                {DAYS_SHORT.map((label, idx) => {
+                {SALE_DAY_ORDER.map((idx) => {
+                  const label = DAYS_SHORT[idx];
+                  const dateText = formatThaiDayNumMonth(state.weekStartDate, idx);
                   const info = getSaleDayInfo(idx);
                   const allClosed = info.isSaleDayClosed;
                   const partialClosed = info.isPrevBClosed !== info.isCurrAClosed;
                   return (
                     <button
-                      key={label}
+                      key={idx}
                       type="button"
                       onClick={() => setSelectedSaleDay(idx)}
-                      className={`min-h-[48px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
+                      className={`min-h-[54px] px-0.5 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
                         selectedSaleDay === idx
                           ? 'bg-brand-red text-light-on-primary-container'
                           : allClosed
@@ -1162,12 +1189,15 @@ export const PreorderHub: React.FC = () => {
                             : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
                       }`}
                     >
-                      <span className={allClosed ? 'line-through' : ''}>{label}</span>
+                      <span className={`leading-tight ${allClosed ? 'line-through' : ''}`}>{label}</span>
+                      <span className="text-[9px] leading-tight opacity-85 whitespace-nowrap">
+                        {dateText}
+                      </span>
                       {allClosed && (
-                        <span className="text-[10px] leading-none opacity-90">หยุด</span>
+                        <span className="text-[9px] leading-tight opacity-90">หยุด</span>
                       )}
                       {partialClosed && (
-                        <span className="text-[10px] leading-none opacity-80">1 กะ</span>
+                        <span className="text-[9px] leading-tight opacity-80">1 กะ</span>
                       )}
                     </button>
                   );
@@ -1180,27 +1210,32 @@ export const PreorderHub: React.FC = () => {
               {(['B', 'A'] as const).map((shiftCode) => {
                 const targetShift = shiftCode === 'B' ? saleDayInfo.prevBShift : saleDayInfo.currAShift;
                 const shiftClosed = !!state.closedShifts?.[targetShift.id];
+                const prodDate = formatThaiDayDate(state.weekStartDate, targetShift.dayIndex);
+                const saleDate = formatThaiDayDate(state.weekStartDate, selectedSaleDay);
+                const pickup = getCustomerPickupWindow(shiftCode);
                 return (
                   <button
                     key={shiftCode}
                     type="button"
                     onClick={() => setSelectedShift(shiftCode)}
-                    className={`min-h-[50px] rounded-sm font-label text-label-sm sm:text-label-lg px-2 py-1 flex flex-col items-center justify-center transition-colors duration-state-change ${
+                    className={`min-h-[58px] rounded-sm font-label text-label-sm px-2 py-1.5 flex flex-col items-center justify-center text-center transition-colors duration-state-change ${
                       selectedShift === shiftCode
                         ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary shadow-xs'
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span>{targetShift.shortLabel}</span>
+                    <div className="flex items-center gap-1 flex-wrap justify-center">
+                      <span>
+                        กะ {shiftCode} • ผลิต{shiftCode === 'B' ? 'คืน' : 'เช้า'} {prodDate}
+                      </span>
                       {shiftClosed && (
                         <span className="px-1.5 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[10px] whitespace-nowrap">
                           ปิด
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] opacity-80 font-body">
-                      {shiftCode === 'B' ? '1. เริ่มผลิตก่อน (20:00-04:00)' : '2. ผลิตต่อเช้า (06:00-15:40)'}
+                    <span className="text-[10px] opacity-85 font-body leading-tight">
+                      ลูกค้า{pickup.periodLabel} {saleDate} ({pickup.timeRange})
                     </span>
                   </button>
                 );
@@ -1221,7 +1256,7 @@ export const PreorderHub: React.FC = () => {
                   {isActiveShiftClosed ? 'event_busy' : 'storefront'}
                 </span>
                 <span className="font-label text-label-sm truncate">
-                  {activeProdShift.dayName} กะ {selectedShift} (ของขายวัน{DAYS_FULL[selectedSaleDay]}):{' '}
+                  {formatTeamShiftBadge(activeShiftId, selectedShift, activeProdShift.shortLabel, state.weekStartDate)}:{' '}
                   {isActiveShiftClosed ? 'ปิดวันหยุด (0 กก.)' : 'เปิดผลิตปกติ'}
                 </span>
               </div>
@@ -1235,7 +1270,9 @@ export const PreorderHub: React.FC = () => {
                       : 'bg-light-error-container text-light-on-error-container'
                   }`}
                 >
-                  {isActiveShiftClosed ? `เปิด${activeProdShift.shortLabel}` : `ปิด${activeProdShift.shortLabel}`}
+                  {isActiveShiftClosed
+                    ? `เปิดกะ ${selectedShift} (${formatThaiDayDate(state.weekStartDate, activeProdShift.dayIndex)})`
+                    : `ปิดกะ ${selectedShift} (${formatThaiDayDate(state.weekStartDate, activeProdShift.dayIndex)})`}
                 </button>
                 <button
                   type="button"
@@ -1297,7 +1334,7 @@ export const PreorderHub: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    รวมกะนี้ ({activeProdShift.shortLabel}) • สรุปทั้งวันขาย{DAYS_FULL[selectedSaleDay]} (B+A)
+                    กะ {selectedShift} ({formatThaiDayDate(state.weekStartDate, activeProdShift.dayIndex)}) • ทั้งวันขาย {formatThaiDayDate(state.weekStartDate, selectedSaleDay)} (B+A)
                   </span>
                   <p className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
                     กะนี้ {currentShiftTotal.toLocaleString()} กก. • ทั้งวัน {saleDayCombinedProdTotal.toLocaleString()} กก.
@@ -1392,14 +1429,16 @@ export const PreorderHub: React.FC = () => {
 
             {/* 7-Day Sale Day Selector for Deductions */}
             <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายสำหรับหักยอด">
-              {DAYS_SHORT.map((label, idx) => {
+              {SALE_DAY_ORDER.map((idx) => {
+                const label = DAYS_SHORT[idx];
+                const dateText = formatThaiDayNumMonth(state.weekStartDate, idx);
                 const info = getSaleDayInfo(idx);
                 return (
                   <button
-                    key={label}
+                    key={idx}
                     type="button"
                     onClick={() => setSelectedSaleDay(idx)}
-                    className={`min-h-[44px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
+                    className={`min-h-[52px] px-0.5 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
                       selectedSaleDay === idx
                         ? 'bg-brand-red text-light-on-primary-container'
                         : info.isSaleDayClosed
@@ -1407,8 +1446,11 @@ export const PreorderHub: React.FC = () => {
                           : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
                     }`}
                   >
-                    <span className={info.isSaleDayClosed ? 'line-through' : ''}>{label}</span>
-                    {info.isSaleDayClosed && <span className="text-[10px] leading-none">หยุด</span>}
+                    <span className={`leading-tight ${info.isSaleDayClosed ? 'line-through' : ''}`}>{label}</span>
+                    <span className="text-[9px] leading-tight opacity-85 whitespace-nowrap">
+                      {dateText}
+                    </span>
+                    {info.isSaleDayClosed && <span className="text-[9px] leading-tight">หยุด</span>}
                   </button>
                 );
               })}
@@ -1421,7 +1463,7 @@ export const PreorderHub: React.FC = () => {
                   info
                 </span>
                 <span className="font-body text-body-md truncate">
-                  วันขาย{DAYS_FULL[selectedSaleDay]} = {saleDayInfo.prevBShift.shortLabel} + {saleDayInfo.currAShift.shortLabel}
+                  วันขาย {formatThaiDayDate(state.weekStartDate, selectedSaleDay)} = กะ B คืน{formatThaiDayDate(state.weekStartDate, saleDayInfo.prevDayIndex)} (รับเช้า) + กะ A เช้า{formatThaiDayDate(state.weekStartDate, selectedSaleDay)} (รับคืน)
                 </span>
               </div>
               <button
@@ -1470,24 +1512,24 @@ export const PreorderHub: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setDeductShift('B')}
-                      className={`min-h-[40px] rounded-md font-label text-label-sm border ${
+                      className={`min-h-[46px] px-2 rounded-md font-label text-label-sm border ${
                         deductShift === 'B'
                           ? 'bg-brand-red text-light-on-primary border-brand-red'
                           : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
                       }`}
                     >
-                      1. {saleDayInfo.prevBShift.shortLabel} (20:00-04:00)
+                      กะ B คืน{formatThaiDayDate(state.weekStartDate, saleDayInfo.prevDayIndex)} → รับเช้า (06:00–15:40)
                     </button>
                     <button
                       type="button"
                       onClick={() => setDeductShift('A')}
-                      className={`min-h-[40px] rounded-md font-label text-label-sm border ${
+                      className={`min-h-[46px] px-2 rounded-md font-label text-label-sm border ${
                         deductShift === 'A'
                           ? 'bg-brand-red text-light-on-primary border-brand-red'
                           : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
                       }`}
                     >
-                      2. {saleDayInfo.currAShift.shortLabel} (06:00-15:40)
+                      กะ A เช้า{formatThaiDayDate(state.weekStartDate, selectedSaleDay)} → รับคืน (20:00–04:00)
                     </button>
                   </div>
                 )}
@@ -1541,7 +1583,7 @@ export const PreorderHub: React.FC = () => {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                  หักยอด{DAYS_SHORT[selectedSaleDay]} ({activeDeductProd})
+                  หักยอด {formatThaiDayDate(state.weekStartDate, selectedSaleDay)} ({activeDeductProd})
                 </h3>
                 <span
                   className={`px-2.5 py-1 rounded-full font-label text-label-sm tabular-nums whitespace-nowrap ${
@@ -1618,7 +1660,7 @@ export const PreorderHub: React.FC = () => {
                 {reserveMode === 'queue'
                   ? 'คิวออเดอร์รอลงยอด'
                   : reserveMode === 'single'
-                    ? `จองยอดลูกค้า (วันขาย${DAYS_FULL[selectedSaleDay]})`
+                    ? `จองยอดลูกค้า (${formatThaiDayDate(state.weekStartDate, selectedSaleDay)})`
                     : 'จองยอดเหมาสัปดาห์ (7 วัน)'}
               </h2>
               {reserveMode === 'single' && (
@@ -1865,36 +1907,56 @@ export const PreorderHub: React.FC = () => {
                             {poOrderType === 'daily' && (
                               <>
                                 <div className="grid grid-cols-7 gap-1">
-                                  {DAYS_SHORT.map((dLabel, idx) => (
-                                    <button
-                                      key={dLabel}
-                                      type="button"
-                                      onClick={() => setPoDayIndex(idx)}
-                                      className={`min-h-[36px] rounded-sm font-label text-label-sm ${
-                                        poDayIndex === idx
-                                          ? 'bg-brand-red text-light-on-primary-container'
-                                          : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface-variant'
-                                      }`}
-                                    >
-                                      {dLabel}
-                                    </button>
-                                  ))}
+                                  {SALE_DAY_ORDER.map((idx) => {
+                                    const dLabel = DAYS_SHORT[idx];
+                                    const dateText = formatThaiDayNumMonth(state.weekStartDate, idx);
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => setPoDayIndex(idx)}
+                                        className={`min-h-[44px] px-0.5 py-1 rounded-sm font-label text-label-sm flex flex-col items-center justify-center ${
+                                          poDayIndex === idx
+                                            ? 'bg-brand-red text-light-on-primary-container'
+                                            : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface-variant'
+                                        }`}
+                                      >
+                                        <span className="leading-tight">{dLabel}</span>
+                                        <span className="text-[9px] leading-tight opacity-85 whitespace-nowrap">
+                                          {dateText}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                                 <div className="grid grid-cols-2 gap-1.5">
-                                  {(['B', 'A'] as const).map((sc) => (
-                                    <button
-                                      key={sc}
-                                      type="button"
-                                      onClick={() => setPoShiftCode(sc)}
-                                      className={`min-h-[36px] rounded-sm font-label text-label-sm border ${
-                                        poShiftCode === sc
-                                          ? 'bg-brand-red text-light-on-primary-container border-brand-red'
-                                          : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high border-light-outline-variant dark:border-dark-outline-variant'
-                                      }`}
-                                    >
-                                      {sc === 'B' ? 'กะ B (กลางคืน)' : 'กะ A (เช้า)'}
-                                    </button>
-                                  ))}
+                                  {(['B', 'A'] as const).map((sc) => {
+                                    const prodDate = formatThaiDayDate(
+                                      state.weekStartDate,
+                                      sc === 'B' ? (poDayIndex + 6) % 7 : poDayIndex
+                                    );
+                                    const saleDate = formatThaiDayDate(state.weekStartDate, poDayIndex);
+                                    const pickup = getCustomerPickupWindow(sc);
+                                    return (
+                                      <button
+                                        key={sc}
+                                        type="button"
+                                        onClick={() => setPoShiftCode(sc)}
+                                        className={`min-h-[46px] px-2 py-1 rounded-sm font-label text-[11px] border flex flex-col items-center justify-center text-center ${
+                                          poShiftCode === sc
+                                            ? 'bg-brand-red text-light-on-primary-container border-brand-red'
+                                            : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high border-light-outline-variant dark:border-dark-outline-variant'
+                                        }`}
+                                      >
+                                        <span>
+                                          กะ {sc} (ผลิต{sc === 'B' ? 'คืน' : 'เช้า'} {prodDate})
+                                        </span>
+                                        <span className="text-[10px] opacity-85 font-body">
+                                          {pickup.periodLabel} {saleDate} ({pickup.timeRange})
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               </>
                             )}
@@ -1993,7 +2055,12 @@ export const PreorderHub: React.FC = () => {
                                   >
                                     <span className="font-body truncate">
                                       {poOrderType === 'daily' &&
-                                        `${DAYS_SHORT[it.dayIndex ?? 1]} กะ ${it.shiftCode ?? 'B'} • `}
+                                        `${formatTeamShiftBadge(
+                                          `${(it.shiftCode ?? 'B') === 'B' ? ((it.dayIndex ?? 1) + 6) % 7 : (it.dayIndex ?? 1)}-${it.shiftCode ?? 'B'}`,
+                                          it.shiftCode ?? 'B',
+                                          '',
+                                          state.weekStartDate
+                                        )} • `}
                                       {it.product} {it.kg.toLocaleString()} กก. (@{it.price} บ.)
                                     </span>
                                     <button
@@ -2180,7 +2247,12 @@ export const PreorderHub: React.FC = () => {
                                                     : 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high'
                                                 }`}
                                               >
-                                                วันขาย{DAYS_SHORT[dIdx]} ({targetShift.shortLabel})
+                                                {formatTeamShiftBadge(
+                                                  targetShift.id,
+                                                  sCode,
+                                                  targetShift.shortLabel,
+                                                  state.weekStartDate
+                                                )}
                                               </span>
                                             ) : (
                                               <span className="px-1.5 py-0.5 rounded-sm text-[11px] bg-light-surface-container-lowest dark:bg-dark-surface-container-high">
@@ -2324,18 +2396,20 @@ export const PreorderHub: React.FC = () => {
 
             {reserveMode !== 'queue' && reserveMode === 'single' && (
               <>
-                {/* 7-Day Sale Day Picker (จองได้ทุกวัน อา.–ส.) */}
+                {/* 7-Day Sale Day Picker with Real Thai Dates */}
                 <div className="flex flex-col gap-1.5">
                   <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายที่ต้องการจอง">
-                    {DAYS_SHORT.map((label, idx) => {
+                    {SALE_DAY_ORDER.map((idx) => {
+                      const label = DAYS_SHORT[idx];
+                      const dateText = formatThaiDayNumMonth(state.weekStartDate, idx);
                       const info = getSaleDayInfo(idx);
                       const isActive = selectedSaleDay === idx;
                       return (
                         <button
-                          key={label}
+                          key={idx}
                           type="button"
                           onClick={() => setSelectedSaleDay(idx)}
-                          className={`min-h-[48px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
+                          className={`min-h-[52px] px-0.5 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
                             isActive
                               ? 'bg-brand-red text-light-on-primary-container shadow-xs'
                               : info.isSaleDayClosed
@@ -2343,17 +2417,19 @@ export const PreorderHub: React.FC = () => {
                                 : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
                           }`}
                         >
-                          <span className={info.isSaleDayClosed ? 'line-through' : ''}>{label}</span>
+                          <span className={`leading-tight ${info.isSaleDayClosed ? 'line-through' : ''}`}>{label}</span>
+                          <span className="text-[9px] leading-tight opacity-85 whitespace-nowrap">
+                            {dateText}
+                          </span>
                           {info.isSaleDayClosed && (
-                            <span className="text-[10px] leading-none">หยุด</span>
+                            <span className="text-[9px] leading-tight">หยุด</span>
                           )}
                         </button>
                       );
                     })}
                   </div>
                   <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    รอบรับของวันขาย{DAYS_FULL[selectedSaleDay]}: {saleDayInfo.prevBShift.shortLabel} +{' '}
-                    {saleDayInfo.currAShift.shortLabel}
+                    วันขาย {formatThaiDayDate(state.weekStartDate, selectedSaleDay)}: รอบเช้า 06:00–15:40 (จากกะ B คืน{formatThaiDayDate(state.weekStartDate, saleDayInfo.prevDayIndex)}) • รอบคืน 20:00–04:00 (จากกะ A เช้า{formatThaiDayDate(state.weekStartDate, selectedSaleDay)})
                   </p>
                 </div>
 
@@ -2395,7 +2471,7 @@ export const PreorderHub: React.FC = () => {
                 {/* Compact Full-Day Totals Strip */}
                 <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-mono text-label-sm tabular-nums">
                   <span>
-                    สรุปทั้งวัน{DAYS_SHORT[selectedSaleDay]}: ผลิต {saleDayInfo.totalSourceKg.toLocaleString()} • หัก {saleDayInfo.totalDeductedKg.toLocaleString()} • จอง {saleDayInfo.totalReservedKg.toLocaleString()} กก.
+                    สรุปทั้งวัน {formatThaiDayDate(state.weekStartDate, selectedSaleDay)}: ผลิต {saleDayInfo.totalSourceKg.toLocaleString()} • หัก {saleDayInfo.totalDeductedKg.toLocaleString()} • จอง {saleDayInfo.totalReservedKg.toLocaleString()} กก.
                   </span>
                   <span className="font-semibold text-light-primary dark:text-dark-primary">
                     ยอดขาย {saleDayInfo.totalReservedBaht.toLocaleString()} บ. (ค้าง {saleDayInfo.unpaidReservedBaht.toLocaleString()} บ.)
@@ -2460,14 +2536,14 @@ export const PreorderHub: React.FC = () => {
                     {/* Ergonomic 2-Button Shift Selector for Chosen Sale Day */}
                     <div className="col-span-2 flex flex-col gap-1">
                       <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        เลือกรับของรอบไหน (วันขาย{DAYS_FULL[selectedSaleDay]})
+                        เลือกรับของรอบไหน (วันขาย {formatThaiDayDate(state.weekStartDate, selectedSaleDay)})
                       </span>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <button
                           type="button"
                           disabled={saleDayInfo.isPrevBClosed}
                           onClick={() => setResShiftCode('B')}
-                          className={`min-h-[52px] px-2.5 py-1.5 rounded-md border text-left flex flex-col justify-center transition-colors duration-state-change ${
+                          className={`min-h-[60px] px-2.5 py-1.5 rounded-md border text-left flex flex-col justify-center transition-colors duration-state-change ${
                             saleDayInfo.isPrevBClosed
                               ? 'opacity-50 cursor-not-allowed bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
                               : effectiveResShiftCode === 'B'
@@ -2476,8 +2552,8 @@ export const PreorderHub: React.FC = () => {
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="font-label text-label-lg whitespace-nowrap">
-                              {saleDayInfo.prevBShift.shortLabel}
+                            <span className="font-label text-label-sm sm:text-label-lg">
+                              กะ B • รับเช้า {formatThaiDayDate(state.weekStartDate, selectedSaleDay)} (06:00–15:40)
                             </span>
                             {saleDayInfo.isPrevBClosed && (
                               <span className="px-1.5 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[10px]">
@@ -2485,14 +2561,16 @@ export const PreorderHub: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <span className="text-[11px] opacity-85 truncate">ชำระก่อน 16:00 น.</span>
+                          <span className="text-[11px] opacity-85 truncate">
+                            ผลิตคืน{formatThaiDayDate(state.weekStartDate, saleDayInfo.prevDayIndex)} 20:00–04:00 • ชำระก่อน 16:00 น.
+                          </span>
                         </button>
 
                         <button
                           type="button"
                           disabled={saleDayInfo.isCurrAClosed}
                           onClick={() => setResShiftCode('A')}
-                          className={`min-h-[52px] px-2.5 py-1.5 rounded-md border text-left flex flex-col justify-center transition-colors duration-state-change ${
+                          className={`min-h-[60px] px-2.5 py-1.5 rounded-md border text-left flex flex-col justify-center transition-colors duration-state-change ${
                             saleDayInfo.isCurrAClosed
                               ? 'opacity-50 cursor-not-allowed bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
                               : effectiveResShiftCode === 'A'
@@ -2501,8 +2579,8 @@ export const PreorderHub: React.FC = () => {
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="font-label text-label-lg whitespace-nowrap">
-                              {saleDayInfo.currAShift.shortLabel}
+                            <span className="font-label text-label-sm sm:text-label-lg">
+                              กะ A • รับคืน {formatThaiDayDate(state.weekStartDate, selectedSaleDay)} (20:00–04:00)
                             </span>
                             {saleDayInfo.isCurrAClosed && (
                               <span className="px-1.5 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[10px]">
@@ -2510,7 +2588,9 @@ export const PreorderHub: React.FC = () => {
                               </span>
                             )}
                           </div>
-                          <span className="text-[11px] opacity-85 truncate">06:00–15:40 น.</span>
+                          <span className="text-[11px] opacity-85 truncate">
+                            ผลิตเช้า{formatThaiDayDate(state.weekStartDate, selectedSaleDay)} 06:00–15:40
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -2660,10 +2740,10 @@ export const PreorderHub: React.FC = () => {
                     className="min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg hover:bg-light-primary active:scale-[0.98] transition-transform duration-state-change disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     {saleDayInfo.isSaleDayClosed
-                      ? `วันขาย${DAYS_SHORT[selectedSaleDay]}หยุดขาย`
+                      ? `วันขาย ${formatThaiDayDate(state.weekStartDate, selectedSaleDay)} หยุดขาย`
                       : draftItems.length > 0
-                        ? `บันทึกทั้งบิล (${draftItems.length + ((Number(resKg) || 0) > 0 ? 1 : 0)} รายการ • ${activeReserveShift.shortLabel})`
-                        : `บันทึกการจอง (${activeReserveShift.shortLabel})`}
+                        ? `บันทึกทั้งบิล (${draftItems.length + ((Number(resKg) || 0) > 0 ? 1 : 0)} รายการ • กะ ${effectiveResShiftCode} รับ${effectiveResShiftCode === 'B' ? 'เช้า' : 'คืน'} ${formatThaiDayDate(state.weekStartDate, selectedSaleDay)})`
+                        : `บันทึกการจอง (กะ ${effectiveResShiftCode} • รับ${effectiveResShiftCode === 'B' ? 'เช้า' : 'คืน'} ${formatThaiDayDate(state.weekStartDate, selectedSaleDay)})`}
                   </button>
                 </>
               ) : (
@@ -2798,8 +2878,8 @@ export const PreorderHub: React.FC = () => {
                     >
                       <option value="capacity">สูตรกระจาย: ตามสต็อกเหลือจริงของแต่ละกะ</option>
                       <option value="even-14">สูตรกระจาย: เฉลี่ยเท่ากันทั้ง 14 กะ (7 วัน)</option>
-                      <option value="even-B">สูตรกระจาย: เฉลี่ยเฉพาะ กะ B (20:00-04:00)</option>
-                      <option value="even-A">สูตรกระจาย: เฉลี่ยเฉพาะ กะ A (06:00-15:40)</option>
+                      <option value="even-B">สูตรกระจาย: เฉลี่ยเฉพาะ กะ B (ผลิตคืน → รับเช้า 06:00–15:40)</option>
+                      <option value="even-A">สูตรกระจาย: เฉลี่ยเฉพาะ กะ A (ผลิตเช้า → รับคืน 20:00–04:00)</option>
                     </select>
                   </div>
 
@@ -2871,8 +2951,13 @@ export const PreorderHub: React.FC = () => {
                               isClosed ? 'opacity-50' : ''
                             }`}
                           >
-                            <span className="font-label text-label-sm truncate flex items-center gap-1">
-                              <span className={isClosed ? 'line-through' : ''}>{shift.shortLabel}</span>
+                            <span className="font-label text-label-sm truncate flex flex-col">
+                              <span className={isClosed ? 'line-through' : ''}>
+                                กะ {shift.shift} {formatThaiDayDate(state.weekStartDate, shift.dayIndex)}
+                              </span>
+                              <span className="text-[10px] opacity-80">
+                                {getCustomerPickupWindow(shift.shift).periodLabel} {formatThaiDayDate(state.weekStartDate, shift.saleDayIndex)}
+                              </span>
                               {isClosed && (
                                 <span className="text-[10px] text-light-error dark:text-dark-error">
                                   ปิด
@@ -2918,10 +3003,13 @@ export const PreorderHub: React.FC = () => {
             <div className="flex flex-wrap gap-2" role="group" aria-label="กรองตามกะ">
               {[
                 { key: 'all' as const, label: 'ทั้งหมด' },
-                { key: 'saleday' as const, label: `วันขาย${DAYS_SHORT[selectedSaleDay]}` },
-                { key: 'unpaid-b' as const, label: 'ค้างจ่าย กะ B (<16:00)' },
-                { key: 'กะ B' as const, label: 'กะ B' },
-                { key: 'กะ A' as const, label: 'กะ A' },
+                {
+                  key: 'saleday' as const,
+                  label: `วันขาย ${formatThaiDayDate(state.weekStartDate, selectedSaleDay)}`,
+                },
+                { key: 'unpaid-b' as const, label: 'ค้างจ่าย กะ B/รับเช้า (<16:00)' },
+                { key: 'กะ B' as const, label: 'กะ B (รับเช้า)' },
+                { key: 'กะ A' as const, label: 'กะ A (รับคืน)' },
               ].map((f) => (
                 <button
                   key={f.key}
@@ -3009,14 +3097,21 @@ export const PreorderHub: React.FC = () => {
                         </button>
 
                         {isExpanded && (
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1 font-mono text-label-sm tabular-nums">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 font-mono text-label-sm tabular-nums">
                             {batchItems.map((sub) => (
                               <div
                                 key={sub.id}
-                                className="flex justify-between px-2 py-1 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container"
+                                className="flex justify-between gap-2 px-2 py-1 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container"
                               >
-                                <span className="font-body">{sub.shiftLabel}</span>
-                                <span>{sub.kg.toLocaleString()} กก.</span>
+                                <span className="font-body truncate">
+                                  {formatTeamShiftBadge(
+                                    sub.shiftId,
+                                    sub.shiftCode,
+                                    sub.shiftLabel,
+                                    state.weekStartDate
+                                  )}
+                                </span>
+                                <span className="shrink-0">{sub.kg.toLocaleString()} กก.</span>
                               </div>
                             ))}
                           </div>
@@ -3079,7 +3174,13 @@ export const PreorderHub: React.FC = () => {
                             )}
                           </div>
                           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                            {item.shiftLabel} • {item.product} {item.kg.toLocaleString()} กก. @ {item.price} บ. (
+                            {formatTeamShiftBadge(
+                              item.shiftId,
+                              item.shiftCode,
+                              item.shiftLabel,
+                              state.weekStartDate
+                            )}{' '}
+                            • {item.product} {item.kg.toLocaleString()} กก. @ {item.price} บ. (
                             {(item.kg * item.price).toLocaleString()} บ.)
                           </p>
                           {item.changedNote && (
@@ -3274,7 +3375,7 @@ export const PreorderHub: React.FC = () => {
             <article className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-title text-title-md">
-                  สรุปทั้งวันขาย{DAYS_FULL[selectedSaleDay]} ({saleDayInfo.prevBShift.shortLabel} + {saleDayInfo.currAShift.shortLabel})
+                  สรุปทั้งวันขาย {formatThaiDayDate(state.weekStartDate, selectedSaleDay)} (กะ B คืน{formatThaiDayDate(state.weekStartDate, saleDayInfo.prevDayIndex)} รับเช้า + กะ A เช้า{formatThaiDayDate(state.weekStartDate, selectedSaleDay)} รับคืน)
                 </span>
                 <span className="font-mono text-label-sm text-light-primary dark:text-dark-primary tabular-nums">
                   ยอดขาย {saleDayInfo.totalReservedBaht.toLocaleString()} บ. (จ่ายแล้ว {saleDayInfo.paidReservedBaht.toLocaleString()} / ค้าง {saleDayInfo.unpaidReservedBaht.toLocaleString()})
@@ -3322,7 +3423,7 @@ export const PreorderHub: React.FC = () => {
                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                     }`}
                   >
-                    วันขาย{DAYS_SHORT[selectedSaleDay]}
+                    วันขาย {formatThaiDayDate(state.weekStartDate, selectedSaleDay)}
                   </button>
                   <button
                     type="button"
@@ -3339,20 +3440,27 @@ export const PreorderHub: React.FC = () => {
               </div>
               {auditScope === 'saleday' && (
                 <div className="grid grid-cols-7 gap-1">
-                  {DAYS_SHORT.map((label, idx) => (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => setSelectedSaleDay(idx)}
-                      className={`min-h-[34px] rounded-sm font-label text-label-sm ${
-                        selectedSaleDay === idx
-                          ? 'bg-brand-red text-light-on-primary-container'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                  {SALE_DAY_ORDER.map((idx) => {
+                    const label = DAYS_SHORT[idx];
+                    const dateText = formatThaiDayNumMonth(state.weekStartDate, idx);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setSelectedSaleDay(idx)}
+                        className={`min-h-[44px] px-0.5 py-1 rounded-sm font-label text-label-sm flex flex-col items-center justify-center ${
+                          selectedSaleDay === idx
+                            ? 'bg-brand-red text-light-on-primary-container'
+                            : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                        }`}
+                      >
+                        <span className="leading-tight">{label}</span>
+                        <span className="text-[9px] leading-tight opacity-85 whitespace-nowrap">
+                          {dateText}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
               <div className="overflow-x-auto">
@@ -3409,7 +3517,7 @@ export const PreorderHub: React.FC = () => {
                 >
                   {SHIFTS_14.map((s) => (
                     <option key={s.id} value={s.id}>
-                      จาก: {s.shortLabel}
+                      จาก: {formatTeamShiftBadge(s.id, s.shift, s.shortLabel, state.weekStartDate)}
                       {state.closedShifts?.[s.id] ? ' (หยุด/ปิด)' : ''}
                     </option>
                   ))}
@@ -3421,7 +3529,7 @@ export const PreorderHub: React.FC = () => {
                 >
                   {SHIFTS_14.map((s) => (
                     <option key={s.id} value={s.id}>
-                      ไป: {s.shortLabel}
+                      ไป: {formatTeamShiftBadge(s.id, s.shift, s.shortLabel, state.weekStartDate)}
                       {state.closedShifts?.[s.id] ? ' (หยุด/ปิด)' : ''}
                     </option>
                   ))}

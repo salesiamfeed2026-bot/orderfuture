@@ -1,5 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { formatThaiWeekRange, useAppStore } from '../store/useAppStore';
+import {
+  formatCustomerPickupLabel,
+  formatThaiWeekRange,
+  useAppStore,
+} from '../store/useAppStore';
 
 interface DisplayOrderRow {
   key: string;
@@ -77,9 +81,15 @@ export const CustomerConfirm: React.FC = () => {
           });
         }
       } else {
+        const pickupText = formatCustomerPickupLabel(
+          r.shiftId,
+          r.shiftCode,
+          r.shiftLabel,
+          state.weekStartDate
+        );
         singles.push({
           key: r.id,
-          label: `${r.product} (${r.shiftLabel})`,
+          label: `${r.product} (${pickupText})`,
           kg: r.kg,
           price: r.price,
           total: Math.round(r.kg * r.price),
@@ -91,7 +101,7 @@ export const CustomerConfirm: React.FC = () => {
     const groupedRows: DisplayOrderRow[] = Array.from(batchGroups.entries()).map(
       ([gKey, g]) => ({
         key: gKey,
-        label: `${g.product} (เหมา ${g.count} กะ)`,
+        label: `${g.product} (เหมา ${g.count} รอบรับของ)`,
         kg: g.kg,
         price: g.price,
         total: Math.round(g.kg * g.price),
@@ -100,7 +110,7 @@ export const CustomerConfirm: React.FC = () => {
     );
 
     return [...groupedRows, ...singles];
-  }, [activeItems]);
+  }, [activeItems, state.weekStartDate]);
 
   const totalKg = useMemo(() => activeItems.reduce((s, r) => s + r.kg, 0), [activeItems]);
   const grandTotal = useMemo(
@@ -127,10 +137,16 @@ export const CustomerConfirm: React.FC = () => {
   const shiftsSummary = useMemo(() => {
     if (activeItems.length === 0) return 'ยังไม่มีรายการจอง';
     if (activeItems.some((r) => !!r.batchId)) {
-      return `เหมาสัปดาห์ ${weekRangeLabel} (${activeItems.length} กะ)`;
+      return `เหมาสัปดาห์ ${weekRangeLabel} (${activeItems.length} รอบรับของ)`;
     }
-    return Array.from(new Set(activeItems.map((r) => r.shiftLabel))).join(', ');
-  }, [activeItems, weekRangeLabel]);
+    return Array.from(
+      new Set(
+        activeItems.map((r) =>
+          formatCustomerPickupLabel(r.shiftId, r.shiftCode, r.shiftLabel, state.weekStartDate)
+        )
+      )
+    ).join(', ');
+  }, [activeItems, weekRangeLabel, state.weekStartDate]);
 
   const confirmedLabel =
     isLegacyCustomer && state.customerConfirmState.confirmedAt
@@ -249,7 +265,7 @@ export const CustomerConfirm: React.FC = () => {
       ctx.textAlign = 'center';
       ctx.fillText(
         hasShiftBUnpaid
-          ? 'รอบกะ B กรุณาชำระเงินก่อน 16:00 น. วันรับสินค้า'
+          ? 'รอบรับเช้า (06:00–15:40) โปรดชำระเงินก่อน 16:00 น.'
           : allPaid
             ? 'ชำระเงินครบเรียบร้อยแล้ว ขอบคุณที่ใช้บริการ'
             : 'กรุณาตรวจสอบยอดและกดยืนยันทางลิงก์',
@@ -415,7 +431,7 @@ export const CustomerConfirm: React.FC = () => {
                       schedule
                     </span>
                     <span className="font-label text-label-sm">
-                      รอบกะ B กรุณาชำระเงินก่อน 16:00 น. ของวันรับสินค้า
+                      รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า
                     </span>
                   </div>
                 )}
@@ -433,7 +449,7 @@ export const CustomerConfirm: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      <th className="py-2">สินค้า / กะ</th>
+                      <th className="py-2">สินค้า / วัน-เวลารับของ</th>
                       <th className="py-2 text-right">กก.</th>
                       <th className="py-2 text-right">ราคา</th>
                       <th className="py-2 text-right">รวม (บ.)</th>
@@ -546,7 +562,7 @@ export const CustomerConfirm: React.FC = () => {
                 </div>
                 {hasShiftBUnpaid ? (
                   <div className="rounded-md bg-warning-container text-on-warning-container px-3 py-2 font-label text-label-sm text-center">
-                    รอบกะ B กรุณาชำระเงินก่อน 16:00 น. ของวันรับสินค้า
+                    รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า
                   </div>
                 ) : (
                   <div className="rounded-md bg-success-container text-on-success-container px-3 py-2 font-label text-label-sm text-center">

@@ -2,7 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   DAYS_FULL,
   DAYS_SHORT,
+  SALE_DAY_ORDER,
   formatThaiDayDate,
+  formatThaiDayNumMonth,
   formatThaiWeekRange,
   useAppStore,
 } from '../store/useAppStore';
@@ -248,7 +250,12 @@ export const HomeView: React.FC = () => {
               </span>
               <p className="font-label text-label-sm text-light-on-error-container dark:text-dark-on-error-container truncate">
                 พบยอดติดลบในวันขาย:{' '}
-                {deficitDays.map((d) => `${d.dayShort} (${d.deficitKg.toLocaleString()} กก.)`).join(', ')}
+                {deficitDays
+                  .map(
+                    (d) =>
+                      `${formatThaiDayDate(state.weekStartDate, d.dayIndex)} (${d.deficitKg.toLocaleString()} กก.)`
+                  )
+                  .join(', ')}
               </p>
             </div>
             <span className="font-label text-label-sm text-light-error dark:text-dark-error whitespace-nowrap shrink-0 underline">
@@ -257,15 +264,15 @@ export const HomeView: React.FC = () => {
           </button>
         )}
 
-        {/* Full-Day Summary Card (อา.–ส.) */}
+        {/* Full-Day Summary Card (จ.–อา.) */}
         <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                สรุปยอดขายทั้งวัน — วันขาย{DAYS_FULL[selectedSummaryDay]}
+                สรุปยอดขายทั้งวัน — วันขาย {formatThaiDayDate(state.weekStartDate, selectedSummaryDay)}
               </h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                รวม {daySummary.prevBShift.shortLabel} + {daySummary.currAShift.shortLabel}
+                ผลิต: กะ B คืน{formatThaiDayDate(state.weekStartDate, daySummary.prevDayIndex)} (รับเช้า 06:00–15:40) + กะ A เช้า{formatThaiDayDate(state.weekStartDate, selectedSummaryDay)} (รับคืน 20:00–04:00)
               </p>
             </div>
             <button
@@ -281,17 +288,19 @@ export const HomeView: React.FC = () => {
             </button>
           </div>
 
-          {/* 7-Day Selector */}
+          {/* 7-Day Selector with Real Dates */}
           <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายดูสรุปทั้งวัน">
-            {DAYS_SHORT.map((label, idx) => {
+            {SALE_DAY_ORDER.map((idx) => {
+              const label = DAYS_SHORT[idx];
+              const dateText = formatThaiDayNumMonth(state.weekStartDate, idx);
               const dInfo = getSaleDayInfo(idx);
               const isSelected = selectedSummaryDay === idx;
               return (
                 <button
-                  key={label}
+                  key={idx}
                   type="button"
                   onClick={() => setSelectedSummaryDay(idx)}
-                  className={`min-h-[42px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors ${
+                  className={`min-h-[54px] px-0.5 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors ${
                     isSelected
                       ? 'bg-brand-red text-light-on-primary-container'
                       : dInfo.isSaleDayClosed
@@ -301,8 +310,13 @@ export const HomeView: React.FC = () => {
                           : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
                   }`}
                 >
-                  <span className={dInfo.isSaleDayClosed ? 'line-through' : ''}>{label}</span>
-                  <span className="text-[10px] leading-none opacity-85 tabular-nums">
+                  <span className={`leading-tight ${dInfo.isSaleDayClosed ? 'line-through' : ''}`}>
+                    {label}
+                  </span>
+                  <span className="text-[9px] leading-tight opacity-85 whitespace-nowrap">
+                    {dateText}
+                  </span>
+                  <span className="text-[10px] leading-tight font-mono opacity-90 tabular-nums">
                     {dInfo.isSaleDayClosed
                       ? 'หยุด'
                       : dInfo.hasDeficit
@@ -509,17 +523,23 @@ export const HomeView: React.FC = () => {
             <span className="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">
               schedule
             </span>
-            <span>รอบรับของประจำวัน</span>
+            <span>กะผลิต (ฝ่ายผลิต) &amp; เวลารับของ (ลูกค้า)</span>
           </h3>
           <div className="grid grid-cols-1 gap-gutter-xs font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
             <p>
-              <strong className="text-light-on-surface dark:text-dark-on-surface">1. กะ B (เริ่มผลิตก่อน):</strong> 20:00 – 04:00 คืนก่อนหน้า (ต้องชำระเงินก่อน 16:00 น.)
+              <strong className="text-light-on-surface dark:text-dark-on-surface">
+                1. กะ B (ผลิตคืนก่อนหน้า 20:00–04:00):
+              </strong>{' '}
+              ลูกค้ารับ <strong className="text-light-on-surface dark:text-dark-on-surface">รอบเช้า 06:00–15:40 น.</strong> (ชำระก่อน 16:00 น.)
             </p>
             <p>
-              <strong className="text-light-on-surface dark:text-dark-on-surface">2. กะ A (ผลิตต่อเช้า):</strong> 06:00 – 15:40 เช้าวันขาย (โหลดศูนย์กระจายและลูกค้าพิเศษก่อน)
+              <strong className="text-light-on-surface dark:text-dark-on-surface">
+                2. กะ A (ผลิตเช้าวันขาย 06:00–15:40):
+              </strong>{' '}
+              ลูกค้ารับ <strong className="text-light-on-surface dark:text-dark-on-surface">รอบคืน 20:00–04:00 น.</strong> (วันเดียวกัน)
             </p>
             <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
-              ตัวอย่าง: อาทิตย์ กะ B + จันทร์ กะ A = ยอดพร้อมขายวันจันทร์
+              รอบสัปดาห์นี้: เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (รับเช้า {formatThaiDayDate(state.weekStartDate, 1)}) → ผลิตสุดท้าย กะ A เช้า {formatThaiDayDate(state.weekStartDate, 6)} (รับคืน {formatThaiDayDate(state.weekStartDate, 6)})
             </p>
           </div>
         </section>
