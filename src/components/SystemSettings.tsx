@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { formatThaiWeekRange, shiftWeekStartDate, useAppStore } from '../store/useAppStore';
+import {
+  formatThaiDayDate,
+  formatThaiWeekRange,
+  shiftWeekStartDate,
+  useAppStore,
+} from '../store/useAppStore';
 
 export const SystemSettings: React.FC = () => {
   const {
@@ -351,7 +356,7 @@ export const SystemSettings: React.FC = () => {
             <div>
               <h2 className="font-title text-title-md">รอบสัปดาห์ขายปัจจุบัน</h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                อาทิตย์–เสาร์: {formatThaiWeekRange(state.weekStartDate)}
+                รอบขาย (จ.–อา.): {formatThaiWeekRange(state.weekStartDate)} (เริ่มผลิตคืน {formatThaiDayDate(state.weekStartDate, 0)})
               </p>
             </div>
             <div className="flex items-center gap-1.5">

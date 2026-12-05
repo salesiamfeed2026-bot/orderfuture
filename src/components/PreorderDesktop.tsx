@@ -4,9 +4,12 @@ import {
   SALE_DAY_ORDER,
   SHIFTS_14,
   formatCustomerPickupLabel,
+  formatSaleDayDate,
+  formatShiftProdDate,
   formatThaiDayDate,
   formatThaiWeekRange,
   getCustomerPickupWindow,
+  shiftWeekStartDate,
   useAppStore,
 } from '../store/useAppStore';
 
@@ -22,6 +25,7 @@ export const PreorderDesktop: React.FC = () => {
     updateShiftCell,
     toggleShiftClosed,
     getSaleDayInfo,
+    setWeekStartDate,
     totalWeeklyProductionKg,
     totalChannelsDeductedKg,
     totalReservedKg,
@@ -62,7 +66,7 @@ export const PreorderDesktop: React.FC = () => {
       const rowReserved = reservedByShift[sh.id] || 0;
       const rem = rowSum - rowReserved;
       if (rem < 0) {
-        const prodDate = formatThaiDayDate(state.weekStartDate, sh.dayIndex);
+        const prodDate = formatShiftProdDate(state.weekStartDate, sh.id, sh.shift, sh.shortLabel);
         const pickupLabel = formatCustomerPickupLabel(sh.id, sh.shift, sh.shortLabel, state.weekStartDate);
         items.push(`กะ ${sh.shift} ${prodDate} (${pickupLabel}): ${rem.toLocaleString()} กก.`);
       }
@@ -72,7 +76,7 @@ export const PreorderDesktop: React.FC = () => {
       dInfo.rows.forEach((r) => {
         if (r.signedRemainingKg < 0) {
           items.push(
-            `วันขาย ${formatThaiDayDate(state.weekStartDate, dInfo.dayIndex)} (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`
+            `วันขาย ${formatSaleDayDate(state.weekStartDate, dInfo.dayIndex)} (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`
           );
         }
       });
@@ -135,6 +139,34 @@ export const PreorderDesktop: React.FC = () => {
       </header>
 
       <main className="flex-1 px-gutter-md md:px-gutter-xl py-gutter-xl max-w-6xl mx-auto w-full flex flex-col gap-gutter-xl">
+        {/* Quick Week Switcher */}
+        <section className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="font-title text-title-md">
+              ขายล่วงหน้ารอบ {formatThaiWeekRange(state.weekStartDate)}
+            </span>
+            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              เริ่มผลิตคืน {formatThaiDayDate(state.weekStartDate, 0)} (กะ B) → ผลิตสุดท้ายเช้า {formatSaleDayDate(state.weekStartDate, 6)} (กะ A)
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, -1))}
+              className="min-h-[38px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red"
+            >
+              ← สัปดาห์ก่อน
+            </button>
+            <button
+              type="button"
+              onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, 1))}
+              className="min-h-[38px] px-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm"
+            >
+              สัปดาห์หน้า →
+            </button>
+          </div>
+        </section>
+
         {/* Top Summary Metrics */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-lg">
           <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
@@ -268,8 +300,13 @@ export const PreorderDesktop: React.FC = () => {
                   const rowReserved = reservedByShift[shift.id] || 0;
                   const rowRem = rowSum - rowReserved;
                   const isShiftB = shift.shift === 'B';
-                  const prodDate = formatThaiDayDate(state.weekStartDate, shift.dayIndex);
-                  const saleDate = formatThaiDayDate(state.weekStartDate, shift.saleDayIndex);
+                  const prodDate = formatShiftProdDate(
+                    state.weekStartDate,
+                    shift.id,
+                    shift.shift,
+                    shift.shortLabel
+                  );
+                  const saleDate = formatSaleDayDate(state.weekStartDate, shift.saleDayIndex);
                   const pickup = getCustomerPickupWindow(shift.shift);
                   return (
                     <tr
@@ -414,7 +451,7 @@ export const PreorderDesktop: React.FC = () => {
                     >
                       <td className="py-2.5 pr-3 font-body">
                         <div className="font-label text-label-lg">
-                          วันขาย {DAYS_FULL[dInfo.dayIndex]} ({formatThaiDayDate(state.weekStartDate, dInfo.dayIndex)})
+                          วันขาย {DAYS_FULL[dInfo.dayIndex]} ({formatSaleDayDate(state.weekStartDate, dInfo.dayIndex)})
                           {dInfo.isSaleDayClosed && (
                             <span className="ml-2 px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[11px]">
                               ปิดวันหยุด
@@ -422,7 +459,21 @@ export const PreorderDesktop: React.FC = () => {
                           )}
                         </div>
                         <div className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                          กะ B คืน{formatThaiDayDate(state.weekStartDate, dInfo.prevDayIndex)} (รับเช้า 06:00–15:40) + กะ A เช้า{formatThaiDayDate(state.weekStartDate, dInfo.dayIndex)} (รับคืน 20:00–04:00)
+                          กะ B คืน
+                          {formatShiftProdDate(
+                            state.weekStartDate,
+                            dInfo.prevBShift.id,
+                            'B',
+                            dInfo.prevBShift.shortLabel
+                          )}{' '}
+                          (รับเช้า 06:00–15:40) + กะ A เช้า
+                          {formatShiftProdDate(
+                            state.weekStartDate,
+                            dInfo.currAShift.id,
+                            'A',
+                            dInfo.currAShift.shortLabel
+                          )}{' '}
+                          (รับคืน 20:00–04:00)
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right">{dInfo.totalSourceKg.toLocaleString()}</td>

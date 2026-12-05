@@ -100,10 +100,24 @@ export const SHIFTS_14: ShiftDefinition[] = SALE_DAY_ORDER.flatMap((saleDayIndex
 
 const STORAGE_KEY = 'siam_poultry_app_state_v1';
 const THEME_KEY = 'siam_poultry_theme_v1';
+const PREORDER_WEEK_MIGRATED_KEY = 'siam_poultry_preorder_nextweek_v2';
 
-export function getCurrentSundayIso(): string {
+function getCalendarWeekSundayIso(): string {
   const now = new Date();
   const sun = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  const y = sun.getFullYear();
+  const m = String(sun.getMonth() + 1).padStart(2, '0');
+  const d = String(sun.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+// Pre-order default week start (Sunday night):
+// Mon–Sat -> upcoming Sunday (+ 7 - day); Sunday -> today (+0) since production starts tonight
+export function getCurrentSundayIso(): string {
+  const now = new Date();
+  const day = now.getDay();
+  const addDays = day === 0 ? 0 : 7 - day;
+  const sun = new Date(now.getFullYear(), now.getMonth(), now.getDate() + addDays);
   const y = sun.getFullYear();
   const m = String(sun.getMonth() + 1).padStart(2, '0');
   const d = String(sun.getDate()).padStart(2, '0');
@@ -127,9 +141,23 @@ export function shiftWeekStartDate(iso: string, deltaWeeks: number): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getSaleDayOffset(saleDayIndex: number): number {
+  const normalized = ((saleDayIndex % 7) + 7) % 7;
+  return normalized === 0 ? 7 : normalized;
+}
+
+export function formatThaiDateByOffset(weekStartDate: string, offsetDays: number): string {
+  const d = parseIsoDate(weekStartDate);
+  d.setDate(d.getDate() + offsetDays);
+  const shortDay = DAYS_SHORT[d.getDay()];
+  const dayNum = d.getDate();
+  const month = THAI_MONTHS_SHORT[d.getMonth()];
+  return `${shortDay} ${dayNum} ${month}`;
+}
+
 export function formatThaiDayDate(weekStartDate: string, dayIndex: number): string {
   const d = parseIsoDate(weekStartDate);
-  d.setDate(d.getDate() + ((dayIndex % 7) + 7) % 7);
+  d.setDate(d.getDate() + (((dayIndex % 7) + 7) % 7));
   const shortDay = DAYS_SHORT[d.getDay()];
   const dayNum = d.getDate();
   const month = THAI_MONTHS_SHORT[d.getMonth()];
@@ -138,8 +166,23 @@ export function formatThaiDayDate(weekStartDate: string, dayIndex: number): stri
 
 export function formatThaiDayNumMonth(weekStartDate: string, dayIndex: number): string {
   const d = parseIsoDate(weekStartDate);
-  d.setDate(d.getDate() + ((dayIndex % 7) + 7) % 7);
+  d.setDate(d.getDate() + (((dayIndex % 7) + 7) % 7));
   return `${d.getDate()} ${THAI_MONTHS_SHORT[d.getMonth()]}`;
+}
+
+export function formatSaleDayDate(weekStartDate: string, saleDayIndex: number): string {
+  return formatThaiDateByOffset(weekStartDate, getSaleDayOffset(saleDayIndex));
+}
+
+export function formatSaleDayNumMonth(weekStartDate: string, saleDayIndex: number): string {
+  const d = parseIsoDate(weekStartDate);
+  d.setDate(d.getDate() + getSaleDayOffset(saleDayIndex));
+  return `${d.getDate()} ${THAI_MONTHS_SHORT[d.getMonth()]}`;
+}
+
+export function formatActualTodayThaiDate(): string {
+  const now = new Date();
+  return `${DAYS_SHORT[now.getDay()]} ${now.getDate()} ${THAI_MONTHS_SHORT[now.getMonth()]}`;
 }
 
 export function getCustomerPickupWindow(shiftCode: ShiftCode): {
@@ -165,11 +208,14 @@ function resolveShiftContext(
   shiftId: string | undefined,
   shiftCode: ShiftCode | undefined,
   fallbackLabel: string
-): { prodDayIndex: number; saleDayIndex: number; code: ShiftCode } {
+): { prodOffset: number; saleOffset: number; saleDayIndex: number; code: ShiftCode } {
   const matched = shiftId ? SHIFTS_14.find((s) => s.id === shiftId) : undefined;
   if (matched) {
+    const saleOffset = getSaleDayOffset(matched.saleDayIndex);
+    const prodOffset = matched.shift === 'B' ? saleOffset - 1 : saleOffset;
     return {
-      prodDayIndex: matched.dayIndex,
+      prodOffset,
+      saleOffset,
       saleDayIndex: matched.saleDayIndex,
       code: matched.shift,
     };
@@ -183,7 +229,19 @@ function resolveShiftContext(
   const matchedDayIdx = DAYS_SHORT.findIndex((short) => fallbackLabel.includes(short));
   const prodDayIndex = matchedDayIdx >= 0 ? matchedDayIdx : code === 'B' ? 0 : 1;
   const saleDayIndex = code === 'B' ? (prodDayIndex + 1) % 7 : prodDayIndex;
-  return { prodDayIndex, saleDayIndex, code };
+  const saleOffset = getSaleDayOffset(saleDayIndex);
+  const prodOffset = code === 'B' ? saleOffset - 1 : saleOffset;
+  return { prodOffset, saleOffset, saleDayIndex, code };
+}
+
+export function formatShiftProdDate(
+  weekStartDate: string,
+  shiftId: string | undefined,
+  shiftCode: ShiftCode | undefined,
+  fallbackLabel: string
+): string {
+  const { prodOffset } = resolveShiftContext(shiftId, shiftCode, fallbackLabel);
+  return formatThaiDateByOffset(weekStartDate, prodOffset);
 }
 
 export function formatTeamShiftBadge(
@@ -192,13 +250,13 @@ export function formatTeamShiftBadge(
   fallbackLabel: string,
   weekStartDate: string
 ): string {
-  const { prodDayIndex, saleDayIndex, code } = resolveShiftContext(
+  const { prodOffset, saleOffset, code } = resolveShiftContext(
     shiftId,
     shiftCode,
     fallbackLabel
   );
-  const prodDate = formatThaiDayDate(weekStartDate, prodDayIndex);
-  const saleDate = formatThaiDayDate(weekStartDate, saleDayIndex);
+  const prodDate = formatThaiDateByOffset(weekStartDate, prodOffset);
+  const saleDate = formatThaiDateByOffset(weekStartDate, saleOffset);
   const pickup = getCustomerPickupWindow(code);
   const prodVerb = code === 'B' ? 'ผลิตคืน' : 'ผลิตเช้า';
   return `กะ ${code} (${prodVerb}${prodDate}) → ${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
@@ -210,15 +268,16 @@ export function formatCustomerPickupLabel(
   fallbackLabel: string,
   weekStartDate: string
 ): string {
-  const { saleDayIndex, code } = resolveShiftContext(shiftId, shiftCode, fallbackLabel);
-  const saleDate = formatThaiDayDate(weekStartDate, saleDayIndex);
+  const { saleOffset, code } = resolveShiftContext(shiftId, shiftCode, fallbackLabel);
+  const saleDate = formatThaiDateByOffset(weekStartDate, saleOffset);
   const pickup = getCustomerPickupWindow(code);
   return `${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
 }
 
 export function formatThaiWeekRange(weekStartDate: string): string {
-  const start = parseIsoDate(weekStartDate);
-  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  const base = parseIsoDate(weekStartDate);
+  const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
+  const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 7);
   const sm = THAI_MONTHS_SHORT[start.getMonth()];
   const em = THAI_MONTHS_SHORT[end.getMonth()];
   if (start.getMonth() === end.getMonth()) {
@@ -965,10 +1024,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           // ignore
         }
 
+        const preorderDefaultSunday = getCurrentSundayIso();
+        const oldCalendarSunday = getCalendarWeekSundayIso();
+        let resolvedWeekStart = parsed.weekStartDate || preorderDefaultSunday;
+        let weekMigrated = false;
+        try {
+          weekMigrated = localStorage.getItem(PREORDER_WEEK_MIGRATED_KEY) === '1';
+        } catch {
+          // ignore
+        }
+        if (
+          !weekMigrated &&
+          resolvedWeekStart === oldCalendarSunday &&
+          oldCalendarSunday < preorderDefaultSunday
+        ) {
+          resolvedWeekStart = preorderDefaultSunday;
+          try {
+            localStorage.setItem(PREORDER_WEEK_MIGRATED_KEY, '1');
+          } catch {
+            // ignore
+          }
+        }
+
         const merged: AppState = {
           ...INITIAL_STATE,
           ...parsed,
-          weekStartDate: parsed.weekStartDate || getCurrentSundayIso(),
+          weekStartDate: resolvedWeekStart,
           archivedWeeks: parsed.archivedWeeks || [],
           closedShifts: parsed.closedShifts || {},
           deductionsByDay: parsed.deductionsByDay || INITIAL_STATE.deductionsByDay,
@@ -1298,10 +1379,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             (docSnap) => {
               if (!docSnap.exists()) return;
               const d = docSnap.data();
+              const cloudWeekMigrationKey = `siam_poultry_cloud_nextweek_v2_${wsId}`;
+              const preorderDefaultSunday = getCurrentSundayIso();
+              const oldCalendarSunday = getCalendarWeekSundayIso();
+              let cloudWeek = typeof d.weekStartDate === 'string' ? d.weekStartDate : '';
+              let cloudMigrated = false;
+              try {
+                cloudMigrated = localStorage.getItem(cloudWeekMigrationKey) === '1';
+              } catch {
+                // ignore
+              }
+              if (
+                !cloudMigrated &&
+                cloudWeek === oldCalendarSunday &&
+                oldCalendarSunday < preorderDefaultSunday
+              ) {
+                cloudWeek = preorderDefaultSunday;
+                try {
+                  localStorage.setItem(cloudWeekMigrationKey, '1');
+                } catch {
+                  // ignore
+                }
+                void updateDoc(wsRef, {
+                  weekStartDate: preorderDefaultSunday,
+                  updatedAt: serverTimestamp(),
+                }).catch(() => {
+                  // ignore if offline/restricted
+                });
+              }
               setState((prev) => ({
                 ...prev,
                 pin: typeof d.pin === 'string' ? d.pin : prev.pin,
-                weekStartDate: typeof d.weekStartDate === 'string' ? d.weekStartDate : prev.weekStartDate,
+                weekStartDate: cloudWeek || prev.weekStartDate,
                 archivedWeeks: Array.isArray(d.archivedWeeks) ? d.archivedWeeks : prev.archivedWeeks,
                 products: Array.isArray(d.products) ? d.products : prev.products,
                 channels: Array.isArray(d.channels) ? d.channels : prev.channels,
@@ -3203,6 +3312,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setWeekStartDate = (isoDate: string) => {
     if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(isoDate)) return;
+    try {
+      localStorage.setItem(PREORDER_WEEK_MIGRATED_KEY, '1');
+      if (workspaceId) {
+        localStorage.setItem(`siam_poultry_cloud_nextweek_v2_${workspaceId}`, '1');
+      }
+    } catch {
+      // ignore
+    }
     setState((prev) => {
       void syncWorkspacePatch({ weekStartDate: isoDate });
       return { ...prev, weekStartDate: isoDate };

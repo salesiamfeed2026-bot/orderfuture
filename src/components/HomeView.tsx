@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
-  DAYS_FULL,
   DAYS_SHORT,
   SALE_DAY_ORDER,
+  formatActualTodayThaiDate,
+  formatSaleDayDate,
+  formatSaleDayNumMonth,
+  formatShiftProdDate,
   formatThaiDayDate,
-  formatThaiDayNumMonth,
   formatThaiWeekRange,
   useAppStore,
 } from '../store/useAppStore';
@@ -35,8 +37,10 @@ export const HomeView: React.FC = () => {
   } = useAppStore();
 
   const todayIdx = new Date().getDay();
-  const [selectedSummaryDay, setSelectedSummaryDay] = useState<number>(todayIdx);
-  const todayLabel = formatThaiDayDate(state.weekStartDate, todayIdx);
+  const [selectedSummaryDay, setSelectedSummaryDay] = useState<number>(
+    todayIdx === 0 || todayIdx === 6 ? 1 : todayIdx
+  );
+  const todayLabel = formatActualTodayThaiDate();
   const weekRangeLabel = formatThaiWeekRange(state.weekStartDate);
   const topPending = prioritizedPendingOrders[0];
 
@@ -85,7 +89,7 @@ export const HomeView: React.FC = () => {
               ระบบขายไก่สด
             </h1>
             <p className="font-label text-label-sm text-light-on-primary/90 truncate">
-              {todayLabel} • รอบ {weekRangeLabel}
+              วันนี้ {todayLabel} • ขายล่วงหน้ารอบ {weekRangeLabel}
             </p>
           </div>
         </div>
@@ -253,7 +257,7 @@ export const HomeView: React.FC = () => {
                 {deficitDays
                   .map(
                     (d) =>
-                      `${formatThaiDayDate(state.weekStartDate, d.dayIndex)} (${d.deficitKg.toLocaleString()} กก.)`
+                      `${formatSaleDayDate(state.weekStartDate, d.dayIndex)} (${d.deficitKg.toLocaleString()} กก.)`
                   )
                   .join(', ')}
               </p>
@@ -269,10 +273,24 @@ export const HomeView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                สรุปยอดขายทั้งวัน — วันขาย {formatThaiDayDate(state.weekStartDate, selectedSummaryDay)}
+                สรุปยอดขายทั้งวัน — วันขาย {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)}
               </h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ผลิต: กะ B คืน{formatThaiDayDate(state.weekStartDate, daySummary.prevDayIndex)} (รับเช้า 06:00–15:40) + กะ A เช้า{formatThaiDayDate(state.weekStartDate, selectedSummaryDay)} (รับคืน 20:00–04:00)
+                ผลิต: กะ B คืน
+                {formatShiftProdDate(
+                  state.weekStartDate,
+                  daySummary.prevBShift.id,
+                  'B',
+                  daySummary.prevBShift.shortLabel
+                )}{' '}
+                (รับเช้า 06:00–15:40) + กะ A เช้า
+                {formatShiftProdDate(
+                  state.weekStartDate,
+                  daySummary.currAShift.id,
+                  'A',
+                  daySummary.currAShift.shortLabel
+                )}{' '}
+                (รับคืน 20:00–04:00)
               </p>
             </div>
             <button
@@ -292,7 +310,7 @@ export const HomeView: React.FC = () => {
           <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายดูสรุปทั้งวัน">
             {SALE_DAY_ORDER.map((idx) => {
               const label = DAYS_SHORT[idx];
-              const dateText = formatThaiDayNumMonth(state.weekStartDate, idx);
+              const dateText = formatSaleDayNumMonth(state.weekStartDate, idx);
               const dInfo = getSaleDayInfo(idx);
               const isSelected = selectedSummaryDay === idx;
               return (
@@ -539,7 +557,7 @@ export const HomeView: React.FC = () => {
               ลูกค้ารับ <strong className="text-light-on-surface dark:text-dark-on-surface">รอบคืน 20:00–04:00 น.</strong> (วันเดียวกัน)
             </p>
             <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
-              รอบสัปดาห์นี้: เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (รับเช้า {formatThaiDayDate(state.weekStartDate, 1)}) → ผลิตสุดท้าย กะ A เช้า {formatThaiDayDate(state.weekStartDate, 6)} (รับคืน {formatThaiDayDate(state.weekStartDate, 6)})
+              รอบสัปดาห์นี้: เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (รับเช้า {formatSaleDayDate(state.weekStartDate, 1)}) → ผลิตสุดท้าย กะ A เช้า {formatSaleDayDate(state.weekStartDate, 6)} (รับคืน {formatSaleDayDate(state.weekStartDate, 6)})
             </p>
           </div>
         </section>
