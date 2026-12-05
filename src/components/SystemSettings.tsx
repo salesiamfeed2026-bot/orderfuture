@@ -356,7 +356,7 @@ export const SystemSettings: React.FC = () => {
             <div>
               <h2 className="font-title text-title-md">รอบสัปดาห์ขายปัจจุบัน</h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                รอบขาย (จ.–อา.): {formatThaiWeekRange(state.weekStartDate)} (เริ่มผลิตคืน {formatThaiDayDate(state.weekStartDate, 0)})
+                รอบขาย (อา.–ส.): {formatThaiWeekRange(state.weekStartDate)} (เริ่มผลิตคืน {formatThaiDayDate(state.weekStartDate, 0)})
               </p>
             </div>
             <div className="flex items-center gap-1.5">

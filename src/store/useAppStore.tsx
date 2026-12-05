@@ -60,9 +60,8 @@ export const THAI_MONTHS_SHORT = [
   'ธ.ค.',
 ] as const;
 
-// Ordered chronologically by Sale Day (เริ่มผลิต กะ B คืนก่อนหน้า → กะ A เช้าวันขาย)
-// Example: Sale Day Monday (1) = Sunday Shift B (0-B) + Monday Shift A (1-A)
-export const SALE_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+// Ordered chronologically starting Sunday (อาทิตย์–เสาร์), with each day pairing Shift B (คืนก่อนหน้า) → Shift A (เช้าวันขาย)
+export const SALE_DAY_ORDER = [0, 1, 2, 3, 4, 5, 6] as const;
 
 export const SHIFTS_14: ShiftDefinition[] = SALE_DAY_ORDER.flatMap((saleDayIndex) => {
   const prevDayIndex = (saleDayIndex + 6) % 7;
@@ -142,8 +141,7 @@ export function shiftWeekStartDate(iso: string, deltaWeeks: number): string {
 }
 
 export function getSaleDayOffset(saleDayIndex: number): number {
-  const normalized = ((saleDayIndex % 7) + 7) % 7;
-  return normalized === 0 ? 7 : normalized;
+  return ((saleDayIndex % 7) + 7) % 7;
 }
 
 export function formatThaiDateByOffset(weekStartDate: string, offsetDays: number): string {
@@ -276,8 +274,8 @@ export function formatCustomerPickupLabel(
 
 export function formatThaiWeekRange(weekStartDate: string): string {
   const base = parseIsoDate(weekStartDate);
-  const start = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
-  const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 7);
+  const start = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 6);
   const sm = THAI_MONTHS_SHORT[start.getMonth()];
   const em = THAI_MONTHS_SHORT[end.getMonth()];
   if (start.getMonth() === end.getMonth()) {

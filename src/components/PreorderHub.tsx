@@ -968,7 +968,7 @@ export const PreorderHub: React.FC = () => {
         >
           <div className="min-w-0">
             <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
-              รอบขายล่วงหน้า (จ.–อา.)
+              รอบขายล่วงหน้า (อา.–ส.)
             </span>
             <p className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">
               {formatThaiWeekRange(state.weekStartDate)}{' '}

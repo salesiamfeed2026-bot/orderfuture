@@ -268,7 +268,7 @@ export const HomeView: React.FC = () => {
           </button>
         )}
 
-        {/* Full-Day Summary Card (จ.–อา.) */}
+        {/* Full-Day Summary Card (อา.–ส.) */}
         <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
