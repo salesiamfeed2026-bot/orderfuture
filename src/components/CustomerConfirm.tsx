@@ -1,17 +1,37 @@
 import React, { useMemo, useState } from 'react';
 import {
+  SALE_DAY_ORDER,
+  SHIFTS_14,
   formatCustomerPickupLabel,
+  formatSaleDayDate,
   formatThaiWeekRange,
+  getCustomerPickupWindow,
+  normalizeProductBaseName,
   useAppStore,
 } from '../store/useAppStore';
 
-interface DisplayOrderRow {
-  key: string;
-  label: string;
+interface WeeklyProductRow {
+  product: string;
+  totalKg: number;
+  totalBaht: number;
+  prices: number[];
+  allConfirmed: boolean;
+  allPaid: boolean;
+}
+
+interface DailyPickupRow {
+  id: string;
+  saleDayIndex: number;
+  pickupDateLabel: string;
+  pickupWindowLabel: string;
+  pickupFullLabel: string;
+  product: string;
   kg: number;
   price: number;
   total: number;
   paid: boolean;
+  status: string;
+  isBatch: boolean;
 }
 
 export const CustomerConfirm: React.FC = () => {
@@ -26,6 +46,7 @@ export const CustomerConfirm: React.FC = () => {
     setSelectedConfirmCustomer,
   } = useAppStore();
   const [viewMode, setViewMode] = useState<'link' | 'line'>('link');
+  const [copiedSummaryPreview, setCopiedSummaryPreview] = useState<string | null>(null);
 
   const customerList = useMemo(() => {
     const names = new Set<string>();
@@ -54,62 +75,96 @@ export const CustomerConfirm: React.FC = () => {
     [state.reservations, activeCustomer]
   );
 
-  // Group weekly bulk orders cleanly so 14-shift orders stay scannable in tables & LINE cards
-  const displayRows: DisplayOrderRow[] = useMemo(() => {
+  // 1. Weekly totals compiled by product (automatically combines all single + weekly batch orders)
+  const weeklyProductSummary: WeeklyProductRow[] = useMemo(() => {
     if (activeItems.length === 0) return [];
-    const batchGroups = new Map<
+    const map = new Map<
       string,
-      { product: string; price: number; kg: number; count: number; allPaid: boolean }
+      {
+        product: string;
+        totalKg: number;
+        totalBaht: number;
+        priceSet: Set<number>;
+        allConfirmed: boolean;
+        allPaid: boolean;
+      }
     >();
-    const singles: DisplayOrderRow[] = [];
 
     activeItems.forEach((r) => {
-      if (r.batchId) {
-        const gKey = `${r.batchId}__${r.product}__${r.price}`;
-        const existing = batchGroups.get(gKey);
-        if (existing) {
-          existing.kg += r.kg;
-          existing.count += 1;
-          existing.allPaid = existing.allPaid && !!r.paid;
-        } else {
-          batchGroups.set(gKey, {
-            product: r.product,
-            price: r.price,
-            kg: r.kg,
-            count: 1,
-            allPaid: !!r.paid,
-          });
-        }
+      const base = normalizeProductBaseName(r.product);
+      const baht = Math.round(r.kg * r.price);
+      const existing = map.get(base);
+      if (existing) {
+        existing.totalKg += r.kg;
+        existing.totalBaht += baht;
+        existing.priceSet.add(r.price);
+        existing.allConfirmed = existing.allConfirmed && r.status === 'คอนเฟิร์ม';
+        existing.allPaid = existing.allPaid && !!r.paid;
       } else {
-        const pickupText = formatCustomerPickupLabel(
-          r.shiftId,
-          r.shiftCode,
-          r.shiftLabel,
-          state.weekStartDate
-        );
-        singles.push({
-          key: r.id,
-          label: `${r.product} (${pickupText})`,
-          kg: r.kg,
-          price: r.price,
-          total: Math.round(r.kg * r.price),
-          paid: !!r.paid,
+        map.set(base, {
+          product: r.product,
+          totalKg: r.kg,
+          totalBaht: baht,
+          priceSet: new Set([r.price]),
+          allConfirmed: r.status === 'คอนเฟิร์ม',
+          allPaid: !!r.paid,
         });
       }
     });
 
-    const groupedRows: DisplayOrderRow[] = Array.from(batchGroups.entries()).map(
-      ([gKey, g]) => ({
-        key: gKey,
-        label: `${g.product} (เหมา ${g.count} รอบรับของ)`,
-        kg: g.kg,
-        price: g.price,
-        total: Math.round(g.kg * g.price),
-        paid: g.allPaid,
-      })
-    );
+    return Array.from(map.values()).map((v) => ({
+      product: v.product,
+      totalKg: v.totalKg,
+      totalBaht: v.totalBaht,
+      prices: Array.from(v.priceSet),
+      allConfirmed: v.allConfirmed,
+      allPaid: v.allPaid,
+    }));
+  }, [activeItems]);
 
-    return [...groupedRows, ...singles];
+  // 2. Chronological day-by-day & pickup-window schedule (Sun -> Sat, Morning 06:00-15:40 before Night 20:00-04:00)
+  // Never exposes internal shift codes (กะ B / กะ A) to the customer.
+  const dailyPickupSchedule: DailyPickupRow[] = useMemo(() => {
+    if (activeItems.length === 0) return [];
+    const mapped = activeItems.map((r) => {
+      const shiftDef = SHIFTS_14.find((s) => s.id === r.shiftId);
+      const saleDayIndex = shiftDef?.saleDayIndex ?? 1;
+      const pickupDateLabel = formatSaleDayDate(state.weekStartDate, saleDayIndex);
+      const win = getCustomerPickupWindow(r.shiftCode);
+      const pickupWindowLabel = `${win.periodLabel} (${win.timeRange})`;
+      const pickupFullLabel = formatCustomerPickupLabel(
+        r.shiftId,
+        r.shiftCode,
+        r.shiftLabel,
+        state.weekStartDate
+      );
+      return {
+        id: r.id,
+        saleDayIndex,
+        shiftOrder: r.shiftCode === 'B' ? 0 : 1,
+        pickupDateLabel,
+        pickupWindowLabel,
+        pickupFullLabel,
+        product: r.product,
+        kg: r.kg,
+        price: r.price,
+        total: Math.round(r.kg * r.price),
+        paid: !!r.paid,
+        status: r.status,
+        isBatch: !!r.batchId,
+      };
+    });
+
+    const dayOrderArr = SALE_DAY_ORDER as readonly number[];
+    mapped.sort((a, b) => {
+      const dayOrderA = dayOrderArr.indexOf(a.saleDayIndex);
+      const dayOrderB = dayOrderArr.indexOf(b.saleDayIndex);
+      if (dayOrderA !== dayOrderB) return dayOrderA - dayOrderB;
+      if (a.shiftOrder !== b.shiftOrder) return a.shiftOrder - b.shiftOrder;
+      return a.product.localeCompare(b.product, 'th');
+    });
+
+    return mapped.map(({ shiftOrder: _shiftOrder, ...row }) => row);
   }, [activeItems, state.weekStartDate]);
 
   const totalKg = useMemo(() => activeItems.reduce((s, r) => s + r.kg, 0), [activeItems]);
@@ -134,19 +189,18 @@ export const CustomerConfirm: React.FC = () => {
   const hasShiftBUnpaid = activeItems.some((r) => r.shiftCode === 'B' && !r.paid);
   const allPaid = activeItems.length > 0 && activeItems.every((r) => !!r.paid);
   const weekRangeLabel = formatThaiWeekRange(state.weekStartDate);
+
+  const distinctPickupSlotsCount = useMemo(
+    () => new Set(dailyPickupSchedule.map((r) => `${r.saleDayIndex}-${r.pickupWindowLabel}`)).size,
+    [dailyPickupSchedule]
+  );
+
   const shiftsSummary = useMemo(() => {
-    if (activeItems.length === 0) return 'ยังไม่มีรายการจอง';
-    if (activeItems.some((r) => !!r.batchId)) {
-      return `เหมาสัปดาห์ ${weekRangeLabel} (${activeItems.length} รอบรับของ)`;
-    }
-    return Array.from(
-      new Set(
-        activeItems.map((r) =>
-          formatCustomerPickupLabel(r.shiftId, r.shiftCode, r.shiftLabel, state.weekStartDate)
-        )
-      )
-    ).join(', ');
-  }, [activeItems, weekRangeLabel, state.weekStartDate]);
+    if (dailyPickupSchedule.length === 0) return 'ยังไม่มีรายการจอง';
+    const uniqueLabels = Array.from(new Set(dailyPickupSchedule.map((r) => r.pickupFullLabel)));
+    if (uniqueLabels.length <= 2) return uniqueLabels.join(' • ');
+    return `${uniqueLabels.length} รอบรับของ (${dailyPickupSchedule[0].pickupDateLabel} – ${dailyPickupSchedule[dailyPickupSchedule.length - 1].pickupDateLabel})`;
+  }, [dailyPickupSchedule]);
 
   const confirmedLabel =
     isLegacyCustomer && state.customerConfirmState.confirmedAt
@@ -161,18 +215,66 @@ export const CustomerConfirm: React.FC = () => {
       await navigator.clipboard.writeText(url);
       showToast(`คัดลอกลิงก์สำหรับ ${activeCustomer} แล้ว`);
     } catch {
-      showToast('ไม่สามารถเข้าถึงคลิปบอร์ดได้');
+      setCopiedSummaryPreview(url);
+      showToast('ไม่สามารถเข้าถึงคลิปบอร์ดได้ แสดงลิงก์ด้านล่างแล้ว');
     }
   };
 
+  const handleCopyLineText = async () => {
+    if (!activeCustomer) return;
+    const productLines =
+      weeklyProductSummary.length > 0
+        ? weeklyProductSummary.map(
+            (p) =>
+              `• ${p.product}: รวม ${p.totalKg.toLocaleString()} กก. (${p.totalBaht.toLocaleString()} บ.)`
+          )
+        : ['• ยังไม่มีรายการจองคงค้าง'];
+
+    const scheduleLines =
+      dailyPickupSchedule.length > 0
+        ? dailyPickupSchedule.map(
+            (r) =>
+              `• ${r.pickupFullLabel} — ${r.product} ${r.kg.toLocaleString()} กก. x ${r.price} บ. = ${r.total.toLocaleString()} บ.`
+          )
+        : ['• ยังไม่มีกำหนดการรับสินค้า'];
+
+    const text = [
+      `📋 สรุปยอดสั่งซื้อไก่สด (รอบ ${weekRangeLabel})`,
+      `ลูกค้า: ${activeCustomer}`,
+      '',
+      '📦 สรุปยอดรวมทั้งสัปดาห์ (ตามสินค้า):',
+      ...productLines,
+      '',
+      `🗓️ ตารางวันและเวลารับของ (${dailyPickupSchedule.length} รายการ):`,
+      ...scheduleLines,
+      '',
+      `💰 รวมทั้งหมด: ${totalKg.toLocaleString()} กก. | ยอดชำระ ${grandTotal.toLocaleString()} บ.`,
+      ...(hasShiftBUnpaid
+        ? ['⚠️ รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า']
+        : []),
+      `🔗 กดยืนยันยอดนี้: ${window.location.origin}?confirm=${encodeURIComponent(activeCustomer)}`,
+    ].join('\n');
+
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`คัดลอกข้อความส่ง LINE สำหรับ ${activeCustomer} แล้ว`);
+    } catch {
+      showToast('แสดงข้อความด้านล่างเพื่อคัดลอกแล้ว');
+    }
+    setCopiedSummaryPreview(text);
+  };
+
   const handleDownloadLineCard = () => {
-    const visibleRows = displayRows.slice(0, 8);
-    const hasMore = displayRows.length > 8;
-    const rowHeight = 48;
-    const itemsHeight = Math.max(1, visibleRows.length) * rowHeight + (hasMore ? 34 : 0);
+    const visibleProducts = weeklyProductSummary.slice(0, 6);
+    const visibleSchedule = dailyPickupSchedule.slice(0, 14);
+    const hasMoreSchedule = dailyPickupSchedule.length > 14;
+    const productSectionHeight = Math.max(1, visibleProducts.length) * 34 + 46;
+    const scheduleSectionHeight =
+      Math.max(1, visibleSchedule.length) * 40 + (hasMoreSchedule ? 30 : 0) + 46;
+
     const canvas = document.createElement('canvas');
-    canvas.width = 760;
-    canvas.height = 370 + itemsHeight;
+    canvas.width = 780;
+    canvas.height = 360 + productSectionHeight + scheduleSectionHeight;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.fillStyle = '#FFFFFF';
@@ -184,93 +286,132 @@ export const CustomerConfirm: React.FC = () => {
 
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '600 20px "Noto Sans Thai", sans-serif';
-      ctx.fillText('สรุปยอดสั่งซื้อไก่สด', 36, 44);
+      ctx.fillText('สรุปยอดสั่งซื้อไก่สดทั้งสัปดาห์', 36, 44);
       ctx.font = '700 30px "Prompt", sans-serif';
       ctx.fillText(activeCustomer, 36, 88);
       ctx.font = '500 20px "Noto Sans Thai", sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(`รอบ ${weekRangeLabel}`, 724, 68);
+      ctx.fillText(`รอบ ${weekRangeLabel}`, 744, 68);
       ctx.textAlign = 'left';
 
-      // Shift row
+      // Pickup summary row
       ctx.fillStyle = '#5B403D';
-      ctx.font = '400 21px "Noto Sans Thai", sans-serif';
-      ctx.fillText('รอบรับของ', 36, 166);
+      ctx.font = '400 20px "Noto Sans Thai", sans-serif';
+      ctx.fillText('กำหนดรับสินค้า', 36, 158);
       ctx.fillStyle = '#271816';
-      ctx.font = '600 20px "Noto Sans Thai", sans-serif';
+      ctx.font = '600 19px "Noto Sans Thai", sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(shiftsSummary.slice(0, 38), 724, 166);
+      ctx.fillText(shiftsSummary.slice(0, 42), 744, 158);
       ctx.textAlign = 'left';
 
-      // Divider
       ctx.strokeStyle = '#E4BEBA';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(36, 194);
-      ctx.lineTo(724, 194);
+      ctx.moveTo(36, 182);
+      ctx.lineTo(744, 182);
       ctx.stroke();
 
-      // Dynamic line items
-      let y = 240;
-      if (visibleRows.length === 0) {
+      // Section 1: Weekly totals by product
+      let y = 218;
+      ctx.fillStyle = '#D32F2F';
+      ctx.font = '700 20px "Noto Sans Thai", sans-serif';
+      ctx.fillText('1. สรุปรวมทั้งสัปดาห์ (แยกตามสินค้า)', 36, y);
+      y += 34;
+
+      if (visibleProducts.length === 0) {
         ctx.fillStyle = '#5B403D';
-        ctx.font = '400 22px "Noto Sans Thai", sans-serif';
-        ctx.fillText('ยังไม่มีรายการสั่งจองที่ใช้งานอยู่', 36, y);
-        y += rowHeight;
+        ctx.font = '400 19px "Noto Sans Thai", sans-serif';
+        ctx.fillText('ยังไม่มีรายการสั่งจอง', 36, y);
+        y += 34;
       } else {
-        visibleRows.forEach((row, idx) => {
+        visibleProducts.forEach((p) => {
           ctx.fillStyle = '#271816';
-          ctx.font = '400 22px "Noto Sans Thai", sans-serif';
+          ctx.font = '600 19px "Noto Sans Thai", sans-serif';
+          ctx.fillText(`• ${p.product}`, 44, y);
+          ctx.textAlign = 'right';
+          ctx.font = '600 19px "Prompt", sans-serif';
           ctx.fillText(
-            `${idx + 1}. ${row.label} (${row.kg.toLocaleString()} กก. x ${row.price} บ.)`,
-            36,
+            `${p.totalKg.toLocaleString()} กก.  |  ${p.totalBaht.toLocaleString()} บ.`,
+            744,
+            y
+          );
+          ctx.textAlign = 'left';
+          y += 34;
+        });
+      }
+
+      y += 10;
+      ctx.beginPath();
+      ctx.moveTo(36, y);
+      ctx.lineTo(744, y);
+      ctx.stroke();
+      y += 34;
+
+      // Section 2: Daily pickup schedule
+      ctx.fillStyle = '#D32F2F';
+      ctx.font = '700 20px "Noto Sans Thai", sans-serif';
+      ctx.fillText('2. รายละเอียดวันและเวลารับสินค้า', 36, y);
+      y += 34;
+
+      if (visibleSchedule.length === 0) {
+        ctx.fillStyle = '#5B403D';
+        ctx.font = '400 19px "Noto Sans Thai", sans-serif';
+        ctx.fillText('ยังไม่มีกำหนดการรับสินค้า', 36, y);
+        y += 40;
+      } else {
+        visibleSchedule.forEach((row, idx) => {
+          ctx.fillStyle = '#271816';
+          ctx.font = '400 18px "Noto Sans Thai", sans-serif';
+          ctx.fillText(
+            `${idx + 1}. ${row.pickupFullLabel} • ${row.product} ${row.kg.toLocaleString()} กก.`,
+            40,
             y
           );
           ctx.textAlign = 'right';
-          ctx.font = '600 22px "Prompt", sans-serif';
-          ctx.fillText(`${row.total.toLocaleString()} บ.`, 724, y);
+          ctx.font = '600 18px "Prompt", sans-serif';
+          ctx.fillText(`${row.total.toLocaleString()} บ.`, 744, y);
           ctx.textAlign = 'left';
-          y += rowHeight;
+          y += 40;
         });
-        if (hasMore) {
+        if (hasMoreSchedule) {
           ctx.fillStyle = '#5B403D';
-          ctx.font = '400 18px "Noto Sans Thai", sans-serif';
-          ctx.fillText(`...และอีก ${displayRows.length - 8} รายการ`, 36, y - 8);
+          ctx.font = '400 17px "Noto Sans Thai", sans-serif';
+          ctx.fillText(`...และอีก ${dailyPickupSchedule.length - 14} รายการ (ดูทั้งหมดในลิงก์)`, 40, y - 6);
           y += 30;
         }
       }
 
       ctx.beginPath();
       ctx.moveTo(36, y);
-      ctx.lineTo(724, y);
+      ctx.lineTo(744, y);
       ctx.stroke();
 
-      // Total
-      const totalY = y + 54;
+      // Grand Total
+      const totalY = y + 48;
       ctx.fillStyle = '#271816';
-      ctx.font = '600 24px "Noto Sans Thai", sans-serif';
-      ctx.fillText(`ยอดชำระรวม (${totalKg.toLocaleString()} กก.)`, 36, totalY);
+      ctx.font = '700 23px "Noto Sans Thai", sans-serif';
+      ctx.fillText(`รวมสุทธิ (${totalKg.toLocaleString()} กก.)`, 36, totalY);
       ctx.fillStyle = '#D32F2F';
-      ctx.font = '700 34px "Prompt", sans-serif';
+      ctx.font = '700 32px "Prompt", sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(`${grandTotal.toLocaleString()} บ.`, 724, totalY + 2);
+      ctx.fillText(`${grandTotal.toLocaleString()} บ.`, 744, totalY + 2);
       ctx.textAlign = 'left';
 
       // Bottom Notice Box
-      const boxY = totalY + 34;
+      const boxY = totalY + 30;
       ctx.fillStyle = hasShiftBUnpaid ? '#FFE8C2' : '#DDF6E4';
-      ctx.fillRect(36, boxY, 688, 62);
+      ctx.fillRect(36, boxY, 708, 60);
       ctx.fillStyle = hasShiftBUnpaid ? '#4A2800' : '#0E4E24';
-      ctx.font = '600 20px "Noto Sans Thai", sans-serif';
+      ctx.font = '600 19px "Noto Sans Thai", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
         hasShiftBUnpaid
-          ? 'รอบรับเช้า (06:00–15:40) โปรดชำระเงินก่อน 16:00 น.'
+          ? 'รอบรับเช้า (06:00–15:40) โปรดชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า'
           : allPaid
             ? 'ชำระเงินครบเรียบร้อยแล้ว ขอบคุณที่ใช้บริการ'
-            : 'กรุณาตรวจสอบยอดและกดยืนยันทางลิงก์',
-        380,
-        boxY + 38
+            : 'กรุณาตรวจสอบยอดทั้งสัปดาห์และกดยืนยันทางลิงก์',
+        390,
+        boxY + 37
       );
       ctx.textAlign = 'left';
 
@@ -298,10 +439,10 @@ export const CustomerConfirm: React.FC = () => {
           </button>
           <div className="min-w-0">
             <h1 className="font-headline text-title-lg leading-tight text-light-on-primary truncate">
-              ใบสรุปยืนยันยอด
+              ใบสรุปยืนยันยอดลูกค้า
             </h1>
             <p className="font-label text-label-sm text-light-on-primary/90 truncate">
-              ลิงก์สำหรับลูกค้า • {activeCustomer}
+              รวมทั้งสัปดาห์ + แยกรายวัน/เวลารับ • {activeCustomer || 'เลือกลูกค้า'}
             </p>
           </div>
         </div>
@@ -317,9 +458,9 @@ export const CustomerConfirm: React.FC = () => {
         </button>
       </header>
 
-      <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-2xl mx-auto w-full flex flex-col gap-gutter-md">
-        {/* Customer Picker + Copy Link Bar */}
-        <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-wrap items-center justify-between gap-2">
+      <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-3xl mx-auto w-full flex flex-col gap-gutter-md">
+        {/* Customer Picker + Copy Text & Link Bar */}
+        <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-wrap items-end justify-between gap-2">
           <div className="flex-1 min-w-[180px] flex flex-col gap-1">
             <label className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
               ลูกค้าที่แสดง ({customerList.length} ราย)
@@ -327,8 +468,11 @@ export const CustomerConfirm: React.FC = () => {
             <select
               value={activeCustomer}
               disabled={customerList.length === 0}
-              onChange={(e) => setSelectedConfirmCustomer(e.target.value)}
-              className="min-h-[40px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md disabled:opacity-60"
+              onChange={(e) => {
+                setSelectedConfirmCustomer(e.target.value);
+                setCopiedSummaryPreview(null);
+              }}
+              className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md disabled:opacity-60"
             >
               {customerList.length === 0 ? (
                 <option value="">ยังไม่มีลูกค้าในระบบ</option>
@@ -341,18 +485,37 @@ export const CustomerConfirm: React.FC = () => {
               )}
             </select>
           </div>
-          <button
-            type="button"
-            disabled={!activeCustomer}
-            onClick={handleCopyLink}
-            className="min-h-[40px] px-3 mt-auto rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              share
-            </span>
-            <span>คัดลอกลิงก์ลูกค้า</span>
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!activeCustomer}
+              onClick={handleCopyLineText}
+              className="min-h-[42px] px-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                content_copy
+              </span>
+              <span>คัดลอกข้อความส่ง LINE</span>
+            </button>
+            <button
+              type="button"
+              disabled={!activeCustomer}
+              onClick={handleCopyLink}
+              className="min-h-[42px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                share
+              </span>
+              <span>คัดลอกลิงก์ลูกค้า</span>
+            </button>
+          </div>
         </div>
+
+        {copiedSummaryPreview && (
+          <pre className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-3 font-body text-label-sm whitespace-pre-wrap">
+            {copiedSummaryPreview}
+          </pre>
+        )}
 
         {/* Mode Switch */}
         <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
@@ -365,7 +528,7 @@ export const CustomerConfirm: React.FC = () => {
                 : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
             }`}
           >
-            ลิงก์ลูกค้ายืนยัน
+            ใบสรุปและยืนยันยอด
           </button>
           <button
             type="button"
@@ -376,11 +539,11 @@ export const CustomerConfirm: React.FC = () => {
                 : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
             }`}
           >
-            ตัวอย่างรูปส่ง LINE
+            ตัวอย่างรูปการ์ดส่ง LINE
           </button>
         </div>
 
-        {/* VIEW 1: CUSTOMER SELF-CONFIRMATION LINK */}
+        {/* VIEW 1: CUSTOMER SELF-CONFIRMATION & AUTO WEEKLY+DAILY SUMMARY */}
         {viewMode === 'link' && (
           <section className="flex flex-col gap-gutter-md">
             {hasUnreadChange && (
@@ -404,7 +567,7 @@ export const CustomerConfirm: React.FC = () => {
                     รอบสัปดาห์ {weekRangeLabel}
                   </span>
                   <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                    {activeCustomer}
+                    {activeCustomer || '—'}
                   </h2>
                 </div>
                 <span
@@ -423,7 +586,9 @@ export const CustomerConfirm: React.FC = () => {
                   <span className="material-symbols-outlined text-[18px] text-brand-red shrink-0" aria-hidden="true">
                     local_shipping
                   </span>
-                  <span>รับของ: {shiftsSummary}</span>
+                  <span>
+                    กำหนดรับของ: {shiftsSummary} ({distinctPickupSlotsCount} รอบ)
+                  </span>
                 </div>
                 {hasShiftBUnpaid && (
                   <div className="flex items-center gap-2 text-warning dark:text-warning-container">
@@ -445,48 +610,126 @@ export const CustomerConfirm: React.FC = () => {
                 )}
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      <th className="py-2">สินค้า / วัน-เวลารับของ</th>
-                      <th className="py-2 text-right">กก.</th>
-                      <th className="py-2 text-right">ราคา</th>
-                      <th className="py-2 text-right">รวม (บ.)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="font-mono text-mono-md tabular-nums divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
-                    {displayRows.length > 0 ? (
-                      displayRows.map((row) => (
-                        <tr key={row.key}>
-                          <td className="py-2.5 font-body pr-2">{row.label}</td>
-                          <td className="py-2.5 text-right">{row.kg.toLocaleString()}</td>
-                          <td className="py-2.5 text-right">{row.price}</td>
-                          <td className="py-2.5 text-right">{row.total.toLocaleString()}</td>
+              {/* Section 1: Weekly Summary by Product */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-title text-title-md">
+                    1. สรุปยอดรวมทั้งสัปดาห์ (ตามสินค้า)
+                  </h3>
+                  <span className="font-mono text-label-sm font-semibold text-brand-red dark:text-dark-primary tabular-nums">
+                    รวม {totalKg.toLocaleString()} กก. • {grandTotal.toLocaleString()} บ.
+                  </span>
+                </div>
+                {weeklyProductSummary.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {weeklyProductSummary.map((p) => (
+                      <div
+                        key={p.product}
+                        className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-label text-label-lg block truncate">
+                            {p.product}
+                          </span>
+                          <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                            {p.prices.length === 1
+                              ? `ราคา ${p.prices[0]} บ./กก.`
+                              : `ราคา ${Math.min(...p.prices)}–${Math.max(...p.prices)} บ./กก.`}
+                          </span>
+                        </div>
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <span className="block font-semibold text-label-lg">
+                            {p.totalKg.toLocaleString()} กก.
+                          </span>
+                          <span className="block text-[12px] text-brand-red dark:text-dark-primary">
+                            {p.totalBaht.toLocaleString()} บ.
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant py-2">
+                    ยังไม่มีรายการสั่งซื้อในสัปดาห์นี้
+                  </p>
+                )}
+              </div>
+
+              {/* Section 2: Chronological Daily Pickup Schedule */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-title text-title-md">
+                    2. ตารางรับสินค้ารายวัน ({dailyPickupSchedule.length} รายการ)
+                  </h3>
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    เรียง อา. → ส.
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        <th className="py-2 pr-2">วัน / เวลารับของ</th>
+                        <th className="py-2 pr-2">สินค้า</th>
+                        <th className="py-2 text-right">กก.</th>
+                        <th className="py-2 text-right">ราคา</th>
+                        <th className="py-2 text-right">รวม (บ.)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono text-mono-md tabular-nums divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+                      {dailyPickupSchedule.length > 0 ? (
+                        dailyPickupSchedule.map((row) => (
+                          <tr key={row.id}>
+                            <td className="py-2.5 pr-2 font-body">
+                              <span className="block font-medium text-body-md">
+                                {row.pickupDateLabel}
+                              </span>
+                              <span className="block text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                {row.pickupWindowLabel}
+                              </span>
+                            </td>
+                            <td className="py-2.5 pr-2 font-body">
+                              <span>{row.product}</span>
+                              <span
+                                className={`block text-[10px] font-label ${
+                                  row.status === 'คอนเฟิร์ม'
+                                    ? 'text-success dark:text-success-container'
+                                    : 'text-warning dark:text-warning-container'
+                                }`}
+                              >
+                                {row.status} • {row.paid ? 'ชำระแล้ว' : 'รอชำระ'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 text-right">{row.kg.toLocaleString()}</td>
+                            <td className="py-2.5 text-right">{row.price}</td>
+                            <td className="py-2.5 text-right">{row.total.toLocaleString()}</td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td
+                            colSpan={5}
+                            className="py-6 text-center font-body text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                          >
+                            ยังไม่มีรายการจองคงค้างสำหรับลูกค้ารายนี้
+                          </td>
                         </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td
-                          colSpan={4}
-                          className="py-6 text-center font-body text-light-on-surface-variant dark:text-dark-on-surface-variant"
-                        >
-                          ยังไม่มีรายการจองคงค้างสำหรับลูกค้ารายนี้
+                      )}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-light-outline-variant dark:border-dark-outline-variant font-headline text-title-md tabular-nums">
+                        <td colSpan={2} className="py-3">
+                          ยอดรวมสุทธิทั้งสัปดาห์
+                        </td>
+                        <td className="py-3 text-right">{totalKg.toLocaleString()}</td>
+                        <td className="py-3" />
+                        <td className="py-3 text-right text-brand-red dark:text-dark-primary">
+                          {grandTotal.toLocaleString()}
                         </td>
                       </tr>
-                    )}
-                  </tbody>
-                  <tfoot>
-                    <tr className="border-t-2 border-light-outline-variant dark:border-dark-outline-variant font-headline text-title-md tabular-nums">
-                      <td className="py-3">ยอดรวมสุทธิ</td>
-                      <td className="py-3 text-right">{totalKg.toLocaleString()}</td>
-                      <td className="py-3" />
-                      <td className="py-3 text-right text-brand-red dark:text-dark-primary">
-                        {grandTotal.toLocaleString()}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+                    </tfoot>
+                  </table>
+                </div>
               </div>
 
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
@@ -517,14 +760,16 @@ export const CustomerConfirm: React.FC = () => {
         {viewMode === 'line' && (
           <section className="flex flex-col gap-gutter-md">
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              ตัวอย่างการ์ดรูปภาพสำหรับส่งให้ {activeCustomer} ทาง LINE (สร้างจากยอดจองจริง)
+              ตัวอย่างการ์ดรูปภาพสำหรับส่งให้ {activeCustomer} ทาง LINE (รวมทั้งสัปดาห์ + แยกรายวัน/เวลารับของ)
             </p>
 
             {/* Clean Shareable Graphic Card */}
             <article className="rounded-xl overflow-hidden bg-light-surface-container-lowest border-2 border-brand-red text-light-on-surface shadow-sm">
               <div className="bg-brand-red text-light-on-primary px-gutter-lg py-gutter-md flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <span className="font-label text-label-sm block">สรุปยอดสั่งซื้อไก่สด</span>
+                  <span className="font-label text-label-sm block">
+                    สรุปยอดสั่งซื้อไก่สดทั้งสัปดาห์
+                  </span>
                   <h3 className="font-headline text-headline-md truncate">{activeCustomer}</h3>
                 </div>
                 <span className="font-mono text-label-sm px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary tabular-nums whitespace-nowrap shrink-0">
@@ -533,17 +778,27 @@ export const CustomerConfirm: React.FC = () => {
               </div>
               <div className="p-gutter-lg flex flex-col gap-gutter-md">
                 <div className="flex justify-between items-center gap-2 text-body-md">
-                  <span className="text-light-on-surface-variant shrink-0">รอบรับของ</span>
-                  <span className="font-label text-label-lg text-right truncate">{shiftsSummary}</span>
+                  <span className="text-light-on-surface-variant shrink-0">กำหนดรับสินค้า</span>
+                  <span className="font-label text-label-lg text-right truncate">
+                    {shiftsSummary}
+                  </span>
                 </div>
-                <div className="border-y border-light-outline-variant py-gutter-sm flex flex-col gap-2 font-mono text-mono-md tabular-nums">
-                  {displayRows.length > 0 ? (
-                    displayRows.map((row, idx) => (
-                      <div key={row.key} className="flex justify-between gap-2">
-                        <span className="font-body truncate">
-                          {idx + 1}. {row.label} ({row.kg.toLocaleString()} กก. x {row.price} บ.)
+
+                {/* Weekly product summary */}
+                <div className="rounded-md bg-light-surface-container-low p-3 flex flex-col gap-1.5">
+                  <span className="font-label text-label-sm text-brand-red font-semibold">
+                    1. สรุปยอดรวมทั้งสัปดาห์ (ตามสินค้า)
+                  </span>
+                  {weeklyProductSummary.length > 0 ? (
+                    weeklyProductSummary.map((p) => (
+                      <div
+                        key={p.product}
+                        className="flex justify-between gap-2 font-mono text-mono-md tabular-nums"
+                      >
+                        <span className="font-body font-medium">• {p.product}</span>
+                        <span>
+                          {p.totalKg.toLocaleString()} กก. ({p.totalBaht.toLocaleString()} บ.)
                         </span>
-                        <span className="shrink-0">{row.total.toLocaleString()} บ.</span>
                       </div>
                     ))
                   ) : (
@@ -552,6 +807,29 @@ export const CustomerConfirm: React.FC = () => {
                     </span>
                   )}
                 </div>
+
+                {/* Daily pickup rows */}
+                <div className="border-y border-light-outline-variant py-gutter-sm flex flex-col gap-2 font-mono text-mono-md tabular-nums">
+                  <span className="font-label text-label-sm text-brand-red font-semibold">
+                    2. รายละเอียดวันและเวลารับของ
+                  </span>
+                  {dailyPickupSchedule.length > 0 ? (
+                    dailyPickupSchedule.map((row, idx) => (
+                      <div key={row.id} className="flex justify-between gap-2">
+                        <span className="font-body truncate">
+                          {idx + 1}. {row.pickupFullLabel} • {row.product}{' '}
+                          {row.kg.toLocaleString()} กก. x {row.price} บ.
+                        </span>
+                        <span className="shrink-0">{row.total.toLocaleString()} บ.</span>
+                      </div>
+                    ))
+                  ) : (
+                    <span className="font-body text-light-on-surface-variant">
+                      ยังไม่มีกำหนดการรับสินค้า
+                    </span>
+                  )}
+                </div>
+
                 <div className="flex justify-between items-baseline gap-2">
                   <span className="font-title text-title-md">
                     ยอดชำระรวม ({totalKg.toLocaleString()} กก.)
@@ -566,7 +844,9 @@ export const CustomerConfirm: React.FC = () => {
                   </div>
                 ) : (
                   <div className="rounded-md bg-success-container text-on-success-container px-3 py-2 font-label text-label-sm text-center">
-                    {allPaid ? 'ชำระเงินครบเรียบร้อยแล้ว' : 'กรุณาตรวจสอบยอดและกดยืนยันทางลิงก์'}
+                    {allPaid
+                      ? 'ชำระเงินครบเรียบร้อยแล้ว'
+                      : 'กรุณาตรวจสอบยอดและกดยืนยันทางลิงก์'}
                   </div>
                 )}
               </div>

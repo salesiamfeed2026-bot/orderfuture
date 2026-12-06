@@ -511,8 +511,8 @@ export const HomeView: React.FC = () => {
           </button>
         </section>
 
-        {/* Quick Links: Desktop Matrix & Settings */}
-        <section className="grid grid-cols-2 gap-gutter-sm">
+        {/* Quick Links: Desktop Matrix, Customer Summary & Settings */}
+        <section className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
           <button
             type="button"
             onClick={() => setScreen('preorder-desktop')}
@@ -522,6 +522,16 @@ export const HomeView: React.FC = () => {
               desktop_windows
             </span>
             <span className="truncate">ตารางคอมพ์ 14 กะ</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setScreen('customer-confirm')}
+            className="min-h-[48px] px-3 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center justify-center gap-2 font-label text-label-lg transition-colors duration-state-change"
+          >
+            <span className="material-symbols-outlined text-[20px] text-brand-red shrink-0" aria-hidden="true">
+              fact_check
+            </span>
+            <span className="truncate">สรุปคอนเฟิร์มลูกค้า</span>
           </button>
           <button
             type="button"
