@@ -41,6 +41,8 @@ import {
 } from '../utils/aiDocumentClient';
 import { PriceApprovalMemoModal } from './PriceApprovalMemoModal';
 import { SignedNumberInput } from './SignedNumberInput';
+import { exportCustomerSummaryPdf } from '../utils/pdfExport';
+import { buildShiftMoveRecommendation, type ShiftStockSlot } from '../utils/shiftAdvisor';
 
 export const PreorderHub: React.FC = () => {
   const {
@@ -68,6 +70,8 @@ export const PreorderHub: React.FC = () => {
     updateSpecialPriceNote,
     addReservation,
     addMultiItemReservations,
+    addMultiShiftReservation,
+    moveOrSplitReservation,
     updateReservationDetails,
     toggleReservationPaid,
     computeWeeklyDistribution,
@@ -128,8 +132,10 @@ export const PreorderHub: React.FC = () => {
   const [draftItems, setDraftItems] = useState<{ product: string; kg: number; price: number }[]>([]);
   const [resFilter, setResFilter] = useState<'all' | 'saleday' | 'กะ B' | 'กะ A' | 'unpaid-b'>('all');
   const [editingResId, setEditingResId] = useState<string | null>(null);
+  const [movingResId, setMovingResId] = useState<string | null>(null);
   const [editKg, setEditKg] = useState('');
   const [editPrice, setEditPrice] = useState('');
+  const [isDownloadingDocsPdf, setIsDownloadingDocsPdf] = useState(false);
 
   // Weekly bulk reservation state (ออเดอร์เหมาทั้งสัปดาห์ เช่น 20 ตัน กระจายเอง)
   const reserveMode = preorderReserveMode;
@@ -271,30 +277,39 @@ export const PreorderHub: React.FC = () => {
 
   const isOverbooked = (Number(resKg) || 0) > (selectedShiftProdRow?.remainingKg ?? 0);
 
-  const nextAvailableShiftSuggestion = useMemo(() => {
-    const baseProd = normalizeProductBaseName(resProduct);
-    const currentIdx = SHIFTS_14.findIndex((s) => s.id === activeReserveShift.id);
-    const orderedCandidates =
-      currentIdx >= 0
-        ? [...SHIFTS_14.slice(currentIdx + 1), ...SHIFTS_14.slice(0, currentIdx)]
-        : SHIFTS_14;
-    for (const s of orderedCandidates) {
+  const getChronologicalSlotsForProduct = (product: string): ShiftStockSlot[] => {
+    const baseProd = normalizeProductBaseName(product);
+    return SHIFTS_14.map((s) => {
       const info = getSaleDayInfo(s.saleDayIndex);
       const shiftStock = s.shift === 'B' ? info.prevBShiftStock : info.currAShiftStock;
-      if (shiftStock.isClosed) continue;
       const prodRow = shiftStock.rows.find(
         (r) => normalizeProductBaseName(r.product) === baseProd
       );
-      if (prodRow && prodRow.remainingKg > 0) {
-        return {
-          shift: s,
-          remainingKg: prodRow.remainingKg,
-          isSameDay: s.saleDayIndex === selectedSaleDay,
-        };
-      }
-    }
-    return null;
-  }, [getSaleDayInfo, activeReserveShift.id, resProduct, selectedSaleDay]);
+      return {
+        shift: s,
+        pickupLabel: formatCustomerPickupLabel(s.id, s.shift, s.shortLabel, state.weekStartDate),
+        isClosed: shiftStock.isClosed,
+        remainingKg: prodRow?.remainingKg ?? 0,
+        signedRemainingKg: prodRow?.signedRemainingKg ?? 0,
+      };
+    });
+  };
+
+  const newBookingMoveAdvice = useMemo(() => {
+    const wantedKg = Number(resKg) || (selectedShiftProdRow?.remainingKg ?? 0) + 1;
+    return buildShiftMoveRecommendation({
+      slotsChronological: getChronologicalSlotsForProduct(resProduct),
+      currentShiftId: activeReserveShift.id,
+      neededKg: wantedKg,
+    });
+  }, [
+    resKg,
+    resProduct,
+    activeReserveShift.id,
+    selectedShiftProdRow?.remainingKg,
+    getSaleDayInfo,
+    state.weekStartDate,
+  ]);
 
   const closedShiftsCount = useMemo(
     () => SHIFTS_14.filter((s) => !!state.closedShifts?.[s.id]).length,
@@ -764,7 +779,7 @@ export const PreorderHub: React.FC = () => {
   const activeDocsWeeklySummary = useMemo(() => {
     const map = new Map<
       string,
-      { product: string; totalKg: number; totalBaht: number }
+      { product: string; totalKg: number; totalBaht: number; priceSet: Set<number> }
     >();
     activeDocsItems.forEach((r) => {
       const base = normalizeProductBaseName(r.product);
@@ -773,11 +788,22 @@ export const PreorderHub: React.FC = () => {
       if (prev) {
         prev.totalKg += r.kg;
         prev.totalBaht += baht;
+        prev.priceSet.add(r.price);
       } else {
-        map.set(base, { product: r.product, totalKg: r.kg, totalBaht: baht });
+        map.set(base, {
+          product: r.product,
+          totalKg: r.kg,
+          totalBaht: baht,
+          priceSet: new Set([r.price]),
+        });
       }
     });
-    return Array.from(map.values());
+    return Array.from(map.values()).map((v) => ({
+      product: v.product,
+      totalKg: v.totalKg,
+      totalBaht: v.totalBaht,
+      prices: Array.from(v.priceSet),
+    }));
   }, [activeDocsItems]);
 
   const activeDocsDailyRows = useMemo(() => {
@@ -796,6 +822,53 @@ export const PreorderHub: React.FC = () => {
       return a.product.localeCompare(b.product, 'th');
     });
   }, [activeDocsItems]);
+
+  const handleDownloadDocsCustomerPdf = async () => {
+    if (!activeDocsCustomer || isDownloadingDocsPdf) return;
+    setIsDownloadingDocsPdf(true);
+    try {
+      const totalKg = activeDocsItems.reduce((s, r) => s + r.kg, 0);
+      const grandTotal = Math.round(activeDocsItems.reduce((s, r) => s + r.kg * r.price, 0));
+      const hasShiftBUnpaid = activeDocsItems.some((r) => r.shiftCode === 'B' && !r.paid);
+      const allPaid = activeDocsItems.length > 0 && activeDocsItems.every((r) => !!r.paid);
+      const pendingCount = activeDocsItems.filter((r) => r.status === 'จอง').length;
+      const dailyRows = activeDocsDailyRows.map((r) => {
+        const shiftDef = SHIFTS_14.find((s) => s.id === r.shiftId);
+        const dayIdx = shiftDef?.saleDayIndex ?? 1;
+        const win = getCustomerPickupWindow(r.shiftCode);
+        return {
+          pickupDateLabel: formatSaleDayDate(state.weekStartDate, dayIdx),
+          pickupWindowLabel: `${win.periodLabel} (${win.timeRange})`,
+          product: r.product,
+          kg: r.kg,
+          price: r.price,
+          total: Math.round(r.kg * r.price),
+          status: r.status,
+          paid: !!r.paid,
+        };
+      });
+
+      await exportCustomerSummaryPdf({
+        customerName: activeDocsCustomer,
+        weekRangeLabel: formatThaiWeekRange(state.weekStartDate),
+        weeklyProducts: activeDocsWeeklySummary,
+        dailyRows,
+        totalKg,
+        grandTotal,
+        hasShiftBUnpaid,
+        allPaid,
+        confirmedLabel:
+          pendingCount === 0 && activeDocsItems.length > 0
+            ? 'ยืนยันครบแล้ว'
+            : `รอยืนยัน ${pendingCount} รายการ`,
+      });
+      showToast(`ดาวน์โหลดไฟล์ PDF ของ ${activeDocsCustomer} เรียบร้อยแล้ว`);
+    } catch {
+      showToast('ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองอีกครั้ง');
+    } finally {
+      setIsDownloadingDocsPdf(false);
+    }
+  };
 
   const handleCopySummaryText = async () => {
     const totalKg = activeDocsItems.reduce((s, r) => s + r.kg, 0);
@@ -1013,9 +1086,22 @@ export const PreorderHub: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center gap-gutter-xs shrink-0">
-          <span className="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm whitespace-nowrap">
-            {toastMessage || (cloudStatus === 'synced' ? 'คลาวด์ซิงก์' : 'บันทึกแล้ว')}
-          </span>
+          <button
+            type="button"
+            onClick={() => setScreen('customer-confirm')}
+            aria-label="สรุปลูกค้าทั้งหมดและยืนยันยอด"
+            className="min-h-[34px] px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm flex items-center gap-1 whitespace-nowrap hover:opacity-90 transition-opacity"
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              fact_check
+            </span>
+            <span>สรุปลูกค้า ({customerList.length})</span>
+          </button>
+          {toastMessage && (
+            <span className="hidden md:inline-block px-2.5 py-1 rounded-full bg-black/20 text-light-on-primary font-label text-label-sm whitespace-nowrap">
+              {toastMessage}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setScreen('preorder-desktop')}
@@ -2904,61 +2990,112 @@ export const PreorderHub: React.FC = () => {
 
                   {((!saleDayInfo.isSaleDayClosed && isOverbooked) ||
                     (isActiveReserveShiftClosed && !saleDayInfo.isSaleDayClosed)) && (
-                    <div className="rounded-md bg-warning-container/85 dark:bg-light-error-container text-on-warning-container dark:text-light-on-error-container px-3 py-2.5 flex flex-col gap-2">
+                    <div className="rounded-md bg-warning-container/90 dark:bg-light-error-container text-on-warning-container dark:text-light-on-error-container px-3 py-2.5 flex flex-col gap-2">
                       <div className="flex items-start gap-2">
                         <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">
                           swap_horiz
                         </span>
-                        <div className="flex flex-col gap-0.5">
+                        <div className="flex flex-col gap-0.5 min-w-0">
                           <span className="font-label text-label-sm font-semibold">
-                            {isActiveReserveShiftClosed
-                              ? `รอบ${effectiveResShiftCode === 'B' ? 'เช้า' : 'คืน'} ${formatSaleDayDate(state.weekStartDate, selectedSaleDay)} โรงงานหยุดผลิต`
-                              : `ของรอบ${effectiveResShiftCode === 'B' ? 'เช้า' : 'คืน'} ${formatSaleDayDate(state.weekStartDate, selectedSaleDay)} ไม่พอ (${resProduct} เหลือ ${selectedShiftProdRow?.remainingKg ?? 0} กก.)`}
+                            {newBookingMoveAdvice.headline}
                           </span>
-                          <span className="font-body text-[12px] opacity-90">
-                            สามารถแตะปุ่มด้านล่างเพื่อโยกไปรับรอบอื่นที่มีของเหลือได้ทันที:
+                          <span className="font-body text-[12px] opacity-95">
+                            {newBookingMoveAdvice.detail}
                           </span>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        {!otherShiftStock.isClosed && (otherShiftProdRow?.remainingKg ?? 0) > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setResShiftCode(effectiveResShiftCode === 'B' ? 'A' : 'B')
-                            }
-                            className="px-3 py-1.5 min-h-[36px] rounded-sm bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1"
-                          >
-                            <span>
-                              โยกไปรับ{effectiveResShiftCode === 'B' ? 'รอบคืน' : 'รอบเช้า'}วันเดียวกัน (เหลือ{' '}
-                              {(otherShiftProdRow?.remainingKg ?? 0).toLocaleString()} กก.)
-                            </span>
-                          </button>
-                        )}
-                        {nextAvailableShiftSuggestion &&
-                          !(
-                            nextAvailableShiftSuggestion.isSameDay &&
-                            !otherShiftStock.isClosed &&
-                            (otherShiftProdRow?.remainingKg ?? 0) > 0
-                          ) && (
+                        {/* Option 1: Move whole order to opposite shift same day if it fits */}
+                        {newBookingMoveAdvice.canFulfillSameDaySingle &&
+                          newBookingMoveAdvice.sameDayOtherSlot && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setResShiftCode(newBookingMoveAdvice.sameDayOtherSlot!.shift.shift)
+                              }
+                              className="px-3 py-1.5 min-h-[36px] rounded-sm bg-brand-red text-light-on-primary-container font-label text-label-sm"
+                            >
+                              โยกทั้งก้อนไป{newBookingMoveAdvice.sameDayOtherSlot.pickupLabel} (เหลือ{' '}
+                              {newBookingMoveAdvice.sameDayOtherSlot.remainingKg.toLocaleString()} กก.)
+                            </button>
+                          )}
+
+                        {/* Option 2: 1-Tap split between morning & night same day */}
+                        {newBookingMoveAdvice.sameDaySplitLegs &&
+                          (Number(resKg) || 0) > 0 &&
+                          newBookingMoveAdvice.sameDayCombinedKg >= (Number(resKg) || 0) && (
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedSaleDay(nextAvailableShiftSuggestion.shift.saleDayIndex);
-                                setResShiftCode(nextAvailableShiftSuggestion.shift.shift);
+                                addMultiShiftReservation({
+                                  customer: resCustomer.trim() || 'ลูกค้าใหม่',
+                                  product: resProduct,
+                                  price: effectiveResPriceValue,
+                                  paid: resPaid,
+                                  legs: newBookingMoveAdvice.sameDaySplitLegs!,
+                                  note: `แบ่งส่ง 2 รอบในวันเดียวกัน (${newBookingMoveAdvice.sameDaySplitLegs!.map((l) => `${l.pickupLabel} ${l.kg}`).join(' + ')} กก.)`,
+                                });
+                                setResCustomer('');
+                                setResKg('');
+                                setResPaid(false);
                               }}
-                              className="px-3 py-1.5 min-h-[36px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-brand-red text-brand-red dark:text-dark-primary font-label text-label-sm flex items-center gap-1"
+                              className="px-3 py-1.5 min-h-[36px] rounded-sm bg-emerald-700 text-white font-label text-label-sm"
                             >
-                              <span>
-                                โยกไป{' '}
-                                {formatCustomerPickupLabel(
-                                  nextAvailableShiftSuggestion.shift.id,
-                                  nextAvailableShiftSuggestion.shift.shift,
-                                  nextAvailableShiftSuggestion.shift.shortLabel,
-                                  state.weekStartDate
-                                )}{' '}
-                                (เหลือ {nextAvailableShiftSuggestion.remainingKg.toLocaleString()} กก.)
-                              </span>
+                              แบ่งจอง 2 รอบวันนี้ทันที (
+                              {newBookingMoveAdvice.sameDaySplitLegs
+                                .map((l) => `${l.kg.toLocaleString()} กก.`)
+                                .join(' + ')}
+                              )
+                            </button>
+                          )}
+
+                        {/* Option 3: Move whole order to single future shift that fits completely */}
+                        {newBookingMoveAdvice.singleFitNextSlot &&
+                          (!newBookingMoveAdvice.canFulfillSameDaySingle ||
+                            newBookingMoveAdvice.singleFitNextSlot.shift.id !==
+                              newBookingMoveAdvice.sameDayOtherSlot?.shift.id) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSaleDay(
+                                  newBookingMoveAdvice.singleFitNextSlot!.shift.saleDayIndex
+                                );
+                                setResShiftCode(
+                                  newBookingMoveAdvice.singleFitNextSlot!.shift.shift
+                                );
+                              }}
+                              className="px-3 py-1.5 min-h-[36px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-brand-red text-brand-red dark:text-dark-primary font-label text-label-sm"
+                            >
+                              โยกทั้งก้อนไป {newBookingMoveAdvice.singleFitNextSlot.pickupLabel} (เหลือ{' '}
+                              {newBookingMoveAdvice.singleFitNextSlot.remainingKg.toLocaleString()} กก.)
+                            </button>
+                          )}
+
+                        {/* Option 4: Multi-shift split across today + tomorrow (when today combined isn't enough) */}
+                        {newBookingMoveAdvice.multiShiftSplitLegs.length > 1 &&
+                          (Number(resKg) || 0) > newBookingMoveAdvice.sameDayCombinedKg && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                addMultiShiftReservation({
+                                  customer: resCustomer.trim() || 'ลูกค้าใหม่',
+                                  product: resProduct,
+                                  price: effectiveResPriceValue,
+                                  paid: resPaid,
+                                  legs: newBookingMoveAdvice.multiShiftSplitLegs,
+                                  note: `แบ่งส่งข้ามรอบตามสต็อกจริง (${newBookingMoveAdvice.multiShiftSplitLegs.map((l) => `${l.pickupLabel} ${l.kg}`).join(' + ')} กก.)`,
+                                });
+                                setResCustomer('');
+                                setResKg('');
+                                setResPaid(false);
+                              }}
+                              className="px-3 py-1.5 min-h-[36px] rounded-sm bg-emerald-700 text-white font-label text-label-sm text-left"
+                            >
+                              แบ่งจองข้ามวันตามของจริง (
+                              {newBookingMoveAdvice.multiShiftSplitLegs
+                                .map((l) => `${l.pickupLabel} ${l.kg.toLocaleString()}`)
+                                .join(' + ')}
+                              )
                             </button>
                           )}
                       </div>
@@ -3610,8 +3747,152 @@ export const PreorderHub: React.FC = () => {
                         </div>
                       )}
 
+                      {movingResId === item.id && item.status !== 'ยกเลิก' && (() => {
+                        const resAdvice = buildShiftMoveRecommendation({
+                          slotsChronological: getChronologicalSlotsForProduct(item.product),
+                          currentShiftId: item.shiftId || '1-B',
+                          neededKg: item.kg,
+                          existingReservationKgInCurrentShift: item.kg,
+                        });
+                        return (
+                          <div className="rounded-md bg-warning-container/70 dark:bg-dark-surface-container border border-brand-red/50 p-3 flex flex-col gap-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <span className="font-label text-label-sm font-semibold block">
+                                  ตัวช่วยโยก / แบ่งรอบรับของ ({item.product} {item.kg.toLocaleString()} กก.)
+                                </span>
+                                <span className="font-body text-[12px] block">
+                                  {resAdvice.headline}
+                                </span>
+                                <span className="font-body text-[12px] opacity-85 block">
+                                  {resAdvice.detail}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setMovingResId(null)}
+                                className="px-2 py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-label text-[11px]"
+                              >
+                                ปิด
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              {resAdvice.canFulfillSameDaySingle && resAdvice.sameDayOtherSlot && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    moveOrSplitReservation(item.id, [
+                                      { shiftId: resAdvice.sameDayOtherSlot!.shift.id, kg: item.kg },
+                                    ]);
+                                    setMovingResId(null);
+                                  }}
+                                  className="px-2.5 py-1.5 min-h-[34px] rounded-sm bg-brand-red text-light-on-primary-container font-label text-[11px]"
+                                >
+                                  โยกทั้งก้อนไป {resAdvice.sameDayOtherSlot.pickupLabel} (เหลือ{' '}
+                                  {resAdvice.sameDayOtherSlot.remainingKg.toLocaleString()} กก.)
+                                </button>
+                              )}
+
+                              {resAdvice.sameDaySplitLegs &&
+                                resAdvice.sameDayCombinedKg >= item.kg && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      moveOrSplitReservation(item.id, resAdvice.sameDaySplitLegs!);
+                                      setMovingResId(null);
+                                    }}
+                                    className="px-2.5 py-1.5 min-h-[34px] rounded-sm bg-emerald-700 text-white font-label text-[11px]"
+                                  >
+                                    แบ่ง 2 รอบวันนี้ (
+                                    {resAdvice.sameDaySplitLegs
+                                      .map((l) => `${l.kg.toLocaleString()} กก.`)
+                                      .join(' + ')}
+                                    )
+                                  </button>
+                                )}
+
+                              {resAdvice.singleFitNextSlot && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    moveOrSplitReservation(item.id, [
+                                      {
+                                        shiftId: resAdvice.singleFitNextSlot!.shift.id,
+                                        kg: item.kg,
+                                      },
+                                    ]);
+                                    setMovingResId(null);
+                                  }}
+                                  className="px-2.5 py-1.5 min-h-[34px] rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-brand-red text-brand-red dark:text-dark-primary font-label text-[11px]"
+                                >
+                                  โยกทั้งก้อนไป {resAdvice.singleFitNextSlot.pickupLabel} (เหลือ{' '}
+                                  {resAdvice.singleFitNextSlot.remainingKg.toLocaleString()} กก.)
+                                </button>
+                              )}
+
+                              {resAdvice.multiShiftSplitLegs.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    moveOrSplitReservation(item.id, resAdvice.multiShiftSplitLegs);
+                                    setMovingResId(null);
+                                  }}
+                                  className="px-2.5 py-1.5 min-h-[34px] rounded-sm bg-emerald-700 text-white font-label text-[11px] text-left"
+                                >
+                                  แบ่งส่งอัตโนมัติ (
+                                  {resAdvice.multiShiftSplitLegs
+                                    .map((l) => `${l.pickupLabel} ${l.kg.toLocaleString()}`)
+                                    .join(' + ')}
+                                  )
+                                </button>
+                              )}
+                            </div>
+
+                            {resAdvice.openSlotsWithStock.length > 0 && (
+                              <div className="pt-1 border-t border-light-outline-variant/40 flex flex-wrap gap-1.5">
+                                <span className="font-label text-[11px] opacity-80 w-full">
+                                  หรือเลือกโยกทั้งก้อนไปรอบที่มีของเหลือ:
+                                </span>
+                                {resAdvice.openSlotsWithStock.slice(0, 6).map((slot) => (
+                                  <button
+                                    key={slot.shift.id}
+                                    type="button"
+                                    onClick={() => {
+                                      moveOrSplitReservation(item.id, [
+                                        { shiftId: slot.shift.id, kg: item.kg },
+                                      ]);
+                                      setMovingResId(null);
+                                    }}
+                                    className="px-2 py-1 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant font-label text-[11px]"
+                                  >
+                                    {slot.pickupLabel} (เหลือ {slot.remainingKg.toLocaleString()})
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {item.status !== 'ยกเลิก' && (
                         <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMovingResId((prev) => (prev === item.id ? null : item.id))
+                            }
+                            className={`px-3 py-1.5 min-h-[36px] rounded-sm font-label text-label-sm flex items-center gap-1 ${
+                              movingResId === item.id
+                                ? 'bg-brand-red text-light-on-primary-container'
+                                : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
+                            }`}
+                          >
+                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                              swap_horiz
+                            </span>
+                            <span>โยก/แบ่งรอบ</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -3704,7 +3985,19 @@ export const PreorderHub: React.FC = () => {
                       <span className="font-mono text-label-sm text-light-error dark:text-dark-error tabular-nums">
                         {def.label}: {def.signedRemainingKg.toLocaleString()} กก.
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSaleDay(def.dayIndex);
+                            setResFilter('saleday');
+                            setReserveMode('single');
+                            setPreorderTab('reserve');
+                          }}
+                          className="px-2.5 py-1 rounded-sm bg-light-tertiary-container text-light-on-tertiary-container font-label text-[11px]"
+                        >
+                          โยกยอดจองวันนั้น
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -4088,16 +4381,14 @@ export const PreorderHub: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => {
-                  showToast('กำลังเตรียมไฟล์ PDF');
-                  setTimeout(() => window.print(), 200);
-                }}
-                className="min-h-[40px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high flex items-center justify-center gap-2 font-label text-label-sm"
+                disabled={!activeDocsCustomer || isDownloadingDocsPdf}
+                onClick={() => void handleDownloadDocsCustomerPdf()}
+                className="min-h-[44px] px-3 rounded-md bg-brand-red text-light-on-primary-container flex items-center justify-center gap-2 font-label text-label-lg disabled:opacity-45"
               >
                 <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  picture_as_pdf
+                  {isDownloadingDocsPdf ? 'hourglass_top' : 'picture_as_pdf'}
                 </span>
-                <span>พิมพ์ / บันทึกเป็นไฟล์ PDF</span>
+                <span>{isDownloadingDocsPdf ? 'กำลังสร้างไฟล์ PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
               </button>
 
               {copiedTextPreview && (

@@ -9,6 +9,7 @@ import {
   normalizeProductBaseName,
   useAppStore,
 } from '../store/useAppStore';
+import { exportCustomerSummaryPdf } from '../utils/pdfExport';
 
 interface WeeklyProductRow {
   product: string;
@@ -34,6 +35,15 @@ interface DailyPickupRow {
   isBatch: boolean;
 }
 
+interface CustomerDirectoryCard {
+  name: string;
+  totalKg: number;
+  totalBaht: number;
+  pendingCount: number;
+  pickupCount: number;
+  productDigest: string;
+}
+
 export const CustomerConfirm: React.FC = () => {
   const {
     state,
@@ -47,19 +57,69 @@ export const CustomerConfirm: React.FC = () => {
   } = useAppStore();
   const [viewMode, setViewMode] = useState<'link' | 'line'>('link');
   const [copiedSummaryPreview, setCopiedSummaryPreview] = useState<string | null>(null);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
-  const customerList = useMemo(() => {
-    const names = new Set<string>();
-    state.reservations.forEach((r) => {
-      if (r.status !== 'ยกเลิก' && r.customer.trim()) {
-        names.add(r.customer.trim());
+  const customerDirectory: CustomerDirectoryCard[] = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        name: string;
+        totalKg: number;
+        totalBaht: number;
+        pendingCount: number;
+        pickupCount: number;
+        prodMap: Map<string, number>;
       }
+    >();
+
+    state.reservations.forEach((r) => {
+      if (r.status === 'ยกเลิก') return;
+      const name = r.customer.trim();
+      if (!name) return;
+      const existing = map.get(name) || {
+        name,
+        totalKg: 0,
+        totalBaht: 0,
+        pendingCount: 0,
+        pickupCount: 0,
+        prodMap: new Map<string, number>(),
+      };
+      existing.totalKg += r.kg;
+      existing.totalBaht += Math.round(r.kg * r.price);
+      if (r.status === 'จอง') existing.pendingCount += 1;
+      existing.pickupCount += 1;
+      existing.prodMap.set(r.product, (existing.prodMap.get(r.product) || 0) + r.kg);
+      map.set(name, existing);
     });
-    if (names.size === 0 && state.customerConfirmState.customerName.trim()) {
-      names.add(state.customerConfirmState.customerName.trim());
+
+    if (map.size === 0 && state.customerConfirmState.customerName.trim()) {
+      const legacyName = state.customerConfirmState.customerName.trim();
+      map.set(legacyName, {
+        name: legacyName,
+        totalKg: 0,
+        totalBaht: 0,
+        pendingCount: 0,
+        pickupCount: 0,
+        prodMap: new Map<string, number>(),
+      });
     }
-    return Array.from(names);
+
+    return Array.from(map.values()).map((c) => ({
+      name: c.name,
+      totalKg: c.totalKg,
+      totalBaht: c.totalBaht,
+      pendingCount: c.pendingCount,
+      pickupCount: c.pickupCount,
+      productDigest: Array.from(c.prodMap.entries())
+        .map(([p, kg]) => `${p} ${kg.toLocaleString()}`)
+        .join(' • '),
+    }));
   }, [state.reservations, state.customerConfirmState.customerName]);
+
+  const customerList = useMemo(
+    () => customerDirectory.map((c) => c.name),
+    [customerDirectory]
+  );
 
   const activeCustomer = customerList.includes(selectedConfirmCustomer)
     ? selectedConfirmCustomer
@@ -208,6 +268,29 @@ export const CustomerConfirm: React.FC = () => {
       : pendingIds.length === 0 && activeItems.length > 0
         ? 'ยืนยันครบแล้ว'
         : 'รอยืนยันจากลูกค้า';
+
+  const handleDownloadPdf = async () => {
+    if (!activeCustomer || isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    try {
+      await exportCustomerSummaryPdf({
+        customerName: activeCustomer,
+        weekRangeLabel,
+        weeklyProducts: weeklyProductSummary,
+        dailyRows: dailyPickupSchedule,
+        totalKg,
+        grandTotal,
+        hasShiftBUnpaid,
+        allPaid,
+        confirmedLabel,
+      });
+      showToast(`ดาวน์โหลดไฟล์ PDF ของ ${activeCustomer} เรียบร้อยแล้ว`);
+    } catch {
+      showToast('ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองอีกครั้ง');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
 
   const handleCopyLink = async () => {
     const url = `${window.location.origin}?confirm=${encodeURIComponent(activeCustomer)}`;
@@ -439,10 +522,10 @@ export const CustomerConfirm: React.FC = () => {
           </button>
           <div className="min-w-0">
             <h1 className="font-headline text-title-lg leading-tight text-light-on-primary truncate">
-              ใบสรุปยืนยันยอดลูกค้า
+              สรุปลูกค้า &amp; คอนเฟิร์มยอด
             </h1>
             <p className="font-label text-label-sm text-light-on-primary/90 truncate">
-              รวมทั้งสัปดาห์ + แยกรายวัน/เวลารับ • {activeCustomer || 'เลือกลูกค้า'}
+              รอบ {weekRangeLabel} • {customerDirectory.length} ลูกค้าที่ลงยอดแล้ว
             </p>
           </div>
         </div>
@@ -459,56 +542,122 @@ export const CustomerConfirm: React.FC = () => {
       </header>
 
       <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-3xl mx-auto w-full flex flex-col gap-gutter-md">
-        {/* Customer Picker + Copy Text & Link Bar */}
-        <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-wrap items-end justify-between gap-2">
-          <div className="flex-1 min-w-[180px] flex flex-col gap-1">
-            <label className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              ลูกค้าที่แสดง ({customerList.length} ราย)
-            </label>
-            <select
-              value={activeCustomer}
-              disabled={customerList.length === 0}
-              onChange={(e) => {
-                setSelectedConfirmCustomer(e.target.value);
-                setCopiedSummaryPreview(null);
-              }}
-              className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md disabled:opacity-60"
-            >
-              {customerList.length === 0 ? (
-                <option value="">ยังไม่มีลูกค้าในระบบ</option>
-              ) : (
-                customerList.map((name) => (
+        {/* Customer Directory Overview (All customers who have booked in this week) */}
+        <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-title text-title-md">
+                รายชื่อลูกค้าที่ลงยอดแล้ว ({customerDirectory.length} ราย)
+              </h2>
+              <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                แตะชื่อลูกค้าเพื่อดูทันทีว่าสัปดาห์นี้สั่งอะไร กี่ กก. และรับของวันไหนบ้าง
+              </p>
+            </div>
+            {customerList.length > 0 && (
+              <select
+                aria-label="เลือกลูกค้า"
+                value={activeCustomer}
+                onChange={(e) => {
+                  setSelectedConfirmCustomer(e.target.value);
+                  setCopiedSummaryPreview(null);
+                }}
+                className="min-h-[38px] px-2.5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-label-sm"
+              >
+                {customerList.map((name, idx) => (
                   <option key={name} value={name}>
-                    {name}
+                    {idx + 1}. {name}
                   </option>
-                ))
-              )}
-            </select>
+                ))}
+              </select>
+            )}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={!activeCustomer}
-              onClick={handleCopyLineText}
-              className="min-h-[42px] px-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
-            >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                content_copy
-              </span>
-              <span>คัดลอกข้อความส่ง LINE</span>
-            </button>
-            <button
-              type="button"
-              disabled={!activeCustomer}
-              onClick={handleCopyLink}
-              className="min-h-[42px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
-            >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                share
-              </span>
-              <span>คัดลอกลิงก์ลูกค้า</span>
-            </button>
-          </div>
+
+          {customerDirectory.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-0.5">
+              {customerDirectory.map((cust, idx) => {
+                const isSelected = cust.name === activeCustomer;
+                return (
+                  <button
+                    key={cust.name}
+                    type="button"
+                    onClick={() => {
+                      setSelectedConfirmCustomer(cust.name);
+                      setCopiedSummaryPreview(null);
+                    }}
+                    className={`text-left rounded-lg p-2.5 border transition-colors flex flex-col gap-1 ${
+                      isSelected
+                        ? 'border-2 border-brand-red bg-brand-red/5 dark:bg-brand-red/15'
+                        : 'border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container hover:border-brand-red/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-title text-label-lg truncate">
+                        {idx + 1}. {cust.name}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-label text-[10px] whitespace-nowrap shrink-0 ${
+                          cust.pendingCount > 0
+                            ? 'bg-warning-container text-on-warning-container'
+                            : 'bg-success-container text-on-success-container'
+                        }`}
+                      >
+                        {cust.pendingCount > 0 ? `รอยืนยัน ${cust.pendingCount}` : 'ยืนยันครบ'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums">
+                      <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                        {cust.productDigest || `${cust.pickupCount} รอบรับของ`}
+                      </span>
+                      <span className="font-semibold text-brand-red dark:text-dark-primary whitespace-nowrap shrink-0">
+                        {cust.totalKg.toLocaleString()} กก. • {cust.totalBaht.toLocaleString()} บ.
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant py-2">
+              ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้ — เมื่อจองในหน้าขายล่วงหน้า รายชื่อจะมาแสดงที่นี่อัตโนมัติ
+            </p>
+          )}
+        </section>
+
+        {/* Quick Export & Share Actions Bar */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={!activeCustomer || isDownloadingPdf}
+            onClick={() => void handleDownloadPdf()}
+            className="min-h-[42px] px-3.5 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              {isDownloadingPdf ? 'hourglass_top' : 'picture_as_pdf'}
+            </span>
+            <span>{isDownloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!activeCustomer}
+            onClick={handleCopyLineText}
+            className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              content_copy
+            </span>
+            <span>คัดลอกข้อความส่ง LINE</span>
+          </button>
+          <button
+            type="button"
+            disabled={!activeCustomer}
+            onClick={handleCopyLink}
+            className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              share
+            </span>
+            <span>คัดลอกลิงก์ลูกค้า</span>
+          </button>
         </div>
 
         {copiedSummaryPreview && (

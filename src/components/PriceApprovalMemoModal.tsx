@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ApprovalRequest, ApprovalStatus } from '../types';
 import { getLocalApprovalAttachment } from '../utils/aiDocumentClient';
+import { exportElementToPdf } from '../utils/pdfExport';
 import type { ApprovalDecisionInput } from '../store/useAppStore';
 
 interface PriceApprovalMemoModalProps {
@@ -43,6 +45,8 @@ export const PriceApprovalMemoModal: React.FC<PriceApprovalMemoModalProps> = ({
   const [approvalNote, setApprovalNote] = useState<string>(request.approvalNote || '');
   const [showDecisionEditor, setShowDecisionEditor] = useState(request.status === 'รออนุมัติ');
   const [copiedLine, setCopiedLine] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const printSheetRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setDecisionStatus(request.status === 'รออนุมัติ' ? 'อนุมัติแล้ว' : request.status);
@@ -86,6 +90,20 @@ export const PriceApprovalMemoModal: React.FC<PriceApprovalMemoModalProps> = ({
     request.marketSourceFlag === 'competitor' || request.marketSourceFlag === 'both';
 
   const evType = request.evidenceType || (request.attachmentName ? 'other' : 'none');
+
+  const handleDownloadPdf = async () => {
+    if (!printSheetRef.current || isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    try {
+      const fileBase = `${request.docNumber || 'SF-SPA'}-${request.customer || 'approval'}`;
+      await exportElementToPdf(printSheetRef.current, `${fileBase}.pdf`);
+      onCopySuccess?.('ดาวน์โหลดไฟล์ PDF เรียบร้อยแล้ว');
+    } catch {
+      onCopySuccess?.('ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองปุ่มพิมพ์แทน');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
 
   const handlePrintPdf = () => {
     document.body.classList.add('printing-approval-memo');
@@ -157,7 +175,7 @@ export const PriceApprovalMemoModal: React.FC<PriceApprovalMemoModalProps> = ({
 
   const emptyPadRows = Math.max(0, 3 - items.length);
 
-  return (
+  const modalContent = (
     <div
       id="approval-memo-backdrop"
       role="dialog"
@@ -192,11 +210,22 @@ export const PriceApprovalMemoModal: React.FC<PriceApprovalMemoModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handlePrintPdf}
-              className="min-h-[38px] px-3 rounded-md bg-[#C91E24] hover:bg-[#AF101A] text-white font-label text-label-sm flex items-center gap-1.5"
+              disabled={isDownloadingPdf}
+              onClick={() => void handleDownloadPdf()}
+              className="min-h-[38px] px-3 rounded-md bg-[#C91E24] hover:bg-[#AF101A] text-white font-label text-label-sm flex items-center gap-1.5 disabled:opacity-60"
             >
-              <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
-              <span>พิมพ์ / บันทึก PDF</span>
+              <span className="material-symbols-outlined text-[18px]">
+                {isDownloadingPdf ? 'hourglass_top' : 'download'}
+              </span>
+              <span>{isDownloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              className="min-h-[38px] px-3 rounded-md bg-white/15 hover:bg-white/25 text-white font-label text-label-sm flex items-center gap-1.5"
+            >
+              <span className="material-symbols-outlined text-[18px]">print</span>
+              <span>พิมพ์</span>
             </button>
             <button
               type="button"
@@ -293,9 +322,11 @@ export const PriceApprovalMemoModal: React.FC<PriceApprovalMemoModalProps> = ({
         )}
 
         {/* Official A4 Printable Document Sheet (SIAM FEED & FOOD S&F-SPA) */}
-        <div className="p-3 sm:p-5 bg-gray-100">
+        <div id="approval-memo-sheet-wrap" className="p-3 sm:p-5 bg-gray-100">
           <div
+            ref={printSheetRef}
             id="approval-memo-print-root"
+            style={{ backgroundColor: '#ffffff', color: '#111827', colorScheme: 'light' }}
             className="bg-white text-[#111827] max-w-[794px] mx-auto border border-gray-300 shadow-sm p-4 sm:p-6 font-body text-[12px] leading-[1.45]"
           >
             {/* Header Strip */}
@@ -662,4 +693,6 @@ export const PriceApprovalMemoModal: React.FC<PriceApprovalMemoModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

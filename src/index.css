@@ -202,14 +202,18 @@
     display: none !important;
   }
 
-  body.printing-approval-memo {
+  html,
+  html.dark,
+  body {
     background: #ffffff !important;
-    color: #111111 !important;
+    background-color: #ffffff !important;
+    color: #111827 !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
-  body.printing-approval-memo #root > div > header,
-  body.printing-approval-memo #root > div > main,
-  body.printing-approval-memo #root > div > nav {
+  body.printing-approval-memo #root {
     display: none !important;
   }
 
@@ -230,6 +234,12 @@
     box-shadow: none !important;
     background: #ffffff !important;
     padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body.printing-approval-memo #approval-memo-sheet-wrap {
+    padding: 0 !important;
+    background: #ffffff !important;
   }
 
   body.printing-approval-memo #approval-memo-print-root {
@@ -238,6 +248,8 @@
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
+    background: #ffffff !important;
+    color: #111827 !important;
   }
 
   @page {

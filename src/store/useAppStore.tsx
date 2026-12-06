@@ -717,6 +717,19 @@ interface AppContextValue {
     items: { product: string; kg: number; price: number }[];
     paid?: boolean;
   }) => void;
+  addMultiShiftReservation: (params: {
+    customer: string;
+    product: string;
+    price: number;
+    paid?: boolean;
+    legs: { shiftId: string; kg: number }[];
+    note?: string;
+  }) => void;
+  moveOrSplitReservation: (
+    reservationId: string,
+    legs: { shiftId: string; kg: number }[],
+    reasonLabel?: string
+  ) => boolean;
   updateReservationDetails: (id: string, kg: number, price: number) => void;
   toggleReservationPaid: (id: string) => void;
   computeWeeklyDistribution: (
@@ -2610,6 +2623,225 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`บันทึกการจอง ${newItems.length} รายการแล้ว`);
   };
 
+  const addMultiShiftReservation = ({
+    customer,
+    product,
+    price,
+    paid = false,
+    legs,
+    note,
+  }: {
+    customer: string;
+    product: string;
+    price: number;
+    paid?: boolean;
+    legs: { shiftId: string; kg: number }[];
+    note?: string;
+  }) => {
+    const cleanLegs = legs
+      .map((l) => ({ shiftId: l.shiftId, kg: Math.round(Number(l.kg) || 0) }))
+      .filter((l) => l.kg > 0 && !state.closedShifts?.[l.shiftId]);
+    if (cleanLegs.length === 0) {
+      showToast('ไม่มีรอบที่เปิดขายสำหรับบันทึกยอด');
+      return;
+    }
+
+    const nowTime = formatNowTime();
+    const cleanCustomer = customer.trim() || 'ลูกค้าใหม่';
+    const cleanPrice = Math.max(0, Math.round(price || 0));
+
+    const newItems: ReservationItem[] = cleanLegs.map((leg) => {
+      const shiftDef = SHIFTS_14.find((s) => s.id === leg.shiftId) || SHIFTS_14[0];
+      return {
+        id: makeDocId('res'),
+        customer: cleanCustomer,
+        shiftId: shiftDef.id,
+        shiftLabel: shiftDef.shortLabel,
+        shiftCode: shiftDef.shift,
+        product,
+        kg: leg.kg,
+        price: cleanPrice,
+        status: 'จอง',
+        paid,
+        paidAt: paid ? nowTime : undefined,
+        ...(note ? { changedNote: note.slice(0, 240) } : {}),
+        createdAt: nowTime,
+      };
+    });
+
+    const totalKg = newItems.reduce((s, i) => s + i.kg, 0);
+    const legSummary = newItems
+      .map((i) =>
+        `${formatCustomerPickupLabel(i.shiftId, i.shiftCode, i.shiftLabel, state.weekStartDate)} ${i.kg.toLocaleString()} กก.`
+      )
+      .join(' + ');
+
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `${cleanCustomer} แบ่งจอง ${product} รวม ${totalKg.toLocaleString()} กก. (${legSummary})`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: [...newItems, ...prev.reservations],
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      newItems.forEach((item) => {
+        batch.set(doc(db, resPath, item.id), {
+          ...buildReservationDocPayload(item, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+
+    showToast(`บันทึกแบ่งส่ง ${newItems.length} รอบ รวม ${totalKg.toLocaleString()} กก. แล้ว`);
+  };
+
+  const moveOrSplitReservation = (
+    reservationId: string,
+    legs: { shiftId: string; kg: number }[],
+    reasonLabel?: string
+  ): boolean => {
+    const target = state.reservations.find((r) => r.id === reservationId);
+    if (!target || target.status === 'ยกเลิก') return false;
+
+    const cleanLegs = legs
+      .map((l) => ({ shiftId: l.shiftId, kg: Math.round(Number(l.kg) || 0) }))
+      .filter((l) => l.kg > 0 && !state.closedShifts?.[l.shiftId]);
+
+    if (cleanLegs.length === 0) {
+      showToast('ไม่สามารถย้ายไปรอบที่ปิดวันหยุดได้');
+      return false;
+    }
+
+    const nowTime = formatNowTime();
+    const firstLeg = cleanLegs[0];
+    const firstShift = SHIFTS_14.find((s) => s.id === firstLeg.shiftId) || SHIFTS_14[0];
+    const oldPickup = formatCustomerPickupLabel(
+      target.shiftId,
+      target.shiftCode,
+      target.shiftLabel,
+      state.weekStartDate
+    );
+
+    const legDesc = cleanLegs
+      .map((l) => {
+        const sDef = SHIFTS_14.find((s) => s.id === l.shiftId);
+        const lbl = formatCustomerPickupLabel(
+          l.shiftId,
+          sDef?.shift || 'B',
+          sDef?.shortLabel || l.shiftId,
+          state.weekStartDate
+        );
+        return `${lbl} ${l.kg.toLocaleString()} กก.`;
+      })
+      .join(' + ');
+
+    const note =
+      reasonLabel ||
+      (cleanLegs.length === 1
+        ? `โยกรอบรับจาก ${oldPickup} → ${legDesc}`
+        : `แบ่งรับจาก ${oldPickup} (${target.kg.toLocaleString()} กก.) → ${legDesc}`);
+
+    const updatedPrimary: ReservationItem = {
+      ...target,
+      shiftId: firstShift.id,
+      shiftCode: firstShift.shift,
+      shiftLabel: firstShift.shortLabel,
+      kg: firstLeg.kg,
+      status: 'จอง',
+      changedNote: note.slice(0, 240),
+    };
+
+    const extraItems: ReservationItem[] = cleanLegs.slice(1).map((leg) => {
+      const sDef = SHIFTS_14.find((s) => s.id === leg.shiftId) || SHIFTS_14[0];
+      return {
+        id: makeDocId('res'),
+        customer: target.customer,
+        shiftId: sDef.id,
+        shiftLabel: sDef.shortLabel,
+        shiftCode: sDef.shift,
+        product: target.product,
+        kg: leg.kg,
+        price: target.price,
+        status: 'จอง',
+        paid: target.paid,
+        paidAt: target.paidAt,
+        changedNote: note.slice(0, 240),
+        createdAt: nowTime,
+      };
+    });
+
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `${target.customer} (${target.product}): ${note}`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: [
+        ...extraItems,
+        ...prev.reservations.map((r) => (r.id === reservationId ? updatedPrimary : r)),
+      ],
+      customerConfirmState:
+        prev.customerConfirmState.customerName === target.customer
+          ? {
+              ...prev.customerConfirmState,
+              hasUnreadChange: true,
+              changeMessage: note,
+            }
+          : prev.customerConfirmState,
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      batch.update(doc(db, resPath, updatedPrimary.id), {
+        shiftId: updatedPrimary.shiftId,
+        shiftCode: updatedPrimary.shiftCode,
+        shiftLabel: updatedPrimary.shiftLabel,
+        kg: updatedPrimary.kg,
+        status: updatedPrimary.status,
+        changedNote: updatedPrimary.changedNote || '',
+        updatedAt: serverTimestamp(),
+      });
+      extraItems.forEach((item) => {
+        batch.set(doc(db, resPath, item.id), {
+          ...buildReservationDocPayload(item, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+
+    showToast(
+      cleanLegs.length === 1
+        ? `โยกรอบรับของ ${target.customer} เรียบร้อยแล้ว`
+        : `แบ่งส่ง ${target.customer} เป็น ${cleanLegs.length} รอบเรียบร้อยแล้ว`
+    );
+    return true;
+  };
+
   const updateReservationDetails = (id: string, kg: number, price: number) => {
     const cleanKg = Math.max(1, Math.round(kg || 0));
     const cleanPrice = Math.max(0, Math.round(price || 0));
@@ -4227,6 +4459,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateSpecialPriceNote,
     addReservation,
     addMultiItemReservations,
+    addMultiShiftReservation,
+    moveOrSplitReservation,
     updateReservationDetails,
     toggleReservationPaid,
     computeWeeklyDistribution,
