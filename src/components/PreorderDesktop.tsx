@@ -110,7 +110,7 @@ export const PreorderDesktop: React.FC = () => {
               ตารางขายล่วงหน้า 14 กะ (มุมมองคอมพิวเตอร์)
             </h1>
             <p className="font-label text-label-sm text-light-on-primary/90 truncate">
-              รอบ {formatThaiWeekRange(state.weekStartDate)} • ผลิต กะ B (20:00–04:00) → ลูกค้ารับเช้า (06:00–15:40) • ผลิต กะ A (06:00–15:40) → ลูกค้ารับคืน (20:00–04:00)
+              รอบ {formatThaiWeekRange(state.weekStartDate)} • ผลิต กะ B (20:00–04:00) → ลูกค้ารับเช้า (06:00–15:40) • ผลิต กะ A (06:00–15:40) → ลูกค้ารับกลางวัน (06:00–15:40)
             </p>
           </div>
         </div>
@@ -473,7 +473,7 @@ export const PreorderDesktop: React.FC = () => {
                             'A',
                             dInfo.currAShift.shortLabel
                           )}{' '}
-                          (รับคืน 20:00–04:00)
+                          (รับกลางวัน 06:00–15:40)
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right">{dInfo.totalSourceKg.toLocaleString()}</td>

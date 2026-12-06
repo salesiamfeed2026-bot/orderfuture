@@ -190,7 +190,7 @@ export const CustomerConfirm: React.FC = () => {
       const shiftDef = SHIFTS_14.find((s) => s.id === r.shiftId);
       const saleDayIndex = shiftDef?.saleDayIndex ?? 1;
       const pickupDateLabel = formatSaleDayDate(state.weekStartDate, saleDayIndex);
-      const win = getCustomerPickupWindow(r.shiftCode);
+      const win = getCustomerPickupWindow(r.shiftCode, r.shiftLabel);
       const pickupWindowLabel = `${win.periodLabel} (${win.timeRange})`;
       const pickupFullLabel = formatCustomerPickupLabel(
         r.shiftId,
@@ -198,10 +198,11 @@ export const CustomerConfirm: React.FC = () => {
         r.shiftLabel,
         state.weekStartDate
       );
+      const isEveningWait = !!r.shiftLabel?.includes('รอรับค่ำ');
       return {
         id: r.id,
         saleDayIndex,
-        shiftOrder: r.shiftCode === 'B' ? 0 : 1,
+        shiftOrder: isEveningWait ? 2 : r.shiftCode === 'B' ? 0 : 1,
         pickupDateLabel,
         pickupWindowLabel,
         pickupFullLabel,

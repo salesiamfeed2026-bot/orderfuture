@@ -183,11 +183,21 @@ export function formatActualTodayThaiDate(): string {
   return `${DAYS_SHORT[now.getDay()]} ${now.getDate()} ${THAI_MONTHS_SHORT[now.getMonth()]}`;
 }
 
-export function getCustomerPickupWindow(shiftCode: ShiftCode): {
+export function getCustomerPickupWindow(
+  shiftCode: ShiftCode,
+  customShiftLabel?: string
+): {
   periodLabel: string;
   timeRange: string;
   shortLabel: string;
 } {
+  if (customShiftLabel && customShiftLabel.includes('รอรับค่ำ')) {
+    return {
+      periodLabel: 'รอรับรอบค่ำ',
+      timeRange: '20:00–04:00',
+      shortLabel: 'รอรับค่ำ (20:00–04:00)',
+    };
+  }
   if (shiftCode === 'B') {
     return {
       periodLabel: 'รับรอบเช้า',
@@ -196,9 +206,9 @@ export function getCustomerPickupWindow(shiftCode: ShiftCode): {
     };
   }
   return {
-    periodLabel: 'รับรอบคืน',
-    timeRange: '20:00–04:00',
-    shortLabel: 'รับคืน (20:00–04:00)',
+    periodLabel: 'รับรอบกลางวัน',
+    timeRange: '06:00–15:40',
+    shortLabel: 'รับกลางวัน (06:00–15:40)',
   };
 }
 
@@ -255,7 +265,7 @@ export function formatTeamShiftBadge(
   );
   const prodDate = formatThaiDateByOffset(weekStartDate, prodOffset);
   const saleDate = formatThaiDateByOffset(weekStartDate, saleOffset);
-  const pickup = getCustomerPickupWindow(code);
+  const pickup = getCustomerPickupWindow(code, fallbackLabel);
   const prodVerb = code === 'B' ? 'ผลิตคืน' : 'ผลิตเช้า';
   return `กะ ${code} (${prodVerb}${prodDate}) → ${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
 }
@@ -268,7 +278,7 @@ export function formatCustomerPickupLabel(
 ): string {
   const { saleOffset, code } = resolveShiftContext(shiftId, shiftCode, fallbackLabel);
   const saleDate = formatThaiDateByOffset(weekStartDate, saleOffset);
-  const pickup = getCustomerPickupWindow(code);
+  const pickup = getCustomerPickupWindow(code, fallbackLabel);
   return `${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
 }
 
@@ -730,6 +740,7 @@ interface AppContextValue {
     legs: { shiftId: string; kg: number }[],
     reasonLabel?: string
   ) => boolean;
+  rebalanceSaleDayToActiveShift: (dayIndex: number, targetShiftId: string) => number;
   updateReservationDetails: (id: string, kg: number, price: number) => void;
   toggleReservationPaid: (id: string) => void;
   computeWeeklyDistribution: (
@@ -2297,7 +2308,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let prevBDed = 0;
       let currADed = 0;
       if (!isSaleDayClosed && deductedKg > 0) {
-        if (normalized === 1 && state.deductionMode === 'shift' && !isPrevBClosed && !isCurrAClosed) {
+        if (prevBKg <= 0 && currAKg > 0) {
+          prevBDed = 0;
+          currADed = deductedKg;
+        } else if (currAKg <= 0 && prevBKg > 0) {
+          prevBDed = deductedKg;
+          currADed = 0;
+        } else if (
+          normalized === 1 &&
+          state.deductionMode === 'shift' &&
+          !isPrevBClosed &&
+          !isCurrAClosed
+        ) {
           prevBDed = state.channels.reduce(
             (s, ch) => s + (state.deductionsByShift.B?.[prod]?.[ch] || 0),
             0
@@ -2755,8 +2777,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? `โยกรอบรับจาก ${oldPickup} → ${legDesc}`
         : `แบ่งรับจาก ${oldPickup} (${target.kg.toLocaleString()} กก.) → ${legDesc}`);
 
+    const replacementPrimaryId = makeDocId('res');
     const updatedPrimary: ReservationItem = {
       ...target,
+      id: replacementPrimaryId,
       shiftId: firstShift.id,
       shiftCode: firstShift.shift,
       shiftLabel: firstShift.shortLabel,
@@ -2811,13 +2835,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const resPath = `workspaces/${workspaceId}/reservations`;
       const logPath = `workspaces/${workspaceId}/auditLogs`;
       const batch = writeBatch(db);
-      batch.update(doc(db, resPath, updatedPrimary.id), {
-        shiftId: updatedPrimary.shiftId,
-        shiftCode: updatedPrimary.shiftCode,
-        shiftLabel: updatedPrimary.shiftLabel,
-        kg: updatedPrimary.kg,
-        status: updatedPrimary.status,
-        changedNote: updatedPrimary.changedNote || '',
+      batch.delete(doc(db, resPath, reservationId));
+      batch.set(doc(db, resPath, updatedPrimary.id), {
+        ...buildReservationDocPayload(updatedPrimary, workspaceOwnerId),
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       extraItems.forEach((item) => {
@@ -2840,6 +2861,82 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : `แบ่งส่ง ${target.customer} เป็น ${cleanLegs.length} รอบเรียบร้อยแล้ว`
     );
     return true;
+  };
+
+  const rebalanceSaleDayToActiveShift = (dayIndex: number, targetShiftId: string): number => {
+    const info = getSaleDayInfo(dayIndex);
+    const targetShift = SHIFTS_14.find((s) => s.id === targetShiftId);
+    if (!targetShift || state.closedShifts?.[targetShift.id]) {
+      showToast('รอบปลายทางปิดวันหยุดอยู่');
+      return 0;
+    }
+    const otherShiftId =
+      targetShift.id === info.prevBShift.id ? info.currAShift.id : info.prevBShift.id;
+    const toMove = state.reservations.filter(
+      (r) =>
+        r.status !== 'ยกเลิก' &&
+        (r.shiftId === otherShiftId || (!r.shiftId && info.dayIndex === 1 && targetShift.id === info.currAShift.id))
+    );
+    if (toMove.length === 0) return 0;
+
+    const nowTime = formatNowTime();
+    const targetPickup = formatCustomerPickupLabel(
+      targetShift.id,
+      targetShift.shift,
+      targetShift.shortLabel,
+      state.weekStartDate
+    );
+
+    const replacements = new Map<string, ReservationItem>();
+    toMove.forEach((orig) => {
+      const preservedWait = orig.shiftLabel?.includes('รอรับค่ำ') ? ' • รอรับค่ำ (20:00–04:00)' : '';
+      const nextLabel = `${targetShift.shortLabel}${preservedWait}`.slice(0, 60);
+      replacements.set(orig.id, {
+        ...orig,
+        id: makeDocId('res'),
+        shiftId: targetShift.id,
+        shiftCode: targetShift.shift,
+        shiftLabel: nextLabel,
+        changedNote: `ตัดจากสต็อก ${targetPickup} (วันเดียวกัน)`.slice(0, 240),
+      });
+    });
+
+    const movedKg = toMove.reduce((s, r) => s + r.kg, 0);
+    const logEntry = {
+      id: makeDocId('log'),
+      time: nowTime,
+      message: `ปรับยอดจองวัน${DAYS_FULL[info.dayIndex]} ${toMove.length} รายการ (${movedKg.toLocaleString()} กก.) มาตัดจาก ${targetShift.shortLabel}`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      reservations: prev.reservations.map((r) => replacements.get(r.id) || r),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const resPath = `workspaces/${workspaceId}/reservations`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      toMove.forEach((orig) => {
+        const rep = replacements.get(orig.id);
+        if (!rep) return;
+        batch.delete(doc(db, resPath, orig.id));
+        batch.set(doc(db, resPath, rep.id), {
+          ...buildReservationDocPayload(rep, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      batch.set(doc(db, logPath, logEntry.id), {
+        ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+        createdAt: serverTimestamp(),
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+    }
+
+    showToast(`ย้าย ${toMove.length} รายการ (${movedKg.toLocaleString()} กก.) มาตัดสต็อก ${targetShift.shortLabel} แล้ว`);
+    return toMove.length;
   };
 
   const updateReservationDetails = (id: string, kg: number, price: number) => {
@@ -3397,7 +3494,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const dIdx = typeof it.dayIndex === 'number' ? ((it.dayIndex % 7) + 7) % 7 : 1;
         const sCode: ShiftCode = it.shiftCode === 'A' ? 'A' : 'B';
         const info = getSaleDayInfo(dIdx);
-        const shiftDef = sCode === 'B' ? info.prevBShift : info.currAShift;
+        let shiftDef = sCode === 'B' ? info.prevBShift : info.currAShift;
+        const chosenStock = sCode === 'B' ? info.prevBShiftStock : info.currAShiftStock;
+        const altShift = sCode === 'B' ? info.currAShift : info.prevBShift;
+        const altStock = sCode === 'B' ? info.currAShiftStock : info.prevBShiftStock;
+        if (
+          (state.closedShifts?.[shiftDef.id] || chosenStock.totalSourceKg <= 0) &&
+          !state.closedShifts?.[altShift.id] &&
+          altStock.totalSourceKg > 0
+        ) {
+          shiftDef = altShift;
+        }
         if (state.closedShifts?.[shiftDef.id]) {
           showToast(`ไม่สามารถลงยอดได้ เพราะ ${shiftDef.shortLabel} ปิดวันหยุดอยู่`);
           return false;
@@ -4461,6 +4568,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addMultiItemReservations,
     addMultiShiftReservation,
     moveOrSplitReservation,
+    rebalanceSaleDayToActiveShift,
     updateReservationDetails,
     toggleReservationPaid,
     computeWeeklyDistribution,

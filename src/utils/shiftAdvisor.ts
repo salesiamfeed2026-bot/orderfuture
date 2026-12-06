@@ -149,7 +149,7 @@ export function buildShiftMoveRecommendation(params: {
   if (curSlot?.isClosed) {
     headline = `${curSlot.pickupLabel} โรงงานหยุดผลิต (ไม่มีของรอบนี้)`;
     if (canFulfillSameDaySingle && sameDayOtherSlot) {
-      detail = `แนะนำ: โยกไปรับ ${sameDayOtherSlot.pickupLabel} วันเดียวกันทั้งหมด (เหลือ ${otherAvail.toLocaleString()} กก. พอรับครบในรอบเดียว)`;
+      detail = `แนะนำ: ใช้ของจาก ${sameDayOtherSlot.pickupLabel} วันเดียวกันทั้งหมดได้เลย (เหลือ ${otherAvail.toLocaleString()} กก. พอรับครบ)`;
     } else if (singleFitNextSlot) {
       detail = `แนะนำ: โยกไปรับ ${singleFitNextSlot.pickupLabel} (เหลือ ${singleFitNextSlot.remainingKg.toLocaleString()} กก. พอรับครบในรอบเดียว)`;
     } else if (multiShiftSplitLegs.length > 0) {
@@ -157,12 +157,15 @@ export function buildShiftMoveRecommendation(params: {
     } else {
       detail = 'ยังไม่มีรอบเปิดอื่นที่มีสต็อกคงเหลือ กรุณาเติมยอดผลิตหรือเปิดกะ';
     }
+  } else if (effectiveCurAvail <= 0 && canFulfillSameDaySingle && sameDayOtherSlot) {
+    headline = `รอบนี้ไม่ได้ผลิต/ไม่มีสต็อกเหลือ • วันเดียวกันมีของใน ${sameDayOtherSlot.pickupLabel} เหลือ ${otherAvail.toLocaleString()} กก.`;
+    detail = `ของขายวันนี้อยู่ในกะ ${sameDayOtherSlot.shift.shift} — กดสลับไปตัดสต็อกรอบวันเดียวกันได้เลย (พอรับครบ ${targetKg.toLocaleString()} กก.)`;
   } else if (canFulfillSameDaySingle && sameDayOtherSlot) {
     headline = `รอบนี้เหลือ ${effectiveCurAvail.toLocaleString()} กก. (ขาด ${(targetKg - effectiveCurAvail).toLocaleString()} กก.) • รอบอื่นวันเดียวกันเหลือ ${otherAvail.toLocaleString()} กก.`;
     detail =
       effectiveCurAvail > 0
-        ? `โยกทั้งก้อนไป ${sameDayOtherSlot.pickupLabel} ได้เลย (พอในรอบเดียว) หรือแบ่งส่ง 2 รอบในวันเดียวกัน (${effectiveCurAvail.toLocaleString()} + ${(targetKg - effectiveCurAvail).toLocaleString()} กก.)`
-        : `แนะนำ: โยกไปรับ ${sameDayOtherSlot.pickupLabel} วันเดียวกันได้เลย (เหลือ ${otherAvail.toLocaleString()} กก.)`;
+        ? `ใช้สต็อกจาก ${sameDayOtherSlot.pickupLabel} ได้เลย (พอในรอบเดียว) หรือแบ่งส่ง 2 รอบในวันเดียวกัน (${effectiveCurAvail.toLocaleString()} + ${(targetKg - effectiveCurAvail).toLocaleString()} กก.)`
+        : `แนะนำ: ใช้ของจาก ${sameDayOtherSlot.pickupLabel} วันเดียวกันได้เลย (เหลือ ${otherAvail.toLocaleString()} กก.)`;
   } else if (sameDaySplitLegs && sameDayCombinedKg >= targetKg) {
     headline = `รอบนี้เหลือ ${effectiveCurAvail.toLocaleString()} กก. + อีกรอบในวันเดียวกันเหลือ ${otherAvail.toLocaleString()} กก. (รวม ${sameDayCombinedKg.toLocaleString()} กก.)`;
     detail = `แนะนำ: แบ่งส่ง 2 รอบในวันเดียวกัน (${sameDaySplitLegs.map((l) => `${l.kg.toLocaleString()} กก.`).join(' + ')}) จะได้ครบในวันเดียวโดยไม่ต้องรอรอบวันถัดไป`;

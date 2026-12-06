@@ -290,7 +290,7 @@ export const HomeView: React.FC = () => {
                   'A',
                   daySummary.currAShift.shortLabel
                 )}{' '}
-                (รับคืน 20:00–04:00)
+                (รับกลางวัน 06:00–15:40 / รอรับค่ำได้)
               </p>
             </div>
             <button
@@ -564,10 +564,10 @@ export const HomeView: React.FC = () => {
               <strong className="text-light-on-surface dark:text-dark-on-surface">
                 2. กะ A (ผลิตเช้าวันขาย 06:00–15:40):
               </strong>{' '}
-              ลูกค้ารับ <strong className="text-light-on-surface dark:text-dark-on-surface">รอบคืน 20:00–04:00 น.</strong> (วันเดียวกัน)
+              ลูกค้ารับ <strong className="text-light-on-surface dark:text-dark-on-surface">รอบกลางวัน 06:00–15:40 น.</strong> (หรือเลือกรอรับรอบค่ำได้)
             </p>
             <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
-              รอบสัปดาห์นี้: เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (รับเช้า {formatSaleDayDate(state.weekStartDate, 1)}) → ผลิตสุดท้าย กะ A เช้า {formatSaleDayDate(state.weekStartDate, 6)} (รับคืน {formatSaleDayDate(state.weekStartDate, 6)})
+              รอบสัปดาห์นี้: เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (รับเช้า {formatSaleDayDate(state.weekStartDate, 1)}) → ผลิตสุดท้าย กะ A เช้า {formatSaleDayDate(state.weekStartDate, 6)} (รับกลางวัน {formatSaleDayDate(state.weekStartDate, 6)})
             </p>
           </div>
         </section>
