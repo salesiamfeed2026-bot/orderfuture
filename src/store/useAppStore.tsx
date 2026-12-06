@@ -60,39 +60,36 @@ export const THAI_MONTHS_SHORT = [
   'ธ.ค.',
 ] as const;
 
-// Ordered chronologically starting Sunday (อาทิตย์–เสาร์), with each day pairing Shift B (คืนก่อนหน้า) → Shift A (เช้าวันขาย)
+// Ordered chronologically Sunday -> Saturday (อา.–ส.), each day pairing Shift A (เช้า 06:00-15:40) -> Shift B (ค่ำ 20:00-04:00)
 export const SALE_DAY_ORDER = [0, 1, 2, 3, 4, 5, 6] as const;
 
-export const SHIFTS_14: ShiftDefinition[] = SALE_DAY_ORDER.flatMap((saleDayIndex) => {
-  const prevDayIndex = (saleDayIndex + 6) % 7;
-  const saleDayName = DAYS_FULL[saleDayIndex];
-  const prevDayName = DAYS_FULL[prevDayIndex];
-  const prevDayShort = DAYS_SHORT[prevDayIndex];
-  const currDayShort = DAYS_SHORT[saleDayIndex];
+export const SHIFTS_14: ShiftDefinition[] = SALE_DAY_ORDER.flatMap((dayIndex) => {
+  const dayName = DAYS_FULL[dayIndex];
+  const dayShort = DAYS_SHORT[dayIndex];
   return [
     {
-      id: `${prevDayIndex}-B`,
-      dayIndex: prevDayIndex,
-      dayName: prevDayName,
-      dayShort: prevDayShort,
-      shift: 'B' as ShiftCode,
-      timeRange: '20:00-04:00',
-      label: `${prevDayName} — กะ B (20:00-04:00)`,
-      shortLabel: `กะ B ${prevDayShort}`,
-      saleDayIndex,
-      saleDayName,
-    },
-    {
-      id: `${saleDayIndex}-A`,
-      dayIndex: saleDayIndex,
-      dayName: saleDayName,
-      dayShort: currDayShort,
+      id: `${dayIndex}-A`,
+      dayIndex,
+      dayName,
+      dayShort,
       shift: 'A' as ShiftCode,
       timeRange: '06:00-15:40',
-      label: `${saleDayName} — กะ A (06:00-15:40)`,
-      shortLabel: `กะ A ${currDayShort}`,
-      saleDayIndex,
-      saleDayName,
+      label: `${dayName} — กะ A (06:00-15:40)`,
+      shortLabel: `กะ A ${dayShort}`,
+      saleDayIndex: dayIndex,
+      saleDayName: dayName,
+    },
+    {
+      id: `${dayIndex}-B`,
+      dayIndex,
+      dayName,
+      dayShort,
+      shift: 'B' as ShiftCode,
+      timeRange: '20:00-04:00',
+      label: `${dayName} — กะ B (20:00-04:00)`,
+      shortLabel: `กะ B ${dayShort}`,
+      saleDayIndex: dayIndex,
+      saleDayName: dayName,
     },
   ];
 });
@@ -191,24 +188,17 @@ export function getCustomerPickupWindow(
   timeRange: string;
   shortLabel: string;
 } {
-  if (customShiftLabel && customShiftLabel.includes('รอรับค่ำ')) {
+  if (shiftCode === 'B' || (customShiftLabel && customShiftLabel.includes('รอรับค่ำ'))) {
     return {
-      periodLabel: 'รอรับรอบค่ำ',
+      periodLabel: 'รับรอบค่ำ',
       timeRange: '20:00–04:00',
-      shortLabel: 'รอรับค่ำ (20:00–04:00)',
-    };
-  }
-  if (shiftCode === 'B') {
-    return {
-      periodLabel: 'รับรอบเช้า',
-      timeRange: '06:00–15:40',
-      shortLabel: 'รับเช้า (06:00–15:40)',
+      shortLabel: 'รับค่ำ (20:00–04:00)',
     };
   }
   return {
-    periodLabel: 'รับรอบกลางวัน',
+    periodLabel: 'รับรอบเช้า',
     timeRange: '06:00–15:40',
-    shortLabel: 'รับกลางวัน (06:00–15:40)',
+    shortLabel: 'รับเช้า (06:00–15:40)',
   };
 }
 
@@ -219,12 +209,11 @@ function resolveShiftContext(
 ): { prodOffset: number; saleOffset: number; saleDayIndex: number; code: ShiftCode } {
   const matched = shiftId ? SHIFTS_14.find((s) => s.id === shiftId) : undefined;
   if (matched) {
-    const saleOffset = getSaleDayOffset(matched.saleDayIndex);
-    const prodOffset = matched.shift === 'B' ? saleOffset - 1 : saleOffset;
+    const dayOffset = getSaleDayOffset(matched.dayIndex);
     return {
-      prodOffset,
-      saleOffset,
-      saleDayIndex: matched.saleDayIndex,
+      prodOffset: dayOffset,
+      saleOffset: dayOffset,
+      saleDayIndex: matched.dayIndex,
       code: matched.shift,
     };
   }
@@ -235,11 +224,9 @@ function resolveShiftContext(
         ? 'A'
         : 'B';
   const matchedDayIdx = DAYS_SHORT.findIndex((short) => fallbackLabel.includes(short));
-  const prodDayIndex = matchedDayIdx >= 0 ? matchedDayIdx : code === 'B' ? 0 : 1;
-  const saleDayIndex = code === 'B' ? (prodDayIndex + 1) % 7 : prodDayIndex;
-  const saleOffset = getSaleDayOffset(saleDayIndex);
-  const prodOffset = code === 'B' ? saleOffset - 1 : saleOffset;
-  return { prodOffset, saleOffset, saleDayIndex, code };
+  const dayIndex = matchedDayIdx >= 0 ? matchedDayIdx : 1;
+  const dayOffset = getSaleDayOffset(dayIndex);
+  return { prodOffset: dayOffset, saleOffset: dayOffset, saleDayIndex: dayIndex, code };
 }
 
 export function formatShiftProdDate(
@@ -266,8 +253,8 @@ export function formatTeamShiftBadge(
   const prodDate = formatThaiDateByOffset(weekStartDate, prodOffset);
   const saleDate = formatThaiDateByOffset(weekStartDate, saleOffset);
   const pickup = getCustomerPickupWindow(code, fallbackLabel);
-  const prodVerb = code === 'B' ? 'ผลิตคืน' : 'ผลิตเช้า';
-  return `กะ ${code} (${prodVerb}${prodDate}) → ${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
+  const prodVerb = code === 'B' ? 'ผลิตค่ำ' : 'ผลิตเช้า';
+  return `กะ ${code} (${prodVerb} ${prodDate}) → ${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
 }
 
 export function formatCustomerPickupLabel(
@@ -378,14 +365,20 @@ export function getSaleDayShiftIds(dayIndex: number) {
     prevDayIndex,
     prevBShiftId: `${prevDayIndex}-B`,
     currAShiftId: `${normalized}-A`,
+    currBShiftId: `${normalized}-B`,
   };
 }
 
 export interface SaleDayRow {
   product: string;
   sourceKg: number;
+  prevBSourceKg: number;
+  prevBReservedKg: number;
+  carryoverFromPrevNightKg: number;
+  currASourceKg: number;
   deductedKg: number;
   reservedKg: number;
+  currAReservedKg: number;
   reservedBaht: number;
   announcedPrice: number;
   remainingKg: number;
@@ -395,6 +388,10 @@ export interface SaleDayRow {
 export interface ShiftProductStockRow {
   product: string;
   sourceKg: number;
+  prevBSourceKg?: number;
+  prevBReservedKg?: number;
+  carryoverFromPrevNightKg?: number;
+  currASourceKg?: number;
   deductedShareKg: number;
   reservedKg: number;
   signedRemainingKg: number;
@@ -406,6 +403,8 @@ export interface ShiftStockSummary {
   isClosed: boolean;
   rows: ShiftProductStockRow[];
   totalSourceKg: number;
+  totalCarryoverKg?: number;
+  totalCurrASourceKg?: number;
   totalDeductedShareKg: number;
   totalReservedKg: number;
   totalSignedRemainingKg: number;
@@ -417,11 +416,15 @@ export interface SaleDayInfo {
   prevDayIndex: number;
   prevBShift: ShiftDefinition;
   currAShift: ShiftDefinition;
+  currBShift: ShiftDefinition;
   isPrevBClosed: boolean;
   isCurrAClosed: boolean;
+  isCurrBClosed: boolean;
   isSaleDayClosed: boolean;
   prevBShiftStock: ShiftStockSummary;
   currAShiftStock: ShiftStockSummary;
+  morningPoolStock: ShiftStockSummary;
+  tonightBShiftStock: ShiftStockSummary;
   rows: SaleDayRow[];
   totalSourceKg: number;
   totalDeductedKg: number;
@@ -2278,11 +2281,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const getSaleDayInfo = (dayIndex: number): SaleDayInfo => {
-    const { dayIndex: normalized, prevDayIndex, prevBShiftId, currAShiftId } = getSaleDayShiftIds(dayIndex);
-    const prevBShift = SHIFTS_14.find((s) => s.id === prevBShiftId) || SHIFTS_14[0];
-    const currAShift = SHIFTS_14.find((s) => s.id === currAShiftId) || SHIFTS_14[1];
+    const {
+      dayIndex: normalized,
+      prevDayIndex,
+      prevBShiftId,
+      currAShiftId,
+      currBShiftId,
+    } = getSaleDayShiftIds(dayIndex);
+    const prevBShift = SHIFTS_14.find((s) => s.id === prevBShiftId) || SHIFTS_14[1];
+    const currAShift = SHIFTS_14.find((s) => s.id === currAShiftId) || SHIFTS_14[2];
+    const currBShift = SHIFTS_14.find((s) => s.id === currBShiftId) || SHIFTS_14[3];
     const isPrevBClosed = !!state.closedShifts?.[prevBShiftId];
     const isCurrAClosed = !!state.closedShifts?.[currAShiftId];
+    const isCurrBClosed = !!state.closedShifts?.[currBShiftId];
     const isSaleDayClosed = isPrevBClosed && isCurrAClosed;
     const dayDeducts =
       state.deductionsByDay?.[normalized] || (normalized === 1 ? state.deductions : {}) || {};
@@ -2292,57 +2303,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         r.status !== 'ยกเลิก' &&
         (r.shiftId === prevBShiftId || r.shiftId === currAShiftId || (!r.shiftId && normalized === 1))
     );
+    const activeTonightBReservations = state.reservations.filter(
+      (r) => r.status !== 'ยกเลิก' && r.shiftId === currBShiftId
+    );
 
     const prevBRows: ShiftProductStockRow[] = [];
     const currARows: ShiftProductStockRow[] = [];
+    const morningPoolRows: ShiftProductStockRow[] = [];
+    const tonightBRows: ShiftProductStockRow[] = [];
 
     const rows: SaleDayRow[] = state.products.map((prod) => {
       const prevBKg = isPrevBClosed ? 0 : state.shiftProduction[prevBShiftId]?.[prod] || 0;
       const currAKg = isCurrAClosed ? 0 : state.shiftProduction[currAShiftId]?.[prod] || 0;
+      const currBKg = isCurrBClosed ? 0 : state.shiftProduction[currBShiftId]?.[prod] || 0;
       const sourceKg = prevBKg + currAKg;
       const prodChannels = dayDeducts[prod] || {};
       const deductedKg = isSaleDayClosed
         ? 0
         : state.channels.reduce((s, ch) => s + (prodChannels[ch] || 0), 0);
-
-      let prevBDed = 0;
-      let currADed = 0;
-      if (!isSaleDayClosed && deductedKg > 0) {
-        if (prevBKg <= 0 && currAKg > 0) {
-          prevBDed = 0;
-          currADed = deductedKg;
-        } else if (currAKg <= 0 && prevBKg > 0) {
-          prevBDed = deductedKg;
-          currADed = 0;
-        } else if (
-          normalized === 1 &&
-          state.deductionMode === 'shift' &&
-          !isPrevBClosed &&
-          !isCurrAClosed
-        ) {
-          prevBDed = state.channels.reduce(
-            (s, ch) => s + (state.deductionsByShift.B?.[prod]?.[ch] || 0),
-            0
-          );
-          currADed = Math.max(0, deductedKg - prevBDed);
-        } else if (isPrevBClosed && !isCurrAClosed) {
-          prevBDed = 0;
-          currADed = deductedKg;
-        } else if (!isPrevBClosed && isCurrAClosed) {
-          prevBDed = deductedKg;
-          currADed = 0;
-        } else {
-          const wB = Math.max(0, prevBKg);
-          const wA = Math.max(0, currAKg);
-          if (wB + wA > 0) {
-            prevBDed = Math.round((deductedKg * wB) / (wB + wA));
-            currADed = deductedKg - prevBDed;
-          } else {
-            prevBDed = Math.round(deductedKg / 2);
-            currADed = deductedKg - prevBDed;
-          }
-        }
-      }
 
       const baseProd = normalizeProductBaseName(prod);
       const matchingRes = activeDayReservations.filter(
@@ -2355,24 +2333,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .filter((r) => r.shiftId === currAShiftId || (!r.shiftId && r.shiftCode !== 'B'))
         .reduce((s, r) => s + r.kg, 0);
 
-      const prevBSigned = prevBKg - prevBDed - prevBReservedKg;
-      const currASigned = currAKg - currADed - currAReservedKg;
+      const matchingTonightBRes = activeTonightBReservations.filter(
+        (r) => normalizeProductBaseName(r.product) === baseProd
+      );
+      const tonightBReservedKg = matchingTonightBRes.reduce((s, r) => s + r.kg, 0);
+      const tonightBSigned = currBKg - tonightBReservedKg;
+
+      // Carryover from previous night's กะ B (after any night pickups on that night) + this morning's กะ A
+      const carryoverFromPrevNightKg = prevBKg - prevBReservedKg;
+      const combinedMorningPoolKg = carryoverFromPrevNightKg + currAKg;
+      const morningPoolSigned = combinedMorningPoolKg - deductedKg - currAReservedKg;
+
+      const prevBSigned = carryoverFromPrevNightKg;
 
       prevBRows.push({
         product: prod,
         sourceKg: prevBKg,
-        deductedShareKg: prevBDed,
+        deductedShareKg: 0,
         reservedKg: prevBReservedKg,
         signedRemainingKg: prevBSigned,
         remainingKg: Math.max(0, prevBSigned),
       });
       currARows.push({
         product: prod,
-        sourceKg: currAKg,
-        deductedShareKg: currADed,
+        sourceKg: combinedMorningPoolKg,
+        prevBSourceKg: prevBKg,
+        prevBReservedKg,
+        carryoverFromPrevNightKg,
+        currASourceKg: currAKg,
+        deductedShareKg: deductedKg,
         reservedKg: currAReservedKg,
-        signedRemainingKg: currASigned,
-        remainingKg: Math.max(0, currASigned),
+        signedRemainingKg: morningPoolSigned,
+        remainingKg: Math.max(0, morningPoolSigned),
+      });
+      morningPoolRows.push({
+        product: prod,
+        sourceKg: combinedMorningPoolKg,
+        prevBSourceKg: prevBKg,
+        prevBReservedKg,
+        carryoverFromPrevNightKg,
+        currASourceKg: currAKg,
+        deductedShareKg: deductedKg,
+        reservedKg: currAReservedKg,
+        signedRemainingKg: morningPoolSigned,
+        remainingKg: Math.max(0, morningPoolSigned),
+      });
+      tonightBRows.push({
+        product: prod,
+        sourceKg: currBKg,
+        deductedShareKg: 0,
+        reservedKg: tonightBReservedKg,
+        signedRemainingKg: tonightBSigned,
+        remainingKg: Math.max(0, tonightBSigned),
       });
 
       const reservedKg = matchingRes.reduce((s, r) => s + r.kg, 0);
@@ -2381,8 +2393,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return {
         product: prod,
         sourceKg,
+        prevBSourceKg: prevBKg,
+        prevBReservedKg,
+        carryoverFromPrevNightKg,
+        currASourceKg: currAKg,
         deductedKg,
         reservedKg,
+        currAReservedKg,
         reservedBaht,
         announcedPrice: state.announcedPrices[prod] || state.announcedPrices[baseProd] || 60,
         remainingKg: Math.max(0, signedRemainingKg),
@@ -2396,6 +2413,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sRows: ShiftProductStockRow[]
     ): ShiftStockSummary => {
       const totalSrc = sRows.reduce((s, r) => s + r.sourceKg, 0);
+      const totalCarry = sRows.reduce((s, r) => s + (r.carryoverFromPrevNightKg || 0), 0);
+      const totalCurrA = sRows.reduce((s, r) => s + (r.currASourceKg || 0), 0);
       const totalDed = sRows.reduce((s, r) => s + r.deductedShareKg, 0);
       const totalRes = sRows.reduce((s, r) => s + r.reservedKg, 0);
       const totalSigned = totalSrc - totalDed - totalRes;
@@ -2404,6 +2423,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isClosed,
         rows: sRows,
         totalSourceKg: totalSrc,
+        totalCarryoverKg: totalCarry,
+        totalCurrASourceKg: totalCurrA,
         totalDeductedShareKg: totalDed,
         totalReservedKg: totalRes,
         totalSignedRemainingKg: totalSigned,
@@ -2412,7 +2433,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const prevBShiftStock = buildShiftStockSummary(prevBShift, isPrevBClosed, prevBRows);
-    const currAShiftStock = buildShiftStockSummary(currAShift, isCurrAClosed, currARows);
+    const currAShiftStock = buildShiftStockSummary(currAShift, isSaleDayClosed, currARows);
+    const morningPoolStock = buildShiftStockSummary(currAShift, isSaleDayClosed, morningPoolRows);
+    const tonightBShiftStock = buildShiftStockSummary(currBShift, isCurrBClosed, tonightBRows);
 
     const totalSourceKg = rows.reduce((s, r) => s + r.sourceKg, 0);
     const totalDeductedKg = rows.reduce((s, r) => s + r.deductedKg, 0);
@@ -2431,11 +2454,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prevDayIndex,
       prevBShift,
       currAShift,
+      currBShift,
       isPrevBClosed,
       isCurrAClosed,
+      isCurrBClosed,
       isSaleDayClosed,
       prevBShiftStock,
       currAShiftStock,
+      morningPoolStock,
+      tonightBShiftStock,
       rows,
       totalSourceKg,
       totalDeductedKg,
@@ -2446,7 +2473,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paidReservedBaht,
       unpaidReservedBaht,
       reservationsCount: activeDayReservations.length,
-      hasDeficit: rows.some((r) => r.signedRemainingKg < 0),
+      hasDeficit:
+        rows.some((r) => r.signedRemainingKg < 0) ||
+        tonightBRows.some((r) => r.signedRemainingKg < 0),
     };
   };
 
@@ -3058,41 +3087,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const prodKg =
         state.shiftProduction[s.id]?.[product] ?? state.shiftProduction[s.id]?.[baseProd] ?? 0;
 
-      // Subtract proportional channel deduction for this shift's Sale Day so capacity allocation
-      // never pushes orders onto shifts already consumed by channel deductions (causing negative stock)
-      const { prevBShiftId, currAShiftId } = getSaleDayShiftIds(s.saleDayIndex);
-      const dayDeducts =
-        state.deductionsByDay?.[s.saleDayIndex] ||
-        (s.saleDayIndex === 1 ? state.deductions : {}) ||
-        {};
-      const prodChannels = dayDeducts[product] || dayDeducts[baseProd] || {};
-      const dayDedKg = state.channels.reduce((sum, ch) => sum + (prodChannels[ch] || 0), 0);
-
-      const bOpen = !state.closedShifts?.[prevBShiftId];
-      const aOpen = !state.closedShifts?.[currAShiftId];
-      const bProd = bOpen
-        ? state.shiftProduction[prevBShiftId]?.[product] ??
-          state.shiftProduction[prevBShiftId]?.[baseProd] ??
-          0
-        : 0;
-      const aProd = aOpen
-        ? state.shiftProduction[currAShiftId]?.[product] ??
-          state.shiftProduction[currAShiftId]?.[baseProd] ??
-          0
-        : 0;
-      const saleDayProdTotal = bProd + aProd;
-
-      let shiftDedShare = 0;
-      if (dayDedKg > 0) {
-        if (saleDayProdTotal > 0) {
-          shiftDedShare = Math.round((dayDedKg * prodKg) / saleDayProdTotal);
-        } else if (bOpen && aOpen) {
-          shiftDedShare = Math.round(dayDedKg / 2);
-        } else {
-          shiftDedShare = dayDedKg;
-        }
-      }
-
       const alreadyReserved = state.reservations
         .filter(
           (r) =>
@@ -3102,7 +3096,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         )
         .reduce((acc, r) => acc + r.kg, 0);
 
-      const avail = Math.max(0, prodKg - shiftDedShare - alreadyReserved);
+      let avail = 0;
+      if (s.shift === 'B') {
+        const nextDayIdx = (s.dayIndex + 1) % 7;
+        const nextDeducts =
+          state.deductionsByDay?.[nextDayIdx] || (nextDayIdx === 1 ? state.deductions : {}) || {};
+        const nextDedKg = state.channels.reduce(
+          (sum, ch) => sum + ((nextDeducts[product] || nextDeducts[baseProd] || {})[ch] || 0),
+          0
+        );
+        const nextAClosed = !!state.closedShifts?.[`${nextDayIdx}-A`];
+        const nextAKg = nextAClosed
+          ? 0
+          : state.shiftProduction[`${nextDayIdx}-A`]?.[product] ??
+            state.shiftProduction[`${nextDayIdx}-A`]?.[baseProd] ??
+            0;
+        const dedShortOnA = Math.max(0, nextDedKg - nextAKg);
+        avail = Math.max(0, prodKg - dedShortOnA - alreadyReserved);
+      } else {
+        const dayDeducts =
+          state.deductionsByDay?.[s.dayIndex] || (s.dayIndex === 1 ? state.deductions : {}) || {};
+        const dayDedKg = state.channels.reduce(
+          (sum, ch) => sum + ((dayDeducts[product] || dayDeducts[baseProd] || {})[ch] || 0),
+          0
+        );
+        avail = Math.max(0, prodKg - dayDedKg - alreadyReserved);
+      }
+
       availablePerShift[s.id] = avail;
       totalAvail += avail;
     });
@@ -3492,20 +3512,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (target.orderType === 'daily') {
       for (const it of target.items) {
         const dIdx = typeof it.dayIndex === 'number' ? ((it.dayIndex % 7) + 7) % 7 : 1;
-        const sCode: ShiftCode = it.shiftCode === 'A' ? 'A' : 'B';
+        const sCode: ShiftCode = it.shiftCode === 'B' ? 'B' : 'A';
         const info = getSaleDayInfo(dIdx);
-        let shiftDef = sCode === 'B' ? info.prevBShift : info.currAShift;
-        const chosenStock = sCode === 'B' ? info.prevBShiftStock : info.currAShiftStock;
-        const altShift = sCode === 'B' ? info.currAShift : info.prevBShift;
-        const altStock = sCode === 'B' ? info.currAShiftStock : info.prevBShiftStock;
+        let shiftDef = sCode === 'B' ? info.currBShift : info.currAShift;
+        const chosenStock = sCode === 'B' ? info.tonightBShiftStock : info.morningPoolStock;
+        const altShift = sCode === 'B' ? info.currAShift : info.currBShift;
+        const altStock = sCode === 'B' ? info.morningPoolStock : info.tonightBShiftStock;
         if (
-          (state.closedShifts?.[shiftDef.id] || chosenStock.totalSourceKg <= 0) &&
-          !state.closedShifts?.[altShift.id] &&
-          altStock.totalSourceKg > 0
+          (chosenStock.isClosed || chosenStock.totalRemainingKg <= 0) &&
+          !altStock.isClosed &&
+          altStock.totalRemainingKg > 0
         ) {
           shiftDef = altShift;
         }
-        if (state.closedShifts?.[shiftDef.id]) {
+        const finalClosed =
+          shiftDef.shift === 'B' ? info.isCurrBClosed : info.isSaleDayClosed;
+        if (finalClosed) {
           showToast(`ไม่สามารถลงยอดได้ เพราะ ${shiftDef.shortLabel} ปิดวันหยุดอยู่`);
           return false;
         }
@@ -4301,34 +4323,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let hasShiftB = false;
         let minOffset = 7;
 
-        // Aggregate requested kg per (dayIndex, baseProduct) to accurately detect combined shortages
-        const reqByDayProd: Record<string, { dayIdx: number; prod: string; kg: number }> = {};
+        const reqBySlotProd: Record<string, { dayIdx: number; shiftCode: ShiftCode; prod: string; kg: number }> = {};
 
         order.items.forEach((it) => {
           const dIdx = typeof it.dayIndex === 'number' ? ((it.dayIndex % 7) + 7) % 7 : 1;
-          const sCode: ShiftCode = it.shiftCode === 'A' ? 'A' : 'B';
+          const sCode: ShiftCode = it.shiftCode === 'B' ? 'B' : 'A';
           daySet.add(dIdx);
           if (sCode === 'B') hasShiftB = true;
           const offset = (dIdx - todayIdx + 7) % 7;
           if (offset < minOffset) minOffset = offset;
 
           const info = saleDayInfoMap[dIdx];
-          const targetShiftId = sCode === 'B' ? info.prevBShift.id : info.currAShift.id;
-          if (state.closedShifts?.[targetShiftId]) {
+          const isSlotClosed = sCode === 'B' ? info.isCurrBClosed : info.isSaleDayClosed;
+          if (isSlotClosed) {
             hasClosedShiftTarget = true;
           }
           const baseProd = normalizeProductBaseName(it.product);
-          const key = `${dIdx}__${baseProd}`;
-          if (!reqByDayProd[key]) {
-            reqByDayProd[key] = { dayIdx: dIdx, prod: baseProd, kg: 0 };
+          const key = `${dIdx}__${sCode}__${baseProd}`;
+          if (!reqBySlotProd[key]) {
+            reqBySlotProd[key] = { dayIdx: dIdx, shiftCode: sCode, prod: baseProd, kg: 0 };
           }
-          reqByDayProd[key].kg += Number(it.kg) || 0;
+          reqBySlotProd[key].kg += Number(it.kg) || 0;
         });
 
         score += (7 - minOffset) * 25;
         if (hasShiftB) {
           score += 60;
-          reasons.push('มีรอบ กะ B (ชำระก่อน 16:00)');
+          reasons.push('มีรอบค่ำ (20:00–04:00)');
         }
         const dayLabels = Array.from(daySet)
           .sort((a, b) => a - b)
@@ -4336,9 +4357,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .join(', ');
         reasons.push(`ย่อยรายวัน (ล็อกวัน ${dayLabels})`);
 
-        Object.values(reqByDayProd).forEach((entry) => {
+        Object.values(reqBySlotProd).forEach((entry) => {
           const info = saleDayInfoMap[entry.dayIdx];
-          const row = info.rows.find((r) => normalizeProductBaseName(r.product) === entry.prod);
+          const slotStock =
+            entry.shiftCode === 'B' ? info.tonightBShiftStock : info.morningPoolStock;
+          const row = slotStock.rows.find(
+            (r) => normalizeProductBaseName(r.product) === entry.prod
+          );
           const avail = row ? row.remainingKg : 0;
           if (entry.kg > avail) {
             shortKg += entry.kg - avail;

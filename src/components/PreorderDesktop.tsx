@@ -57,33 +57,32 @@ export const PreorderDesktop: React.FC = () => {
     [getSaleDayInfo]
   );
 
-  // Collect exact negative stock alerts across shifts and sale days
+  // Collect exact negative stock alerts across morning pools and tonight B shifts
   const negativeAlerts = useMemo(() => {
     const items: string[] = [];
-    SHIFTS_14.forEach((sh) => {
-      if (state.closedShifts?.[sh.id]) return;
-      const rowMap = state.shiftProduction[sh.id] || {};
-      const rowSum = state.products.reduce((s, p) => s + (rowMap[p] || 0), 0);
-      const rowReserved = reservedByShift[sh.id] || 0;
-      const rem = rowSum - rowReserved;
-      if (rem < 0) {
-        const prodDate = formatShiftProdDate(state.weekStartDate, sh.id, sh.shift, sh.shortLabel);
-        const pickupLabel = formatCustomerPickupLabel(sh.id, sh.shift, sh.shortLabel, state.weekStartDate);
-        items.push(`กะ ${sh.shift} ${prodDate} (${pickupLabel}): ${rem.toLocaleString()} กก.`);
+    saleDaysSummary.forEach((dInfo) => {
+      const dateStr = formatSaleDayDate(state.weekStartDate, dInfo.dayIndex);
+      if (!dInfo.isSaleDayClosed) {
+        dInfo.morningPoolStock.rows.forEach((r) => {
+          if (r.signedRemainingKg < 0) {
+            items.push(
+              `รอบเช้า ${dateStr} 06:00–15:40 (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`
+            );
+          }
+        });
+      }
+      if (!dInfo.isCurrBClosed) {
+        dInfo.tonightBShiftStock.rows.forEach((r) => {
+          if (r.signedRemainingKg < 0) {
+            items.push(
+              `รอบค่ำคืน ${dateStr} 20:00–04:00 (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`
+            );
+          }
+        });
       }
     });
-    saleDaysSummary.forEach((dInfo) => {
-      if (dInfo.isSaleDayClosed) return;
-      dInfo.rows.forEach((r) => {
-        if (r.signedRemainingKg < 0) {
-          items.push(
-            `วันขาย ${formatSaleDayDate(state.weekStartDate, dInfo.dayIndex)} (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`
-          );
-        }
-      });
-    });
     return items;
-  }, [state.closedShifts, state.shiftProduction, state.products, state.weekStartDate, reservedByShift, saleDaysSummary]);
+  }, [state.weekStartDate, saleDaysSummary]);
 
   const weeklyBookedBaht = useMemo(
     () => saleDaysSummary.reduce((s, d) => s + d.totalReservedBaht, 0),
@@ -110,7 +109,7 @@ export const PreorderDesktop: React.FC = () => {
               ตารางขายล่วงหน้า 14 กะ (มุมมองคอมพิวเตอร์)
             </h1>
             <p className="font-label text-label-sm text-light-on-primary/90 truncate">
-              รอบ {formatThaiWeekRange(state.weekStartDate)} • ผลิต กะ B (20:00–04:00) → ลูกค้ารับเช้า (06:00–15:40) • ผลิต กะ A (06:00–15:40) → ลูกค้ารับกลางวัน (06:00–15:40)
+              รอบ {formatThaiWeekRange(state.weekStartDate)} • กะ A เช้า (06:00–15:40) รวมของเหลือจาก กะ B คืนก่อน • กะ B ค่ำ (20:00–04:00) เหลือยกไปรวมเช้าวันถัดไป
             </p>
           </div>
         </div>
@@ -147,7 +146,7 @@ export const PreorderDesktop: React.FC = () => {
               ขายล่วงหน้ารอบ {formatThaiWeekRange(state.weekStartDate)}
             </span>
             <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              เริ่มผลิตคืน {formatThaiDayDate(state.weekStartDate, 0)} (กะ B) → ผลิตสุดท้ายเช้า {formatSaleDayDate(state.weekStartDate, 6)} (กะ A)
+              อาทิตย์ กะ A หยุด → เริ่ม กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} + กะ A เช้า{formatSaleDayDate(state.weekStartDate, 1)} → จบเสาร์ {formatSaleDayDate(state.weekStartDate, 6)}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -251,10 +250,10 @@ export const PreorderDesktop: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-headline-md">
-                ตารางกรอกยอดผลิต 14 กะ (เรียง กะ B คืนก่อนหน้า → กะ A เช้าวันขาย)
+                ตารางกรอกยอดผลิต 14 กะ (เรียง อาทิตย์ → เสาร์ • กะ A เช้า → กะ B ค่ำ)
               </h2>
               <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                แต่ละวันขายเริ่มจาก กะ B ของคืนก่อนหน้า + กะ A เช้าวันนั้น (เช่น อาทิตย์ กะ B + จันทร์ กะ A = ขายวันจันทร์)
+                แต่ละวันประกอบด้วย กะ A เช้า (06:00–15:40 รวมยอดเหลือจาก กะ B คืนก่อนหน้า) และ กะ B ค่ำ (20:00–04:00 ส่วนที่เหลือยกไปรวมเช้าวันถัดไป)
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -309,11 +308,12 @@ export const PreorderDesktop: React.FC = () => {
                   );
                   const saleDate = formatSaleDayDate(state.weekStartDate, shift.saleDayIndex);
                   const pickup = getCustomerPickupWindow(shift.shift);
+                  const isDayStart = shift.shift === 'A';
                   return (
                     <tr
                       key={shift.id}
                       className={`${
-                        isShiftB ? 'border-t-2 border-light-outline-variant dark:border-dark-outline-variant' : ''
+                        isDayStart ? 'border-t-2 border-light-outline-variant dark:border-dark-outline-variant' : ''
                       } ${
                         isClosed
                           ? 'bg-light-error-container/25 opacity-65'
@@ -459,21 +459,21 @@ export const PreorderDesktop: React.FC = () => {
                           )}
                         </div>
                         <div className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                          กะ B คืน
+                          รอบเช้า 06:00–15:40: กะ B คืน
                           {formatShiftProdDate(
                             state.weekStartDate,
                             dInfo.prevBShift.id,
                             'B',
                             dInfo.prevBShift.shortLabel
                           )}{' '}
-                          (รับเช้า 06:00–15:40) + กะ A เช้า
+                          เหลือ + กะ A เช้า
                           {formatShiftProdDate(
                             state.weekStartDate,
                             dInfo.currAShift.id,
                             'A',
                             dInfo.currAShift.shortLabel
                           )}{' '}
-                          (รับกลางวัน 06:00–15:40)
+                          • รอบค่ำคืนนี้ (กะ B): จอง {dInfo.tonightBShiftStock.totalReservedKg.toLocaleString()} / เหลือ {dInfo.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()} กก.
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right">{dInfo.totalSourceKg.toLocaleString()}</td>

@@ -276,21 +276,22 @@ export const HomeView: React.FC = () => {
                 สรุปยอดขายทั้งวัน — วันขาย {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)}
               </h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ผลิต: กะ B คืน
+                รอบเช้า (06:00–15:40): กะ B คืน
                 {formatShiftProdDate(
                   state.weekStartDate,
                   daySummary.prevBShift.id,
                   'B',
                   daySummary.prevBShift.shortLabel
                 )}{' '}
-                (รับเช้า 06:00–15:40) + กะ A เช้า
+                เหลือ + กะ A เช้า
                 {formatShiftProdDate(
                   state.weekStartDate,
                   daySummary.currAShift.id,
                   'A',
                   daySummary.currAShift.shortLabel
                 )}{' '}
-                (รับกลางวัน 06:00–15:40 / รอรับค่ำได้)
+                • รอบค่ำคืนนี้ (20:00–04:00): กะ B คืนนี้ (เหลือ{' '}
+                {daySummary.tonightBShiftStock.totalRemainingKg.toLocaleString()} กก.)
               </p>
             </div>
             <button
@@ -350,10 +351,10 @@ export const HomeView: React.FC = () => {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 tabular-nums">
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
               <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ผลิตได้รวม (B+A)
+                กองรวมรอบเช้า (Bคืนก่อน+Aเช้า)
               </span>
               <span className="font-mono text-title-md">
-                {daySummary.totalSourceKg.toLocaleString()} กก.
+                {daySummary.morningPoolStock.totalSourceKg.toLocaleString()} กก.
               </span>
             </div>
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
@@ -556,18 +557,18 @@ export const HomeView: React.FC = () => {
           <div className="grid grid-cols-1 gap-gutter-xs font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
             <p>
               <strong className="text-light-on-surface dark:text-dark-on-surface">
-                1. กะ B (ผลิตคืนก่อนหน้า 20:00–04:00):
+                1. รอบเช้า (06:00–15:40 น. • กะ A):
               </strong>{' '}
-              ลูกค้ารับ <strong className="text-light-on-surface dark:text-dark-on-surface">รอบเช้า 06:00–15:40 น.</strong> (ชำระก่อน 16:00 น.)
+              ตัดจากกองรวมของ <strong className="text-light-on-surface dark:text-dark-on-surface">กะ B คืนก่อนหน้า (ส่วนที่เหลือ) + กะ A เช้าวันนี้</strong> (ชำระก่อน 16:00 น. วันก่อนรับ)
             </p>
             <p>
               <strong className="text-light-on-surface dark:text-dark-on-surface">
-                2. กะ A (ผลิตเช้าวันขาย 06:00–15:40):
+                2. รอบค่ำคืนนี้ (20:00–04:00 น. • กะ B):
               </strong>{' '}
-              ลูกค้ารับ <strong className="text-light-on-surface dark:text-dark-on-surface">รอบกลางวัน 06:00–15:40 น.</strong> (หรือเลือกรอรับรอบค่ำได้)
+              ลูกค้ามารับคิว 20:00–04:00 น. จากยอดผลิต กะ B คืนนั้น (ส่วนที่เหลือยกไปรวมรอบเช้าวันถัดไป)
             </p>
             <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
-              รอบสัปดาห์นี้: เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (รับเช้า {formatSaleDayDate(state.weekStartDate, 1)}) → ผลิตสุดท้าย กะ A เช้า {formatSaleDayDate(state.weekStartDate, 6)} (รับกลางวัน {formatSaleDayDate(state.weekStartDate, 6)})
+              รอบสัปดาห์นี้: อาทิตย์ กะ A หยุด → เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (20:00–04:00) + กะ A เช้า{formatSaleDayDate(state.weekStartDate, 1)} (06:00–15:40) → จบเสาร์ กะ A เช้า{formatSaleDayDate(state.weekStartDate, 6)}
             </p>
           </div>
         </section>

@@ -202,7 +202,7 @@ export const CustomerConfirm: React.FC = () => {
       return {
         id: r.id,
         saleDayIndex,
-        shiftOrder: isEveningWait ? 2 : r.shiftCode === 'B' ? 0 : 1,
+        shiftOrder: isEveningWait ? 2 : r.shiftCode === 'A' ? 0 : 1,
         pickupDateLabel,
         pickupWindowLabel,
         pickupFullLabel,
@@ -247,7 +247,9 @@ export const CustomerConfirm: React.FC = () => {
     (isLegacyCustomer && state.customerConfirmState.changeMessage) ||
     `มี ${pendingIds.length} รายการรอยืนยันยอดจากลูกค้า`;
 
-  const hasShiftBUnpaid = activeItems.some((r) => r.shiftCode === 'B' && !r.paid);
+  const hasShiftBUnpaid = activeItems.some(
+    (r) => r.shiftCode === 'A' && !r.shiftLabel?.includes('รอรับค่ำ') && !r.paid
+  );
   const allPaid = activeItems.length > 0 && activeItems.every((r) => !!r.paid);
   const weekRangeLabel = formatThaiWeekRange(state.weekStartDate);
 
