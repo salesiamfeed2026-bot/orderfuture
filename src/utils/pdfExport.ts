@@ -9,15 +9,7 @@ function sanitizeFileName(name: string): string {
     .slice(0, 80);
 }
 
-/**
- * Capture a light-mode HTML element cleanly (even when the app is in Dark Mode)
- * and save as a crisp multi-page A4 PDF file.
- */
-export async function exportElementToPdf(
-  element: HTMLElement,
-  fileName: string,
-  options?: { orientation?: 'portrait' | 'landscape' }
-): Promise<void> {
+async function waitForFonts(): Promise<void> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
       await document.fonts.ready;
@@ -25,8 +17,10 @@ export async function exportElementToPdf(
       // Proceed if fonts promise rejects
     }
   }
+}
 
-  const canvas = await html2canvas(element, {
+async function renderLightCanvas(element: HTMLElement): Promise<HTMLCanvasElement> {
+  return html2canvas(element, {
     scale: 2,
     useCORS: true,
     backgroundColor: '#ffffff',
@@ -43,6 +37,18 @@ export async function exportElementToPdf(
       clonedEl.style.boxShadow = 'none';
     },
   });
+}
+
+/**
+ * Capture a single HTML element cleanly and save as A4 PDF (used by PriceApprovalMemoModal).
+ */
+export async function exportElementToPdf(
+  element: HTMLElement,
+  fileName: string,
+  options?: { orientation?: 'portrait' | 'landscape' }
+): Promise<void> {
+  await waitForFonts();
+  const canvas = await renderLightCanvas(element);
 
   const pdf = new jsPDF({
     orientation: options?.orientation || 'portrait',
@@ -105,6 +111,90 @@ export async function exportElementToPdf(
   pdf.save(finalName);
 }
 
+/**
+ * Pack discrete HTML blocks onto A4 pages cleanly WITHOUT ever slicing a table or row in half.
+ * Any block that does not fit in the remaining height of the current page starts cleanly on the next page.
+ */
+async function exportBlocksToPdf(
+  blocks: HTMLElement[],
+  fileName: string,
+  options?: {
+    orientation?: 'portrait' | 'landscape';
+    marginMm?: number;
+    gapMm?: number;
+    forcePageBreakBeforeBlock?: (index: number) => boolean;
+  }
+): Promise<void> {
+  await waitForFonts();
+
+  const pdf = new jsPDF({
+    orientation: options?.orientation || 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const pageWidthMm = pdf.internal.pageSize.getWidth();
+  const pageHeightMm = pdf.internal.pageSize.getHeight();
+  const marginMm = options?.marginMm ?? 10;
+  const footerReserveMm = 7;
+  const gapMm = options?.gapMm ?? 4.5;
+  const contentWidthMm = pageWidthMm - marginMm * 2;
+  const maxBottomMm = pageHeightMm - marginMm - footerReserveMm;
+  const usablePageHeightMm = maxBottomMm - marginMm;
+
+  let cursorY = marginMm;
+  let hasContentOnCurrentPage = false;
+
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
+    const canvas = await renderLightCanvas(block);
+    const naturalHeightMm = (canvas.height / canvas.width) * contentWidthMm;
+
+    const forceBreak = options?.forcePageBreakBeforeBlock?.(i) ?? false;
+    if (hasContentOnCurrentPage && (forceBreak || cursorY + naturalHeightMm > maxBottomMm)) {
+      pdf.addPage();
+      cursorY = marginMm;
+      hasContentOnCurrentPage = false;
+    }
+
+    let drawWidthMm = contentWidthMm;
+    let drawHeightMm = naturalHeightMm;
+    let drawX = marginMm;
+
+    // If a single block somehow exceeds 1 page height, scale down cleanly instead of slicing rows
+    if (drawHeightMm > usablePageHeightMm) {
+      const ratio = usablePageHeightMm / drawHeightMm;
+      drawHeightMm = usablePageHeightMm;
+      drawWidthMm = contentWidthMm * ratio;
+      drawX = marginMm + (contentWidthMm - drawWidthMm) / 2;
+    }
+
+    const imgData = canvas.toDataURL('image/jpeg', 0.96);
+    pdf.addImage(imgData, 'JPEG', drawX, cursorY, drawWidthMm, drawHeightMm);
+    cursorY += drawHeightMm + gapMm;
+    hasContentOnCurrentPage = true;
+  }
+
+  // Add subtle ASCII page numbers at the bottom right of every page (always crisp, zero font garbling)
+  const totalPages = pdf.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    pdf.setPage(p);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.setTextColor(148, 163, 184);
+    pdf.text('SIAM FEED & FOOD', marginMm, pageHeightMm - 5);
+    pdf.text(`Page ${p} / ${totalPages}`, pageWidthMm - marginMm, pageHeightMm - 5, {
+      align: 'right',
+    });
+  }
+
+  const finalName = sanitizeFileName(fileName).endsWith('.pdf')
+    ? sanitizeFileName(fileName)
+    : `${sanitizeFileName(fileName)}.pdf`;
+  pdf.save(finalName);
+}
+
 export interface CustomerSummaryPdfProductRow {
   product: string;
   totalKg: number;
@@ -134,8 +224,33 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function createOffscreenHost(widthPx: number): HTMLDivElement {
+  const host = document.createElement('div');
+  host.style.position = 'fixed';
+  host.style.left = '-12000px';
+  host.style.top = '0';
+  host.style.width = `${widthPx}px`;
+  host.style.background = '#ffffff';
+  host.style.color = '#0f172a';
+  host.style.fontFamily = '"Noto Sans Thai", "Prompt", sans-serif';
+  host.style.boxSizing = 'border-box';
+  host.style.zIndex = '-1';
+  return host;
+}
+
+function createBlockEl(html: string, widthPx: number): HTMLElement {
+  const el = document.createElement('div');
+  el.style.width = `${widthPx}px`;
+  el.style.background = '#ffffff';
+  el.style.color = '#0f172a';
+  el.style.fontFamily = '"Noto Sans Thai", "Prompt", sans-serif';
+  el.style.boxSizing = 'border-box';
+  el.innerHTML = html;
+  return el;
+}
+
 /**
- * Build a crisp light-theme A4 summary sheet for a customer and download as a real .pdf file.
+ * Build a crisp, page-break-safe light-theme A4 summary sheet for a customer and download as .pdf.
  */
 export async function exportCustomerSummaryPdf(params: {
   customerName: string;
@@ -160,148 +275,182 @@ export async function exportCustomerSummaryPdf(params: {
     confirmedLabel,
   } = params;
 
-  const container = document.createElement('div');
-  container.style.position = 'fixed';
-  container.style.left = '-10000px';
-  container.style.top = '0';
-  container.style.width = '794px';
-  container.style.background = '#ffffff';
-  container.style.color = '#111827';
-  container.style.fontFamily = '"Noto Sans Thai", "Prompt", sans-serif';
-  container.style.padding = '24px';
-  container.style.boxSizing = 'border-box';
-  container.style.zIndex = '-1';
+  const widthPx = 794;
+  const host = createOffscreenHost(widthPx);
+  const blocks: HTMLElement[] = [];
 
   const productRowsHtml =
     weeklyProducts.length > 0
       ? weeklyProducts
-          .map((p) => {
+          .map((p, idx) => {
             const priceLabel =
               p.prices.length === 1
                 ? `${p.prices[0]} บ./กก.`
                 : `${Math.min(...p.prices)}–${Math.max(...p.prices)} บ./กก.`;
             return `
-              <tr>
-                <td style="border:1px solid #d1d5db;padding:7px 10px;font-weight:600;">${escapeHtml(p.product)}</td>
-                <td style="border:1px solid #d1d5db;padding:7px 10px;text-align:center;">${escapeHtml(priceLabel)}</td>
-                <td style="border:1px solid #d1d5db;padding:7px 10px;text-align:right;font-weight:600;">${p.totalKg.toLocaleString()} กก.</td>
-                <td style="border:1px solid #d1d5db;padding:7px 10px;text-align:right;font-weight:700;color:#b91c1c;">${p.totalBaht.toLocaleString()} บ.</td>
+              <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
+                <td style="border:1px solid #cbd5e1;padding:8px 12px;font-weight:700;color:#0f172a;">${escapeHtml(p.product)}</td>
+                <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:center;color:#475569;">${escapeHtml(priceLabel)}</td>
+                <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:right;font-weight:600;color:#0f172a;">${p.totalKg.toLocaleString()} กก.</td>
+                <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:right;font-weight:700;color:#b91c1c;">${p.totalBaht.toLocaleString()} บ.</td>
               </tr>
             `;
           })
           .join('')
-      : `<tr><td colspan="4" style="border:1px solid #d1d5db;padding:10px;text-align:center;color:#6b7280;">ยังไม่มีรายการจอง</td></tr>`;
+      : `<tr><td colspan="4" style="border:1px solid #cbd5e1;padding:12px;text-align:center;color:#64748b;">ยังไม่มีรายการจอง</td></tr>`;
 
-  const dailyRowsHtml =
-    dailyRows.length > 0
-      ? dailyRows
-          .map((r, idx) => {
-            const wc = typeof r.saleDayIndex === 'number' ? getWeekdayColor(r.saleDayIndex) : null;
-            const dateStyle = wc
-              ? `border:1px solid #d1d5db;padding:6px 8px;font-weight:700;background:${wc.pdfBgHex};color:${wc.pdfTextHex};`
-              : `border:1px solid #d1d5db;padding:6px 8px;font-weight:600;`;
-            const originHtml = r.originNote
-              ? `<div style="font-size:10px;color:#047857;margin-top:2px;font-weight:500;">${escapeHtml(r.originNote)}</div>`
-              : '';
-            return `
-              <tr style="background:${idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
-                <td style="border:1px solid #d1d5db;padding:6px 8px;">${idx + 1}</td>
-                <td style="${dateStyle}">${escapeHtml(r.pickupDateLabel)}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;">${escapeHtml(r.pickupWindowLabel)}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;font-weight:600;">${escapeHtml(r.product)}${originHtml}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${r.kg.toLocaleString()}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${r.price}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:600;">${r.total.toLocaleString()}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:center;font-size:11px;">${escapeHtml(r.status)} • ${r.paid ? 'ชำระแล้ว' : 'รอชำระ'}</td>
-              </tr>
-            `;
-          })
-          .join('')
-      : `<tr><td colspan="8" style="border:1px solid #d1d5db;padding:10px;text-align:center;color:#6b7280;">ยังไม่มีกำหนดการรับสินค้า</td></tr>`;
-
-  const noticeHtml = hasShiftBUnpaid
-    ? `<div style="margin-top:14px;background:#fef3c7;border:1px solid #f59e0b;color:#78350f;padding:10px 14px;border-radius:6px;font-size:12.5px;font-weight:600;text-align:center;">
-         ⚠️ รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า
-       </div>`
-    : `<div style="margin-top:14px;background:#dcfce7;border:1px solid #22c55e;color:#14532d;padding:10px 14px;border-radius:6px;font-size:12.5px;font-weight:600;text-align:center;">
-         ${allPaid ? '✓ รับชำระเงินครบเรียบร้อยแล้ว ขอบคุณที่ใช้บริการ' : 'กรุณาตรวจสอบรายการรับสินค้าและแจ้งยืนยันยอด'}
-       </div>`;
-
-  container.innerHTML = `
-    <div style="border:1px solid #e5e7eb;padding:20px;background:#ffffff;color:#111827;">
-      <div style="display:flex;justify-content:space-between;align-items:center;background:#C91E24;color:#ffffff;padding:14px 18px;border-radius:6px;">
+  // Block 1: Clean Executive Header + Product Summary Table
+  const headerAndOverviewBlock = createBlockEl(
+    `
+    <div style="border-top:4px solid #C91E24;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;border-radius:6px;padding:18px 20px;background:#ffffff;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:14px;border-bottom:1px solid #e2e8f0;">
         <div>
-          <div style="font-size:12px;opacity:0.9;">SIAM FEED & FOOD • ใบสรุปคำสั่งซื้อไก่สดล่วงหน้า</div>
-          <div style="font-size:22px;font-weight:700;margin-top:2px;">ลูกค้า: ${escapeHtml(customerName)}</div>
+          <div style="font-size:11.5px;color:#64748b;font-weight:600;">SIAM FEED &amp; FOOD · ใบสรุปคำสั่งซื้อไก่สดล่วงหน้า</div>
+          <div style="font-size:22px;font-weight:700;color:#0f172a;margin-top:3px;">ลูกค้า: ${escapeHtml(customerName)}</div>
         </div>
         <div style="text-align:right;">
-          <div style="font-size:12px;opacity:0.9;">รอบสัปดาห์ขาย</div>
-          <div style="font-size:14px;font-weight:700;">${escapeHtml(weekRangeLabel)}</div>
-          <div style="font-size:11px;margin-top:2px;">สถานะ: ${escapeHtml(confirmedLabel)}</div>
+          <div style="font-size:11.5px;color:#64748b;">รอบสัปดาห์ขาย</div>
+          <div style="font-size:15px;font-weight:700;color:#0f172a;margin-top:2px;">${escapeHtml(weekRangeLabel)}</div>
+          <div style="font-size:11.5px;color:#0f172a;margin-top:2px;">สถานะ: <strong>${escapeHtml(confirmedLabel)}</strong></div>
         </div>
       </div>
 
-      <div style="margin-top:16px;">
-        <div style="font-size:14px;font-weight:700;color:#991b1b;margin-bottom:6px;">
+      <div style="margin-top:14px;">
+        <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">
           1. สรุปยอดรวมทั้งสัปดาห์ (แยกตามสินค้า)
         </div>
         <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
           <thead>
-            <tr style="background:#1f2937;color:#ffffff;">
-              <th style="border:1px solid #374151;padding:7px 10px;text-align:left;">สินค้า / ชิ้นส่วน</th>
-              <th style="border:1px solid #374151;padding:7px 10px;text-align:center;">ราคา (บ./กก.)</th>
-              <th style="border:1px solid #374151;padding:7px 10px;text-align:right;">น้ำหนักรวม</th>
-              <th style="border:1px solid #374151;padding:7px 10px;text-align:right;">ยอดเงินรวม</th>
+            <tr style="background:#1e293b;color:#ffffff;">
+              <th style="border:1px solid #334155;padding:8px 12px;text-align:left;">สินค้า / ชิ้นส่วน</th>
+              <th style="border:1px solid #334155;padding:8px 12px;text-align:center;">ราคา (บ./กก.)</th>
+              <th style="border:1px solid #334155;padding:8px 12px;text-align:right;">น้ำหนักรวม</th>
+              <th style="border:1px solid #334155;padding:8px 12px;text-align:right;">ยอดเงินรวม</th>
             </tr>
           </thead>
           <tbody>${productRowsHtml}</tbody>
         </table>
       </div>
+    </div>
+    `,
+    widthPx
+  );
+  blocks.push(headerAndOverviewBlock);
 
-      <div style="margin-top:18px;">
-        <div style="font-size:14px;font-weight:700;color:#991b1b;margin-bottom:6px;">
-          2. ตารางวันและเวลารับสินค้า (${dailyRows.length} รายการ)
+  // Block 2+: Daily Schedule Tables in clean chunks of 14 rows (never slicing mid-row)
+  const chunkSize = 14;
+  const rowChunks: CustomerSummaryPdfDailyRow[][] =
+    dailyRows.length > 0
+      ? Array.from({ length: Math.ceil(dailyRows.length / chunkSize) }, (_, i) =>
+          dailyRows.slice(i * chunkSize, (i + 1) * chunkSize)
+        )
+      : [[]];
+
+  rowChunks.forEach((chunk, chunkIdx) => {
+    const startIndex = chunkIdx * chunkSize;
+    const chunkRowsHtml =
+      chunk.length > 0
+        ? chunk
+            .map((r, idx) => {
+              const rowNum = startIndex + idx + 1;
+              const wc =
+                typeof r.saleDayIndex === 'number' ? getWeekdayColor(r.saleDayIndex) : null;
+              const dateStyle = wc
+                ? `border:1px solid #cbd5e1;padding:7px 9px;font-weight:700;background:${wc.pdfBgHex};color:${wc.pdfTextHex};white-space:nowrap;`
+                : `border:1px solid #cbd5e1;padding:7px 9px;font-weight:600;white-space:nowrap;`;
+              const originHtml = r.originNote
+                ? `<div style="font-size:10px;color:#047857;margin-top:2px;font-weight:500;">${escapeHtml(r.originNote)}</div>`
+                : '';
+              return `
+                <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
+                  <td style="border:1px solid #cbd5e1;padding:7px 8px;text-align:center;color:#64748b;">${rowNum}</td>
+                  <td style="${dateStyle}">${escapeHtml(r.pickupDateLabel)}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 9px;white-space:nowrap;">${escapeHtml(r.pickupWindowLabel)}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 9px;font-weight:600;">${escapeHtml(r.product)}${originHtml}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:right;font-weight:600;">${r.kg.toLocaleString()}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:right;">${r.price}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:right;font-weight:700;">${r.total.toLocaleString()}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:center;font-size:11px;white-space:nowrap;">${escapeHtml(r.status)} · ${r.paid ? 'ชำระแล้ว' : 'รอชำระ'}</td>
+                </tr>
+              `;
+            })
+            .join('')
+        : `<tr><td colspan="8" style="border:1px solid #cbd5e1;padding:12px;text-align:center;color:#64748b;">ยังไม่มีกำหนดการรับสินค้า</td></tr>`;
+
+    const titleText =
+      chunkIdx === 0
+        ? `2. ตารางวันและเวลารับสินค้า (${dailyRows.length} รายการ)`
+        : `2. ตารางวันและเวลารับสินค้า (ต่อ · รายการที่ ${startIndex + 1}–${startIndex + chunk.length})`;
+
+    const tableBlock = createBlockEl(
+      `
+      <div>
+        <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">
+          ${titleText}
         </div>
         <table style="width:100%;border-collapse:collapse;font-size:12px;">
           <thead>
-            <tr style="background:#1f2937;color:#ffffff;">
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:left;width:32px;">#</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:left;">วันที่รับ</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:left;">ช่วงเวลารับของ</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:left;">สินค้า</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กก.</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">ราคา</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">รวม (บ.)</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:center;">สถานะ</th>
+            <tr style="background:#1e293b;color:#ffffff;">
+              <th style="border:1px solid #334155;padding:7px 8px;text-align:center;width:32px;">#</th>
+              <th style="border:1px solid #334155;padding:7px 9px;text-align:left;">วันที่รับ</th>
+              <th style="border:1px solid #334155;padding:7px 9px;text-align:left;">ช่วงเวลารับของ</th>
+              <th style="border:1px solid #334155;padding:7px 9px;text-align:left;">สินค้า</th>
+              <th style="border:1px solid #334155;padding:7px 9px;text-align:right;">กก.</th>
+              <th style="border:1px solid #334155;padding:7px 9px;text-align:right;">ราคา</th>
+              <th style="border:1px solid #334155;padding:7px 9px;text-align:right;">รวม (บ.)</th>
+              <th style="border:1px solid #334155;padding:7px 9px;text-align:center;">สถานะ</th>
             </tr>
           </thead>
-          <tbody>${dailyRowsHtml}</tbody>
+          <tbody>${chunkRowsHtml}</tbody>
         </table>
       </div>
+      `,
+      widthPx
+    );
+    blocks.push(tableBlock);
+  });
 
-      <div style="margin-top:16px;display:flex;justify-content:space-between;align-items:center;background:#fef2f2;border:1.5px solid #C91E24;padding:12px 16px;border-radius:6px;">
-        <div style="font-size:14px;font-weight:700;color:#111827;">
+  // Final Block: Grand Total & Payment Notice
+  const noticeHtml = hasShiftBUnpaid
+    ? `<div style="margin-top:10px;background:#fffbeb;border:1px solid #f59e0b;color:#92400e;padding:10px 14px;border-radius:6px;font-size:12.5px;font-weight:600;text-align:center;">
+         รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า
+       </div>`
+    : `<div style="margin-top:10px;background:#f0fdf4;border:1px solid #86efac;color:#166534;padding:10px 14px;border-radius:6px;font-size:12.5px;font-weight:600;text-align:center;">
+         ${allPaid ? '✓ รับชำระเงินครบเรียบร้อยแล้ว ขอบคุณที่ใช้บริการ' : 'กรุณาตรวจสอบรายการรับสินค้าและแจ้งยืนยันยอด'}
+       </div>`;
+
+  const footerBlock = createBlockEl(
+    `
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:center;background:#fef2f2;border:1.5px solid #C91E24;padding:12px 18px;border-radius:6px;">
+        <div style="font-size:14px;font-weight:700;color:#0f172a;">
           ยอดรวมสุทธิทั้งสัปดาห์ (${totalKg.toLocaleString()} กก.)
         </div>
         <div style="font-size:22px;font-weight:700;color:#C91E24;">
           ${grandTotal.toLocaleString()} บาท
         </div>
       </div>
-
       ${noticeHtml}
-
-      <div style="margin-top:14px;font-size:11px;color:#6b7280;display:flex;justify-content:space-between;">
+      <div style="margin-top:10px;font-size:11px;color:#64748b;display:flex;justify-content:space-between;">
         <span>เอกสารสรุปยอดสั่งซื้อไก่สด SIAM FEED &amp; FOOD</span>
-        <span>พิมพ์/ออกเอกสารเมื่อ ${new Date().toLocaleDateString('th-TH')}</span>
+        <span>ออกเอกสารเมื่อ ${new Date().toLocaleDateString('th-TH')}</span>
       </div>
     </div>
-  `;
+    `,
+    widthPx
+  );
+  blocks.push(footerBlock);
 
-  document.body.appendChild(container);
+  blocks.forEach((b) => host.appendChild(b));
+  document.body.appendChild(host);
   try {
-    await exportElementToPdf(container, `ใบสรุปยอด-${customerName}.pdf`);
+    await exportBlocksToPdf(blocks, `ใบสรุปยอด-${customerName}.pdf`, {
+      orientation: 'portrait',
+      marginMm: 10,
+      gapMm: 5,
+    });
   } finally {
-    document.body.removeChild(container);
+    document.body.removeChild(host);
   }
 }
 
@@ -369,51 +518,194 @@ export interface ProductionSummaryReportData {
 }
 
 function formatCumCell(val: number): string {
-  if (val < 0) return `<span style="color:#b91c1c;font-weight:700;">ขาด ${Math.abs(val).toLocaleString()}</span>`;
-  if (val === 0) return `<span style="color:#6b7280;">0</span>`;
+  if (val < 0) {
+    return `<span style="color:#b91c1c;font-weight:700;">ขาด ${Math.abs(val).toLocaleString()}</span>`;
+  }
+  if (val === 0) {
+    return `<span style="color:#94a3b8;">—</span>`;
+  }
   return `<span style="color:#15803d;font-weight:700;">${val.toLocaleString()}</span>`;
 }
 
+function formatNumOrDash(val: number, color = '#0f172a', bold = false): string {
+  if (val === 0) return `<span style="color:#94a3b8;">—</span>`;
+  return `<span style="color:${color};${bold ? 'font-weight:700;' : 'font-weight:600;'}">${val.toLocaleString()}</span>`;
+}
+
 /**
- * Combined A4 Landscape PDF for Factory Production + Sales Management:
- * 1) Weekly Product x Shift (กะ A / กะ B) Overview
- * 2) Excel-Style Side-by-Side Schedule per Product (กะ A | กะ B, อา.–ส.)
- * 3) All Customers Combined Weekly Allocation in ONE Document
+ * Combined A4 Landscape PDF for Factory Production & Management.
+ * Uses clean block-based pagination so NO product table or customer row is ever cut across page boundaries.
  */
 export async function exportProductionSummaryPdf(
   data: ProductionSummaryReportData
 ): Promise<void> {
-  const container = document.createElement('div');
-  container.style.position = 'fixed';
-  container.style.left = '-10000px';
-  container.style.top = '0';
-  container.style.width = '1122px';
-  container.style.background = '#ffffff';
-  container.style.color = '#111827';
-  container.style.fontFamily = '"Noto Sans Thai", "Prompt", sans-serif';
-  container.style.padding = '20px';
-  container.style.boxSizing = 'border-box';
-  container.style.zIndex = '-1';
+  const widthPx = 1140;
+  const host = createOffscreenHost(widthPx);
+  const blocks: HTMLElement[] = [];
 
+  // ───────────────────────────────────────────────────────────────
+  // BLOCK 1: Executive Header + 4 KPI Strip + Table 1 Overview
+  // ───────────────────────────────────────────────────────────────
   const overviewRowsHtml = data.productShiftOverview
     .map(
       (p, idx) => `
-      <tr style="background:${idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
-        <td style="border:1px solid #d1d5db;padding:6px 8px;font-weight:700;">${escapeHtml(p.product)}</td>
-        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${p.shiftANetSupplyKg.toLocaleString()}</td>
-        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:600;">${p.shiftAReservedKg.toLocaleString()}</td>
-        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${formatCumCell(p.shiftAEndCumulativeKg)}</td>
-        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${p.shiftBNetSupplyKg.toLocaleString()}</td>
-        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:600;">${p.shiftBReservedKg.toLocaleString()}</td>
-        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${formatCumCell(p.shiftBEndCumulativeKg)}</td>
-        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:700;color:#b91c1c;">${p.totalReservedKg.toLocaleString()}</td>
+      <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
+        <td style="border:1px solid #cbd5e1;padding:8px 12px;font-weight:700;color:#0f172a;">${escapeHtml(p.product)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:right;">${formatNumOrDash(p.shiftANetSupplyKg)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:right;">${formatNumOrDash(p.shiftAReservedKg)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:right;">${formatCumCell(p.shiftAEndCumulativeKg)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:right;">${formatNumOrDash(p.shiftBNetSupplyKg)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:right;">${formatNumOrDash(p.shiftBReservedKg)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:right;">${formatCumCell(p.shiftBEndCumulativeKg)}</td>
+        <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:right;">${formatNumOrDash(p.totalReservedKg, '#b91c1c', true)}</td>
       </tr>
     `
     )
     .join('');
 
+  const page1OverviewBlock = createBlockEl(
+    `
+    <div>
+      <!-- Clean White Executive Masthead with Brand Red Accent Line -->
+      <div style="border-top:4px solid #C91E24;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;border-radius:6px;padding:16px 20px;background:#ffffff;display:flex;justify-content:space-between;align-items:center;gap:16px;">
+        <div>
+          <div style="font-size:11.5px;color:#64748b;font-weight:600;letter-spacing:0.01em;">
+            SIAM FEED &amp; FOOD · เอกสารแผนผลิตและจัดสรรยอดขายล่วงหน้า
+          </div>
+          <div style="font-size:21px;font-weight:700;color:#0f172a;margin-top:2px;">
+            สรุปรวมยอดผลิต–จอง–เหลือ และรายการลูกค้า (รอบ ${escapeHtml(data.weekRangeLabel)})
+          </div>
+        </div>
+        <div style="text-align:right;font-size:12px;color:#334155;line-height:1.5;">
+          <div>ลูกค้าจอง <strong>${data.activeCustomersCount}</strong> ราย · <strong>${data.activeBillsCount}</strong> รายการ</div>
+          <div style="color:#64748b;">ออกเอกสารเมื่อ ${new Date().toLocaleDateString('th-TH')}</div>
+        </div>
+      </div>
+
+      <!-- Clean 4-Column KPI Summary -->
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px;">
+        <div style="border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;background:#f8fafc;">
+          <div style="font-size:11.5px;color:#475569;">ยอดมีสุทธิขายทั้งสัปดาห์ (หักช่องทาง ${data.totalDeductedKg.toLocaleString()})</div>
+          <div style="font-size:20px;font-weight:700;color:#0f172a;margin-top:2px;">${data.totalNetSupplyKg.toLocaleString()} กก.</div>
+        </div>
+        <div style="border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;background:#f8fafc;">
+          <div style="font-size:11.5px;color:#475569;">ยอดลูกค้าจองรวมทั้งหมด</div>
+          <div style="font-size:20px;font-weight:700;color:#b91c1c;margin-top:2px;">${data.totalBookedKg.toLocaleString()} กก.</div>
+        </div>
+        <div style="border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;background:#f8fafc;">
+          <div style="font-size:11.5px;color:#475569;">คงเหลือสะสมปลายสัปดาห์</div>
+          <div style="font-size:20px;font-weight:700;color:#0f172a;margin-top:2px;">${data.weekEndCumulativeKg < 0 ? `ขาด ${Math.abs(data.weekEndCumulativeKg).toLocaleString()}` : data.weekEndCumulativeKg.toLocaleString()} กก.</div>
+        </div>
+        <div style="border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;background:#f8fafc;">
+          <div style="font-size:11.5px;color:#475569;">จำนวนลูกค้า / รายการ</div>
+          <div style="font-size:20px;font-weight:700;color:#0f172a;margin-top:2px;">${data.activeCustomersCount} ราย / ${data.activeBillsCount} บิล</div>
+        </div>
+      </div>
+
+      <!-- Section 1 Table: Weekly Product x Shift Summary -->
+      <div style="margin-top:16px;">
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">
+          1. สรุปภาพรวมทั้งสัปดาห์แยกตามสินค้า และ กะ A / กะ B (หน่วย: กก.)
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="background:#1e293b;color:#ffffff;">
+              <th rowspan="2" style="border:1px solid #334155;padding:7px 12px;text-align:left;vertical-align:middle;">สินค้า</th>
+              <th colspan="3" style="border:1px solid #334155;padding:6px 10px;text-align:center;background:#334155;">กะ A · รอบเช้า (06:00–15:40)</th>
+              <th colspan="3" style="border:1px solid #334155;padding:6px 10px;text-align:center;background:#334155;">กะ B · รอบค่ำ (20:00–04:00)</th>
+              <th rowspan="2" style="border:1px solid #334155;padding:7px 12px;text-align:right;vertical-align:middle;">รวมจองทั้งหมด</th>
+            </tr>
+            <tr style="background:#1e293b;color:#e2e8f0;font-size:11px;">
+              <th style="border:1px solid #334155;padding:5px 10px;text-align:right;">มีสุทธิ</th>
+              <th style="border:1px solid #334155;padding:5px 10px;text-align:right;">จองลูกค้า</th>
+              <th style="border:1px solid #334155;padding:5px 10px;text-align:right;">เหลือสะสม</th>
+              <th style="border:1px solid #334155;padding:5px 10px;text-align:right;">มีสุทธิ</th>
+              <th style="border:1px solid #334155;padding:5px 10px;text-align:right;">จองลูกค้า</th>
+              <th style="border:1px solid #334155;padding:5px 10px;text-align:right;">เหลือสะสม</th>
+            </tr>
+          </thead>
+          <tbody>${overviewRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+    `,
+    widthPx
+  );
+  blocks.push(page1OverviewBlock);
+
+  // ───────────────────────────────────────────────────────────────
+  // BLOCKS 2..M: Customer Summary Table in clean non-splitting chunks
+  // ───────────────────────────────────────────────────────────────
+  const custChunkSize = 12;
+  const custChunks: ProductionSummaryCustomerSection[][] =
+    data.customerSections.length > 0
+      ? Array.from({ length: Math.ceil(data.customerSections.length / custChunkSize) }, (_, i) =>
+          data.customerSections.slice(i * custChunkSize, (i + 1) * custChunkSize)
+        )
+      : [[]];
+
+  custChunks.forEach((chunk, chunkIdx) => {
+    const startIdx = chunkIdx * custChunkSize;
+    const rowsHtml =
+      chunk.length > 0
+        ? chunk
+            .map((c, idx) => {
+              const pickupSummary = c.pickups
+                .map((p) => {
+                  const shiftShort = p.shiftTag.split(' ').slice(0, 2).join(' ');
+                  return `${escapeHtml(p.dayLabel)} ${escapeHtml(shiftShort)} · ${escapeHtml(p.product)} ${p.kg.toLocaleString()} กก.`;
+                })
+                .join('  |  ');
+              return `
+                <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
+                  <td style="border:1px solid #cbd5e1;padding:7px 8px;text-align:center;color:#64748b;">${startIdx + idx + 1}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 10px;font-weight:700;color:#0f172a;">${escapeHtml(c.customerName)}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 10px;text-align:right;font-weight:700;color:#b91c1c;">${c.totalKg.toLocaleString()}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 10px;color:#0f172a;">${escapeHtml(c.productDigest)}</td>
+                  <td style="border:1px solid #cbd5e1;padding:7px 10px;font-size:11px;line-height:1.4;color:#334155;">${pickupSummary}</td>
+                </tr>
+              `;
+            })
+            .join('')
+        : `<tr><td colspan="5" style="border:1px solid #cbd5e1;padding:12px;text-align:center;color:#64748b;">ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้</td></tr>`;
+
+    const titleText =
+      chunkIdx === 0
+        ? `2. สรุปจัดสรรรายลูกค้าทั้งหมดในสัปดาห์นี้ (${data.customerSections.length} ราย)`
+        : `2. สรุปจัดสรรรายลูกค้าทั้งหมด (ต่อ · รายที่ ${startIdx + 1}–${startIdx + chunk.length})`;
+
+    const custBlock = createBlockEl(
+      `
+      <div>
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">
+          ${titleText}
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="background:#1e293b;color:#ffffff;">
+              <th style="border:1px solid #334155;padding:7px 8px;text-align:center;width:36px;">#</th>
+              <th style="border:1px solid #334155;padding:7px 10px;text-align:left;width:165px;">ชื่อลูกค้า</th>
+              <th style="border:1px solid #334155;padding:7px 10px;text-align:right;width:90px;">รวม (กก.)</th>
+              <th style="border:1px solid #334155;padding:7px 10px;text-align:left;width:240px;">สรุปแยกสินค้า</th>
+              <th style="border:1px solid #334155;padding:7px 10px;text-align:left;">ตารางวัน–กะรับสินค้า</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      `,
+      widthPx
+    );
+    blocks.push(custBlock);
+  });
+
+  // ───────────────────────────────────────────────────────────────
+  // BLOCKS M+1..N: Daily Shift Schedule — ONE COMPLETE PRODUCT PER BLOCK
+  // Starts cleanly on a fresh page so 2 full products fit per Landscape A4 page with ZERO mid-table slicing
+  // ───────────────────────────────────────────────────────────────
+  const firstDailyTableBlockIdx = blocks.length;
+
   const renderShiftMiniTable = (
-    product: string,
     shiftTitle: string,
     rows: ProductionSummaryShiftDayRow[],
     weekNet: number,
@@ -426,61 +718,65 @@ export async function exportProductionSummaryPdf(
         const custText =
           r.bookings.length > 0
             ? r.bookings
-                .map((b) => `${escapeHtml(b.customer)} (${b.kg.toLocaleString()})`)
-                .join(' · ')
+                .map(
+                  (b) =>
+                    `<span style="font-weight:600;color:#0f172a;">${escapeHtml(b.customer)}</span> <span style="color:#b91c1c;font-weight:700;">${b.kg.toLocaleString()}</span>`
+                )
+                .join(' <span style="color:#cbd5e1;">·</span> ')
             : r.isClosed
-              ? 'หยุด'
-              : '—';
+              ? '<span style="color:#9f1239;font-weight:600;">หยุด</span>'
+              : '<span style="color:#94a3b8;">—</span>';
         const provHtml = r.provenanceNote
-          ? `<div style="font-size:9px;color:#047857;font-weight:500;margin-top:2px;line-height:1.2;">${escapeHtml(r.provenanceNote)}</div>`
+          ? `<div style="font-size:9.5px;color:#047857;font-weight:500;margin-top:2px;line-height:1.25;">${escapeHtml(r.provenanceNote)}</div>`
           : '';
         const dailyNetVal = r.dailyNetKg ?? 0;
         const dailyNetText = r.isClosed
-          ? '—'
+          ? '<span style="color:#94a3b8;">—</span>'
           : dailyNetVal > 0
             ? `<span style="color:#047857;font-weight:700;">+${dailyNetVal.toLocaleString()}</span>`
             : dailyNetVal < 0
               ? `<span style="color:#b91c1c;font-weight:700;">-${Math.abs(dailyNetVal).toLocaleString()}</span>`
-              : `<span style="color:#6b7280;">0</span>`;
+              : `<span style="color:#94a3b8;">—</span>`;
+
         return `
-          <tr style="background:${r.isClosed ? '#fef2f2' : idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
-            <td style="border:1px solid #d1d5db;padding:4px 6px;white-space:nowrap;font-weight:700;background:${wc.pdfBgHex};color:${wc.pdfTextHex};">${escapeHtml(r.dayLabel)}${r.isClosed ? ' (ปิด)' : ''}</td>
-            <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${r.isClosed ? '—' : r.netSupplyKg.toLocaleString()}</td>
-            <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;vertical-align:top;">
+          <tr style="background:${r.isClosed ? '#fff1f2' : idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
+            <td style="border:1px solid #cbd5e1;padding:6px 8px;white-space:nowrap;font-weight:700;background:${wc.pdfBgHex};color:${wc.pdfTextHex};">${escapeHtml(r.dayLabel)}${r.isClosed ? ' (ปิด)' : ''}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;">${r.isClosed ? '<span style="color:#94a3b8;">—</span>' : formatNumOrDash(r.netSupplyKg)}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;vertical-align:middle;">
               <div>${formatCumCell(r.cumulativeKg)}</div>
               ${provHtml}
             </td>
-            <td style="border:1px solid #d1d5db;padding:4px 6px;">${custText}</td>
-            <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;white-space:nowrap;">${dailyNetText}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px 9px;line-height:1.35;">${custText}</td>
+            <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;white-space:nowrap;">${dailyNetText}</td>
           </tr>
         `;
       })
       .join('');
 
     return `
-      <div style="flex:1;min-width:0;border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;">
-        <div style="background:#f3f4f6;padding:5px 8px;font-size:11.5px;font-weight:700;display:flex;justify-content:space-between;border-bottom:1px solid #cbd5e1;">
-          <span>${escapeHtml(product)} · ${escapeHtml(shiftTitle)}</span>
-          <span>ปลายสัปดาห์: ${formatCumCell(endCum)} กก.</span>
+      <div style="flex:1;min-width:0;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;background:#ffffff;">
+        <div style="background:#f1f5f9;padding:7px 10px;font-size:12px;font-weight:700;color:#0f172a;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #cbd5e1;">
+          <span>${escapeHtml(shiftTitle)}</span>
+          <span style="font-size:11.5px;font-weight:600;color:#475569;">ปลายสัปดาห์: ${formatCumCell(endCum)} กก.</span>
         </div>
-        <table style="width:100%;border-collapse:collapse;font-size:10.5px;">
+        <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
           <thead>
-            <tr style="background:#1f2937;color:#ffffff;">
-              <th style="border:1px solid #374151;padding:4px 6px;text-align:left;width:72px;">วัน</th>
-              <th style="border:1px solid #374151;padding:4px 6px;text-align:right;width:62px;">มีสุทธิ</th>
-              <th style="border:1px solid #374151;padding:4px 6px;text-align:right;width:96px;">เหลือสะสม</th>
-              <th style="border:1px solid #374151;padding:4px 6px;text-align:left;">ลูกค้าที่เข้ารับ (กก.)</th>
-              <th style="border:1px solid #374151;padding:4px 6px;text-align:right;width:54px;">ท้ายกะ</th>
+            <tr style="background:#1e293b;color:#ffffff;">
+              <th style="border:1px solid #334155;padding:5px 8px;text-align:left;width:82px;">วัน</th>
+              <th style="border:1px solid #334155;padding:5px 8px;text-align:right;width:66px;">มีสุทธิ</th>
+              <th style="border:1px solid #334155;padding:5px 8px;text-align:right;width:96px;">เหลือสะสม</th>
+              <th style="border:1px solid #334155;padding:5px 9px;text-align:left;">ลูกค้าที่เข้ารับ (กก.)</th>
+              <th style="border:1px solid #334155;padding:5px 8px;text-align:right;width:58px;">ท้ายกะ</th>
             </tr>
           </thead>
           <tbody>${bodyHtml}</tbody>
           <tfoot>
-            <tr style="background:#f8fafc;font-weight:700;">
-              <td style="border:1px solid #d1d5db;padding:4px 6px;">รวมสัปดาห์</td>
-              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${weekNet.toLocaleString()}</td>
-              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${formatCumCell(endCum)}</td>
-              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">จองรวม ${weekRes.toLocaleString()} กก.</td>
-              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${formatCumCell(endCum)}</td>
+            <tr style="background:#f8fafc;font-weight:700;color:#0f172a;">
+              <td style="border:1px solid #cbd5e1;padding:6px 8px;">รวมสัปดาห์</td>
+              <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;">${weekNet.toLocaleString()}</td>
+              <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;">${formatCumCell(endCum)}</td>
+              <td style="border:1px solid #cbd5e1;padding:6px 9px;text-align:right;">จองรวม ${weekRes.toLocaleString()} กก.</td>
+              <td style="border:1px solid #cbd5e1;padding:6px 8px;text-align:right;">${formatCumCell(endCum)}</td>
             </tr>
           </tfoot>
         </table>
@@ -488,142 +784,57 @@ export async function exportProductionSummaryPdf(
     `;
   };
 
-  const excelTablesHtml = data.productExcelTables
-    .map(
-      (pt) => `
-      <div style="display:flex;gap:10px;margin-bottom:10px;align-items:flex-start;">
-        ${renderShiftMiniTable(
-          pt.product,
-          'กะ A (เช้า 06:00–15:40)',
-          pt.shiftARows,
-          pt.shiftAWeekNetSupply,
-          pt.shiftAWeekReserved,
-          pt.shiftAEndCumulative
-        )}
-        ${renderShiftMiniTable(
-          pt.product,
-          'กะ B (ค่ำ 20:00–04:00)',
-          pt.shiftBRows,
-          pt.shiftBWeekNetSupply,
-          pt.shiftBWeekReserved,
-          pt.shiftBEndCumulative
-        )}
-      </div>
-    `
-    )
-    .join('');
+  data.productExcelTables.forEach((pt, idx) => {
+    const sectionHeader =
+      idx === 0
+        ? `<div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">
+             3. ตารางรายวัน กะ A คู่ กะ B (อา.–ส.) แยกตามสินค้า
+           </div>`
+        : '';
 
-  const customersRowsHtml =
-    data.customerSections.length > 0
-      ? data.customerSections
-          .map((c, idx) => {
-            const pickupSummary = c.pickups
-              .map(
-                (p) =>
-                  `${escapeHtml(p.dayLabel)} ${escapeHtml(p.shiftTag.split(' ')[0] + ' ' + p.shiftTag.split(' ')[1])} · ${escapeHtml(p.product)} ${p.kg.toLocaleString()} กก.`
-              )
-              .join(' | ');
-            return `
-              <tr style="background:${idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
-                <td style="border:1px solid #d1d5db;padding:5px 7px;text-align:center;">${idx + 1}</td>
-                <td style="border:1px solid #d1d5db;padding:5px 7px;font-weight:700;">${escapeHtml(c.customerName)}</td>
-                <td style="border:1px solid #d1d5db;padding:5px 7px;text-align:right;font-weight:700;color:#b91c1c;">${c.totalKg.toLocaleString()}</td>
-                <td style="border:1px solid #d1d5db;padding:5px 7px;">${escapeHtml(c.productDigest)}</td>
-                <td style="border:1px solid #d1d5db;padding:5px 7px;font-size:10.5px;">${pickupSummary}</td>
-              </tr>
-            `;
-          })
-          .join('')
-      : `<tr><td colspan="5" style="border:1px solid #d1d5db;padding:10px;text-align:center;color:#6b7280;">ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้</td></tr>`;
-
-  container.innerHTML = `
-    <div style="background:#ffffff;color:#111827;">
-      <div style="display:flex;justify-content:space-between;align-items:center;background:#C91E24;color:#ffffff;padding:12px 18px;border-radius:6px;">
-        <div>
-          <div style="font-size:11.5px;opacity:0.9;">SIAM FEED &amp; FOOD • เอกสารรวมฝ่ายผลิต &amp; จัดสรรยอดขายทั้งหมด</div>
-          <div style="font-size:20px;font-weight:700;margin-top:2px;">สรุปรวมยอดผลิต-จอง-เหลือ &amp; รายการลูกค้าทั้งหมด (รอบ ${escapeHtml(data.weekRangeLabel)})</div>
+    const productBlock = createBlockEl(
+      `
+      <div>
+        ${sectionHeader}
+        <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;">
+          <span>สินค้า: ${escapeHtml(pt.product)}</span>
+          <span style="font-size:11.5px;color:#475569;font-weight:600;">
+            จองรวม ${(pt.shiftAWeekReserved + pt.shiftBWeekReserved).toLocaleString()} กก. (กะ A ${pt.shiftAWeekReserved.toLocaleString()} · กะ B ${pt.shiftBWeekReserved.toLocaleString()})
+          </span>
         </div>
-        <div style="text-align:right;font-size:11.5px;">
-          <div>ลูกค้า ${data.activeCustomersCount} ราย • ${data.activeBillsCount} รายการจอง</div>
-          <div>ออกเอกสารเมื่อ ${new Date().toLocaleDateString('th-TH')}</div>
+        <div style="display:flex;gap:12px;align-items:flex-start;">
+          ${renderShiftMiniTable(
+            'กะ A · รอบเช้า (06:00–15:40)',
+            pt.shiftARows,
+            pt.shiftAWeekNetSupply,
+            pt.shiftAWeekReserved,
+            pt.shiftAEndCumulative
+          )}
+          ${renderShiftMiniTable(
+            'กะ B · รอบค่ำ (20:00–04:00)',
+            pt.shiftBRows,
+            pt.shiftBWeekNetSupply,
+            pt.shiftBWeekReserved,
+            pt.shiftBEndCumulative
+          )}
         </div>
       </div>
-
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px;">
-        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
-          <div style="font-size:11px;color:#4b5563;">ยอดมีสุทธิขายทั้งสัปดาห์ (หลังหักช่องทาง ${data.totalDeductedKg.toLocaleString()})</div>
-          <div style="font-size:18px;font-weight:700;">${data.totalNetSupplyKg.toLocaleString()} กก.</div>
-        </div>
-        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
-          <div style="font-size:11px;color:#4b5563;">ยอดลูกค้าจองรวมทั้งหมด</div>
-          <div style="font-size:18px;font-weight:700;color:#b91c1c;">${data.totalBookedKg.toLocaleString()} กก.</div>
-        </div>
-        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
-          <div style="font-size:11px;color:#4b5563;">คงเหลือสะสมปลายสัปดาห์</div>
-          <div style="font-size:18px;font-weight:700;">${formatCumCell(data.weekEndCumulativeKg)} กก.</div>
-        </div>
-        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
-          <div style="font-size:11px;color:#4b5563;">จำนวนลูกค้า / รายการ</div>
-          <div style="font-size:18px;font-weight:700;">${data.activeCustomersCount} ราย / ${data.activeBillsCount} บิล</div>
-        </div>
-      </div>
-
-      <div style="margin-top:12px;">
-        <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:5px;">
-          1. สรุปรวมทั้งสัปดาห์แยกตามสินค้า และ กะ A / กะ B (กก.)
-        </div>
-        <table style="width:100%;border-collapse:collapse;font-size:11px;">
-          <thead>
-            <tr style="background:#1f2937;color:#ffffff;">
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:left;">สินค้า</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ A มีสุทธิ</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ A จองลูกค้า</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ A สะสม</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ B มีสุทธิ</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ B จองลูกค้า</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ B สะสม</th>
-              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">รวมจองทั้งหมด</th>
-            </tr>
-          </thead>
-          <tbody>${overviewRowsHtml}</tbody>
-        </table>
-      </div>
-
-      <div style="margin-top:14px;">
-        <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:5px;">
-          2. ตารางรายวัน กะ A คู่ กะ B (อา.–ส.) และลูกค้าที่เข้ารับแต่ละรอบ
-        </div>
-        ${excelTablesHtml}
-      </div>
-
-      <div style="margin-top:12px;">
-        <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:5px;">
-          3. สรุปรวมรายลูกค้าทุกรายในสัปดาห์นี้ (${data.customerSections.length} ราย)
-        </div>
-        <table style="width:100%;border-collapse:collapse;font-size:11px;">
-          <thead>
-            <tr style="background:#1f2937;color:#ffffff;">
-              <th style="border:1px solid #374151;padding:5px 7px;text-align:center;width:30px;">#</th>
-              <th style="border:1px solid #374151;padding:5px 7px;text-align:left;width:150px;">ชื่อลูกค้า</th>
-              <th style="border:1px solid #374151;padding:5px 7px;text-align:right;width:85px;">รวม (กก.)</th>
-              <th style="border:1px solid #374151;padding:5px 7px;text-align:left;width:220px;">สรุปแยกสินค้า</th>
-              <th style="border:1px solid #374151;padding:5px 7px;text-align:left;">ตารางวัน-กะรับของ</th>
-            </tr>
-          </thead>
-          <tbody>${customersRowsHtml}</tbody>
-        </table>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild(container);
-  try {
-    await exportElementToPdf(
-      container,
-      `สรุปรวมส่งฝ่ายผลิต-${data.weekRangeLabel}.pdf`,
-      { orientation: 'landscape' }
+      `,
+      widthPx
     );
+    blocks.push(productBlock);
+  });
+
+  blocks.forEach((b) => host.appendChild(b));
+  document.body.appendChild(host);
+  try {
+    await exportBlocksToPdf(blocks, `สรุปรวมส่งฝ่ายผลิต-${data.weekRangeLabel}.pdf`, {
+      orientation: 'landscape',
+      marginMm: 8,
+      gapMm: 5,
+      forcePageBreakBeforeBlock: (idx) => idx === firstDailyTableBlockIdx,
+    });
   } finally {
-    document.body.removeChild(container);
+    document.body.removeChild(host);
   }
 }

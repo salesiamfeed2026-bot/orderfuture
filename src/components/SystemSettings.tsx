@@ -360,11 +360,14 @@ export const SystemSettings: React.FC = () => {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-title text-title-md">รอบสัปดาห์ขายปัจจุบัน</h2>
+                <span aria-hidden="true" className="text-light-outline-variant dark:text-dark-outline-variant">
+                  ·
+                </span>
                 <span
-                  className={`px-2 py-0.5 rounded-sm font-label text-[11px] font-medium ${
+                  className={`font-label text-label-sm font-medium ${
                     isCurrentWeekSaved
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-400'
                   }`}
                 >
                   {isCurrentWeekSaved ? 'บันทึกแล้ว' : 'สัปดาห์ใหม่ (ยังว่าง)'}

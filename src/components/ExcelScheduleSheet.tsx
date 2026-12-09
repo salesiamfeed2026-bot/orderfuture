@@ -52,6 +52,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
   } = useAppStore();
 
   const [mobileShiftView, setMobileShiftView] = useState<'both' | 'A' | 'B'>('both');
+  const [desktopLayout, setDesktopLayout] = useState<'stacked' | 'side' | 'A' | 'B'>('stacked');
   const [showAllProducts, setShowAllProducts] = useState(false);
 
   const activeProduct = state.products.includes(selectedProduct)
@@ -213,17 +214,20 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
       : 'bg-[#E9D5FF] text-[#581C87] dark:bg-[#6B21A8] dark:text-[#F3E8FF]';
 
     return (
-      <div className="min-w-0 flex flex-col border border-light-outline-variant dark:border-dark-outline-variant rounded-lg overflow-hidden bg-light-surface-container-lowest dark:bg-dark-surface-container-low">
-        {/* Sheet Section Header */}
-        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
+      <div className="min-w-0 flex flex-col border border-light-outline-variant dark:border-dark-outline-variant rounded-lg overflow-hidden bg-white dark:bg-[#111318]">
+        {/* Sheet Section Header — Clean unboxed metadata */}
+        <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-title text-label-lg text-light-on-surface dark:text-dark-on-surface truncate">
+            <span className="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface truncate">
               {prod} · {shiftHeaderTitle}
             </span>
           </div>
-          <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
+          <div className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
             <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
               จองรวม {weekReserved.toLocaleString()} กก.
+            </span>
+            <span aria-hidden="true" className="text-light-outline-variant dark:text-dark-outline-variant">
+              ·
             </span>
             <span
               className={`font-semibold whitespace-nowrap ${
@@ -239,9 +243,9 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
           </div>
         </div>
 
-        {/* DESKTOP EXCEL MATRIX VIEW (lg+): Matches wk50 Excel screenshot with customer columns + price row + dual remaining */}
+        {/* DESKTOP EXCEL MATRIX VIEW (lg+): Crisp spreadsheet proportions */}
         <div className="hidden lg:block overflow-x-auto">
-          <table className="w-full text-left border-collapse text-[12px]">
+          <table className="w-full text-left border-collapse text-[13px]">
             <thead>
               {/* Row 1: Top Group Banner matching Excel */}
               <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -344,10 +348,10 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                           : 'hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container/40'
                     }`}
                   >
-                    {/* Col 1: Excel Date */}
-                    <td className="py-1.5 px-2 border-r border-light-outline-variant dark:border-dark-outline-variant whitespace-nowrap text-center align-middle">
-                      <div className="flex flex-col items-center gap-0.5">
-                        <span className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {/* Col 1: Excel Date + Quick Book Action */}
+                    <td className="py-1.5 px-2.5 border-r border-light-outline-variant dark:border-dark-outline-variant whitespace-nowrap text-center align-middle">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span className="text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                           {excelDateStr}
                         </span>
                         {onSelectSlot && !row.isClosed && (
@@ -370,20 +374,18 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                     <td
                       className={`py-1.5 px-2.5 border-r border-light-outline-variant dark:border-dark-outline-variant font-label text-[12px] font-semibold whitespace-nowrap text-center align-middle ${dayColor.tableCellClass}`}
                     >
-                      <div className="flex flex-col items-center gap-0.5">
+                      <div className="flex items-center justify-center gap-1.5">
                         <span className={row.isClosed ? 'line-through opacity-85' : ''}>
                           {fullDayName}
                         </span>
-                        {row.isClosed && (
-                          <span className="text-[10px] underline">ปิดกะ</span>
-                        )}
                         {editableProduction && (
                           <button
                             type="button"
                             onClick={() => toggleShiftClosed(row.shiftId)}
-                            className="text-[10px] underline opacity-80 hover:opacity-100 font-normal"
+                            title={row.isClosed ? 'เปิดขายกะนี้' : 'ตั้งหยุด/ปิดกะนี้'}
+                            className="text-[10px] underline opacity-75 hover:opacity-100 font-normal"
                           >
-                            {row.isClosed ? 'เปิดขาย' : 'ตั้งหยุด'}
+                            {row.isClosed ? 'เปิด' : 'หยุด'}
                           </button>
                         )}
                       </div>
@@ -392,9 +394,9 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                     {/* Col 3: Direct Editable Production / Available Net */}
                     <td className="py-1.5 px-2 border-r border-light-outline-variant dark:border-dark-outline-variant text-right whitespace-nowrap align-middle">
                       {editableProduction ? (
-                        <div className="flex flex-col items-end gap-0.5">
+                        <div className="flex flex-col items-end">
                           <SignedNumberInput
-                            compact
+                            excelCell
                             disabled={row.isClosed}
                             ariaLabel={`${row.shiftId}-${prod}`}
                             value={row.rawProdKg}
@@ -404,7 +406,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                             }}
                           />
                           {!row.isClosed && row.deductedKg > 0 && (
-                            <span className="text-[10px] font-body text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            <span className="text-[10px] font-body text-light-on-surface-variant dark:text-dark-on-surface-variant pr-2">
                               หัก {row.deductedKg.toLocaleString()} → สุทธิ{' '}
                               {row.netSupplyKg.toLocaleString()}
                             </span>
@@ -420,8 +422,8 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                     </td>
 
                     {/* Col 4: ยอดคงเหลือสะสม + Stock Origin / Provenance Note */}
-                    <td className="py-1.5 px-2 border-r border-light-outline-variant dark:border-dark-outline-variant text-right align-middle">
-                      <div className="flex flex-col items-end gap-0.5">
+                    <td className="py-1.5 px-3 border-r border-light-outline-variant dark:border-dark-outline-variant text-right align-middle">
+                      <div className="flex flex-col items-end">
                         <span
                           className={`font-semibold whitespace-nowrap ${
                             row.cumulativeKg < 0
@@ -437,7 +439,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                         </span>
                         {!row.isClosed && row.provenanceNote && (
                           <span
-                            className="text-[10px] font-body text-light-tertiary dark:text-dark-tertiary leading-tight max-w-[170px] text-right"
+                            className="text-[10px] font-body text-light-tertiary dark:text-dark-tertiary leading-tight max-w-[180px] text-right"
                             title={row.provenanceNote}
                           >
                             {row.provenanceNote}
@@ -485,8 +487,19 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                     )}
 
                     {/* Final Col: เหลือท้ายกะ (Standalone End-of-Shift Net + Pull Action) */}
-                    <td className="py-1.5 px-2 text-right whitespace-nowrap align-middle">
-                      <div className="flex flex-col items-end gap-0.5">
+                    <td className="py-1.5 px-3 text-right whitespace-nowrap align-middle">
+                      <div className="flex items-center justify-end gap-2">
+                        {!row.isClosed && row.shortageKg > 0 && canPullKg > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              pullStockFromOppositeShift(row.dIdx, shiftCode, prod, canPullKg)
+                            }
+                            className="px-2 py-0.5 rounded-sm border border-brand-red/50 text-brand-red dark:text-dark-primary hover:bg-brand-red hover:text-white font-label text-[10px] whitespace-nowrap transition-colors"
+                          >
+                            +ดึง กะ {oppositeCode} ({canPullKg.toLocaleString()})
+                          </button>
+                        )}
                         {row.isClosed ? (
                           <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
                             —
@@ -507,22 +520,6 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                                 ? row.dailyNetKg.toLocaleString()
                                 : `-${Math.abs(row.dailyNetKg).toLocaleString()}`}
                           </span>
-                        )}
-                        {!row.isClosed && row.dailyNetKg > 0 && (
-                          <span className="text-[9px] font-body text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                            โยกต่อได้
-                          </span>
-                        )}
-                        {!row.isClosed && row.shortageKg > 0 && canPullKg > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              pullStockFromOppositeShift(row.dIdx, shiftCode, prod, canPullKg)
-                            }
-                            className="px-1.5 py-0.5 rounded-sm bg-brand-red text-white font-label text-[10px] hover:bg-light-primary whitespace-nowrap"
-                          >
-                            +ดึง กะ {oppositeCode} ({canPullKg.toLocaleString()})
-                          </button>
                         )}
                       </div>
                     </td>
@@ -782,10 +779,10 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
       aria-label="ตารางจัดการสต็อกรายสัปดาห์แบบ Excel"
       className="flex flex-col gap-3"
     >
-      {/* Toolbar: Product Tabs + Mobile View Switch + All Products Toggle */}
+      {/* Toolbar: Clean Segmented Product Tabs + Layout Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className="flex items-center gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high overflow-x-auto max-w-full"
+          className="inline-flex items-center gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant overflow-x-auto max-w-full"
           role="tablist"
           aria-label="เลือกสินค้าดูตารางแบบ Excel"
         >
@@ -802,16 +799,20 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                   setShowAllProducts(false);
                   onSelectProduct(prod);
                 }}
-                className={`px-3 py-1.5 min-h-[38px] rounded-md font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-3.5 py-1.5 min-h-[38px] rounded-md font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
                   isActive
-                    ? 'bg-brand-red text-white shadow-xs font-semibold'
+                    ? 'bg-white dark:bg-[#1B1F27] text-light-on-surface dark:text-dark-on-surface border border-brand-red/60 font-semibold shadow-xs'
                     : st?.hasDeficit
-                      ? 'text-light-error dark:text-dark-error font-semibold'
+                      ? 'text-light-error dark:text-dark-error hover:bg-white/60 dark:hover:bg-white/5 font-medium'
                       : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
                 }`}
               >
-                {prod}
-                {st?.hasDeficit ? ' · ขาด' : ''}
+                <span>{prod}</span>
+                {st?.hasDeficit && (
+                  <span className="ml-1 text-[11px] text-light-error dark:text-dark-error">
+                    (ขาด)
+                  </span>
+                )}
               </button>
             );
           })}
@@ -819,19 +820,44 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
             <button
               type="button"
               onClick={() => setShowAllProducts((v) => !v)}
-              className={`px-3 py-1.5 min-h-[38px] rounded-md font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3.5 py-1.5 min-h-[38px] rounded-md font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
                 showAllProducts
-                  ? 'bg-brand-red text-white font-semibold'
+                  ? 'bg-white dark:bg-[#1B1F27] text-light-on-surface dark:text-dark-on-surface border border-brand-red/60 font-semibold shadow-xs'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
               }`}
             >
-              ดูทุกสินค้า ({state.products.length})
+              ทุกสินค้า ({state.products.length})
             </button>
           )}
         </div>
 
+        {/* Desktop Layout Toggle: Stacked Full-Width (default, zero clipping) vs Side-by-Side */}
+        <div className="hidden lg:inline-flex items-center gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant">
+          {(
+            [
+              { id: 'stacked', label: 'เรียงบน–ล่าง (เต็มจอ)' },
+              { id: 'side', label: 'เทียบคู่ A | B' },
+              { id: 'A', label: 'เฉพาะ กะ A' },
+              { id: 'B', label: 'เฉพาะ กะ B' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setDesktopLayout(opt.id)}
+              className={`px-3 py-1.5 min-h-[36px] rounded-md font-label text-label-sm whitespace-nowrap transition-colors ${
+                desktopLayout === opt.id
+                  ? 'bg-white dark:bg-[#1B1F27] text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant font-semibold shadow-xs'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         {/* Mobile/Compact Shift Filter */}
-        <div className="flex lg:hidden items-center gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high">
+        <div className="flex lg:hidden items-center gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant">
           {(
             [
               { id: 'both', label: 'A + B' },
@@ -845,7 +871,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
               onClick={() => setMobileShiftView(opt.id)}
               className={`px-2.5 py-1 min-h-[34px] rounded-md font-label text-[11px] whitespace-nowrap transition-colors ${
                 mobileShiftView === opt.id
-                  ? 'bg-brand-red text-white shadow-xs font-semibold'
+                  ? 'bg-white dark:bg-[#1B1F27] text-light-on-surface dark:text-dark-on-surface font-semibold shadow-xs'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
               }`}
             >
@@ -855,21 +881,37 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
         </div>
       </div>
 
-      {/* Side-by-Side กะ A (Left) & กะ B (Right) Excel Grid per Product */}
+      {/* Excel Grid per Product */}
       <div className="flex flex-col gap-4">
         {productsToRender.map((prod) => (
-          <div key={prod} className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start">
-            {(mobileShiftView === 'both' || mobileShiftView === 'A') &&
-              renderShiftTable(prod, 'A')}
-            {(mobileShiftView === 'both' || mobileShiftView === 'B') &&
-              renderShiftTable(prod, 'B')}
+          <div
+            key={prod}
+            className={`grid gap-4 items-start ${
+              desktopLayout === 'side' ? 'grid-cols-1 2xl:grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            {/* Desktop controlled visibility (lg+) and mobile controlled visibility (<lg) */}
+            <div
+              className={`${
+                desktopLayout === 'B' ? 'lg:hidden' : 'lg:block'
+              } ${mobileShiftView === 'B' ? 'hidden' : 'block'} min-w-0`}
+            >
+              {renderShiftTable(prod, 'A')}
+            </div>
+            <div
+              className={`${
+                desktopLayout === 'A' ? 'lg:hidden' : 'lg:block'
+              } ${mobileShiftView === 'A' ? 'hidden' : 'block'} min-w-0`}
+            >
+              {renderShiftTable(prod, 'B')}
+            </div>
           </div>
         ))}
       </div>
 
-      {/* Formula & Action Legend */}
-      <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-        หมายเหตุ: ซ้าย = กะ A เช้า · ขวา = กะ B ค่ำ · กดแก้ตัวเลขในช่อง &quot;ยอดที่มี (กก.)&quot; ได้ตรงๆ · กดตัวเลขลูกค้าเพื่อแก้ยอดจอง/ย้ายวัน · &quot;เหลือท้ายกะ&quot; แสดงยอดเฉพาะกะนั้น ส่วน &quot;ยอดคงเหลือสะสม&quot; รวมทบจากวันก่อนหน้าพร้อมระบุวันที่และกะต้นทางที่ดึงมาเติม
+      {/* Quiet Formula Legend */}
+      <p className="font-label text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+        กดแก้เลขในช่อง &quot;ยอดที่มี (กก.)&quot; ได้ตรงๆ · กดยอดลูกค้าเพื่อแก้ไขหรือย้ายรอบ · &quot;เหลือท้ายกะ&quot; แสดงยอดเฉพาะกะนั้น ส่วน &quot;ยอดคงเหลือสะสม&quot; รวมทบจากวันก่อนหน้า
       </p>
       {selectedDayIndex !== undefined && (
         <span className="sr-only">

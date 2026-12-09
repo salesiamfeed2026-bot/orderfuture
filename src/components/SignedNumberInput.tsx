@@ -6,6 +6,7 @@ interface SignedNumberInputProps {
   onCommit: (nextValue: number) => void;
   ariaLabel?: string;
   compact?: boolean;
+  excelCell?: boolean;
   className?: string;
 }
 
@@ -15,6 +16,7 @@ export const SignedNumberInput: React.FC<SignedNumberInputProps> = ({
   onCommit,
   ariaLabel,
   compact = false,
+  excelCell = false,
   className = '',
 }) => {
   const [focused, setFocused] = useState(false);
@@ -80,6 +82,61 @@ export const SignedNumberInput: React.FC<SignedNumberInputProps> = ({
     setDraft(String(next));
     onCommit(next);
   };
+
+  if (excelCell) {
+    const formattedDisplay =
+      focused || draft === '-'
+        ? draft
+        : value === 0
+          ? '0'
+          : value.toLocaleString();
+
+    return (
+      <div className={`group inline-flex items-center justify-end gap-1 ${className}`}>
+        {(focused || isNegative) && !disabled && (
+          <button
+            type="button"
+            disabled={disabled}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleToggleSign}
+            title="สลับค่าบวก/ลบ (+/-)"
+            aria-label={`สลับค่าบวกหรือลบ${ariaLabel ? ` ${ariaLabel}` : ''}`}
+            className={`w-6 h-6 rounded-sm text-[11px] font-mono font-semibold flex items-center justify-center shrink-0 transition-colors ${
+              isNegative
+                ? 'bg-light-error-container text-light-error dark:text-dark-error'
+                : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant hover:text-light-on-surface'
+            }`}
+          >
+            ±
+          </button>
+        )}
+        <input
+          type="text"
+          inputMode="numeric"
+          placeholder="0"
+          aria-label={ariaLabel}
+          disabled={disabled}
+          value={formattedDisplay}
+          onFocus={(e) => {
+            setFocused(true);
+            setDraft(value === 0 ? '' : String(value));
+            e.currentTarget.select();
+          }}
+          onChange={handleChange}
+          onBlur={handleBlur}
+          className={`w-[88px] py-1 px-2 rounded-sm text-right font-mono text-[13px] tabular-nums transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+            isNegative
+              ? 'bg-light-error-container/25 text-light-error dark:text-dark-error font-semibold border border-light-error/50'
+              : focused
+                ? 'bg-white dark:bg-[#181B22] text-light-on-surface dark:text-dark-on-surface border border-brand-red outline-none'
+                : value === 0
+                  ? 'bg-transparent text-light-on-surface-variant/60 dark:text-dark-on-surface-variant/60 border border-transparent hover:border-light-outline-variant dark:hover:border-dark-outline-variant'
+                  : 'bg-transparent text-light-on-surface dark:text-dark-on-surface font-medium border border-transparent hover:border-light-outline-variant dark:hover:border-dark-outline-variant'
+          }`}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={`inline-flex items-center gap-1 ${className}`}>

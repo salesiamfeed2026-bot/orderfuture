@@ -184,20 +184,23 @@ export const PreorderDesktop: React.FC = () => {
         </div>
       </header>
 
-      <main className="flex-1 px-gutter-md md:px-gutter-xl py-gutter-xl max-w-6xl mx-auto w-full flex flex-col gap-gutter-xl">
+      <main className="flex-1 px-gutter-md md:px-gutter-xl py-gutter-xl max-w-[1620px] mx-auto w-full flex flex-col gap-gutter-xl">
         {/* Quick Week Switcher */}
-        <section className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex flex-col gap-2">
+        <section className="rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-title text-title-md">
                   ขายล่วงหน้ารอบ {formatThaiWeekRange(state.weekStartDate)}
                 </span>
+                <span aria-hidden="true" className="text-light-outline-variant dark:text-dark-outline-variant">
+                  ·
+                </span>
                 <span
-                  className={`px-2 py-0.5 rounded-sm font-label text-label-sm font-medium ${
+                  className={`font-label text-label-sm font-medium ${
                     isCurrentWeekSaved
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-400'
                   }`}
                 >
                   {isCurrentWeekSaved ? 'บันทึกแล้ว' : 'สัปดาห์ใหม่ (ยังว่าง)'}

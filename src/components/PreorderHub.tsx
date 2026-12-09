@@ -1160,85 +1160,130 @@ export const PreorderHub: React.FC = () => {
     { id: 'docs', label: 'เอกสาร', icon: 'description' },
   ];
 
+  const isWideExcelView = preorderTab === 'reserve' && reserveMode === 'single';
+
   return (
-    <div className="min-h-screen flex flex-col pb-24 bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
+    <div className="min-h-screen flex flex-col pb-24 md:pb-10 bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
       {/* Clean White Day / Black Night Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm no-print">
-        <div className="flex items-center gap-gutter-sm min-w-0">
-          <button
-            type="button"
-            onClick={() => setScreen('home')}
-            aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
-          >
-            <span className="material-symbols-outlined text-[22px]">arrow_back</span>
-          </button>
-          <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight truncate">
-              ขายล่วงหน้า
-            </h1>
-            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-              รอบ {formatThaiWeekRange(state.weekStartDate)} •{' '}
-              {cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง'}
-            </p>
+      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface no-print">
+        <div className="px-page-margin md:px-gutter-xl py-3 flex items-center justify-between gap-gutter-sm">
+          <div className="flex items-center gap-gutter-sm min-w-0">
+            <button
+              type="button"
+              onClick={() => setScreen('home')}
+              aria-label="กลับหน้าแรก"
+              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
+            >
+              <span className="material-symbols-outlined text-[22px]">arrow_back</span>
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-headline text-title-lg leading-tight truncate">
+                ขายล่วงหน้า
+              </h1>
+              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                รอบ {formatThaiWeekRange(state.weekStartDate)} ·{' '}
+                {cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง'}
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="flex items-center gap-gutter-xs shrink-0">
-          <button
-            type="button"
-            onClick={() => setScreen('customer-confirm')}
-            aria-label="สรุปลูกค้าทั้งหมดและยืนยันยอด"
-            className="min-h-[34px] px-3 py-1 rounded-md bg-brand-red text-white font-label text-label-sm flex items-center gap-1 whitespace-nowrap hover:bg-light-primary transition-colors"
+
+          {/* Desktop Center Workspace Nav Tabs (md+) */}
+          <nav
+            aria-label="เมนูโมดูลขายล่วงหน้า"
+            className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant"
           >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              fact_check
-            </span>
-            <span>สรุปลูกค้า ({customerList.length})</span>
-          </button>
-          {toastMessage && (
-            <span className="hidden md:inline-block px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
-              {toastMessage}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => setScreen('preorder-desktop')}
-            aria-label="มุมมองตารางคอมพิวเตอร์"
-            title="ตาราง 14 กะ (คอมพิวเตอร์)"
-            className="hidden sm:flex w-10 h-10 rounded-full items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[22px]">desktop_windows</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[22px]">
-              {isDark ? 'light_mode' : 'dark_mode'}
-            </span>
-          </button>
+            {tabs.map((tab) => {
+              const active = preorderTab === tab.id;
+              const showPendingBadge = tab.id === 'reserve' && pendingOrdersCount > 0;
+              return (
+                <button
+                  key={`${tab.id}-top`}
+                  type="button"
+                  onClick={() => setPreorderTab(tab.id)}
+                  className={`px-3 py-1.5 min-h-[36px] rounded-md font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-white dark:bg-[#1B1F27] text-brand-red dark:text-dark-primary font-semibold shadow-xs'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                    {tab.icon}
+                  </span>
+                  <span>{tab.label}</span>
+                  {showPendingBadge && (
+                    <span className="font-mono text-[11px] font-semibold text-brand-red tabular-nums">
+                      ({pendingOrdersCount})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-gutter-xs shrink-0">
+            <button
+              type="button"
+              onClick={() => setScreen('customer-confirm')}
+              aria-label="สรุปลูกค้าทั้งหมดและยืนยันยอด"
+              className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-brand-red text-white font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap hover:bg-light-primary transition-colors"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                fact_check
+              </span>
+              <span>สรุปลูกค้า ({customerList.length})</span>
+            </button>
+            {toastMessage && (
+              <span className="hidden lg:inline-block px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+                {toastMessage}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setScreen('preorder-desktop')}
+              aria-label="มุมมองตารางคอมพิวเตอร์"
+              title="ตาราง 14 กะ (คอมพิวเตอร์)"
+              className="hidden sm:flex w-10 h-10 rounded-full items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+            >
+              <span className="material-symbols-outlined text-[22px]">desktop_windows</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="สลับโหมดสว่างหรือมืด"
+              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+            >
+              <span className="material-symbols-outlined text-[22px]">
+                {isDark ? 'light_mode' : 'dark_mode'}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-3xl mx-auto w-full flex flex-col gap-gutter-lg">
+      <main
+        className={`flex-1 px-page-margin md:px-gutter-xl py-gutter-lg mx-auto w-full flex flex-col gap-gutter-lg ${
+          isWideExcelView ? 'max-w-full xl:max-w-[1620px]' : 'max-w-md md:max-w-5xl'
+        }`}
+      >
         {/* Quick Pre-order Week Switcher */}
         <section
           aria-label="สลับสัปดาห์ขายล่วงหน้า"
-          className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex flex-col gap-2 no-print"
+          className="rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant px-4 py-2.5 flex flex-col gap-2 no-print"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <div className="flex flex-wrap items-center gap-2 text-label-sm">
+                <span className="font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
                   รอบขายล่วงหน้า (อา.–ส.)
                 </span>
+                <span aria-hidden="true" className="text-light-outline-variant dark:text-dark-outline-variant">
+                  ·
+                </span>
                 <span
-                  className={`px-2 py-0.5 rounded-sm font-label text-[11px] font-medium ${
+                  className={`font-label font-medium ${
                     isCurrentWeekSaved
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-400'
                   }`}
                 >
                   {isCurrentWeekSaved ? 'บันทึกแล้ว' : 'สัปดาห์ใหม่ (ยังว่าง)'}
@@ -2796,7 +2841,7 @@ export const PreorderHub: React.FC = () => {
 
             {/* Reserve Form (only visible for single/weekly modes) */}
             {reserveMode !== 'queue' && (
-            <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+            <article className="max-w-4xl w-full rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-title text-title-md">
                   {reserveMode === 'single' ? 'เพิ่มรายการจองรายรอบ' : 'กระจายยอดเหมาทั้งสัปดาห์'}
@@ -5344,12 +5389,12 @@ export const PreorderHub: React.FC = () => {
         )}
       </main>
 
-      {/* Sticky Bottom 5-Tab Navigation */}
+      {/* Sticky Bottom 5-Tab Navigation (Mobile only — Desktop uses top workspace bar) */}
       <nav
         aria-label="เมนูโมดูลขายล่วงหน้า"
-        className="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant no-print"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant no-print"
       >
-        <div role="tablist" className="max-w-md md:max-w-3xl mx-auto grid grid-cols-5 py-1.5">
+        <div role="tablist" className="max-w-md mx-auto grid grid-cols-5 py-1.5">
           {tabs.map((tab) => {
             const active = preorderTab === tab.id;
             const showPendingBadge = tab.id === 'reserve' && pendingOrdersCount > 0;
