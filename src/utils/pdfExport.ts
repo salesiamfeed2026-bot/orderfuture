@@ -1,5 +1,6 @@
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
+import { getWeekdayColor } from './weekdayColors';
 
 function sanitizeFileName(name: string): string {
   return name
@@ -14,7 +15,8 @@ function sanitizeFileName(name: string): string {
  */
 export async function exportElementToPdf(
   element: HTMLElement,
-  fileName: string
+  fileName: string,
+  options?: { orientation?: 'portrait' | 'landscape' }
 ): Promise<void> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
@@ -43,7 +45,7 @@ export async function exportElementToPdf(
   });
 
   const pdf = new jsPDF({
-    orientation: 'portrait',
+    orientation: options?.orientation || 'portrait',
     unit: 'mm',
     format: 'a4',
     compress: true,
@@ -111,6 +113,7 @@ export interface CustomerSummaryPdfProductRow {
 }
 
 export interface CustomerSummaryPdfDailyRow {
+  saleDayIndex?: number;
   pickupDateLabel: string;
   pickupWindowLabel: string;
   product: string;
@@ -119,6 +122,7 @@ export interface CustomerSummaryPdfDailyRow {
   total: number;
   status: string;
   paid: boolean;
+  originNote?: string;
 }
 
 function escapeHtml(text: string): string {
@@ -191,20 +195,27 @@ export async function exportCustomerSummaryPdf(params: {
   const dailyRowsHtml =
     dailyRows.length > 0
       ? dailyRows
-          .map(
-            (r, idx) => `
+          .map((r, idx) => {
+            const wc = typeof r.saleDayIndex === 'number' ? getWeekdayColor(r.saleDayIndex) : null;
+            const dateStyle = wc
+              ? `border:1px solid #d1d5db;padding:6px 8px;font-weight:700;background:${wc.pdfBgHex};color:${wc.pdfTextHex};`
+              : `border:1px solid #d1d5db;padding:6px 8px;font-weight:600;`;
+            const originHtml = r.originNote
+              ? `<div style="font-size:10px;color:#047857;margin-top:2px;font-weight:500;">${escapeHtml(r.originNote)}</div>`
+              : '';
+            return `
               <tr style="background:${idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
                 <td style="border:1px solid #d1d5db;padding:6px 8px;">${idx + 1}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;font-weight:600;">${escapeHtml(r.pickupDateLabel)}</td>
+                <td style="${dateStyle}">${escapeHtml(r.pickupDateLabel)}</td>
                 <td style="border:1px solid #d1d5db;padding:6px 8px;">${escapeHtml(r.pickupWindowLabel)}</td>
-                <td style="border:1px solid #d1d5db;padding:6px 8px;font-weight:600;">${escapeHtml(r.product)}</td>
+                <td style="border:1px solid #d1d5db;padding:6px 8px;font-weight:600;">${escapeHtml(r.product)}${originHtml}</td>
                 <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${r.kg.toLocaleString()}</td>
                 <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${r.price}</td>
                 <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:600;">${r.total.toLocaleString()}</td>
                 <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:center;font-size:11px;">${escapeHtml(r.status)} • ${r.paid ? 'ชำระแล้ว' : 'รอชำระ'}</td>
               </tr>
-            `
-          )
+            `;
+          })
           .join('')
       : `<tr><td colspan="8" style="border:1px solid #d1d5db;padding:10px;text-align:center;color:#6b7280;">ยังไม่มีกำหนดการรับสินค้า</td></tr>`;
 
@@ -289,6 +300,329 @@ export async function exportCustomerSummaryPdf(params: {
   document.body.appendChild(container);
   try {
     await exportElementToPdf(container, `ใบสรุปยอด-${customerName}.pdf`);
+  } finally {
+    document.body.removeChild(container);
+  }
+}
+
+export interface ProductionSummaryProductOverview {
+  product: string;
+  shiftANetSupplyKg: number;
+  shiftAReservedKg: number;
+  shiftAEndCumulativeKg: number;
+  shiftBNetSupplyKg: number;
+  shiftBReservedKg: number;
+  shiftBEndCumulativeKg: number;
+  totalReservedKg: number;
+}
+
+export interface ProductionSummaryShiftDayRow {
+  dayIndex?: number;
+  dayLabel: string;
+  isClosed: boolean;
+  netSupplyKg: number;
+  deductedKg: number;
+  cumulativeKg: number;
+  dailyNetKg?: number;
+  provenanceNote?: string;
+  reservedKg: number;
+  bookings: { customer: string; kg: number }[];
+}
+
+export interface ProductionSummaryProductTable {
+  product: string;
+  shiftARows: ProductionSummaryShiftDayRow[];
+  shiftAWeekNetSupply: number;
+  shiftAWeekReserved: number;
+  shiftAEndCumulative: number;
+  shiftBRows: ProductionSummaryShiftDayRow[];
+  shiftBWeekNetSupply: number;
+  shiftBWeekReserved: number;
+  shiftBEndCumulative: number;
+}
+
+export interface ProductionSummaryCustomerSection {
+  customerName: string;
+  totalKg: number;
+  billsCount: number;
+  productDigest: string;
+  pickups: {
+    dayLabel: string;
+    shiftTag: string;
+    product: string;
+    kg: number;
+    status: string;
+  }[];
+}
+
+export interface ProductionSummaryReportData {
+  weekRangeLabel: string;
+  totalNetSupplyKg: number;
+  totalDeductedKg: number;
+  totalBookedKg: number;
+  weekEndCumulativeKg: number;
+  activeCustomersCount: number;
+  activeBillsCount: number;
+  productShiftOverview: ProductionSummaryProductOverview[];
+  productExcelTables: ProductionSummaryProductTable[];
+  customerSections: ProductionSummaryCustomerSection[];
+}
+
+function formatCumCell(val: number): string {
+  if (val < 0) return `<span style="color:#b91c1c;font-weight:700;">ขาด ${Math.abs(val).toLocaleString()}</span>`;
+  if (val === 0) return `<span style="color:#6b7280;">0</span>`;
+  return `<span style="color:#15803d;font-weight:700;">${val.toLocaleString()}</span>`;
+}
+
+/**
+ * Combined A4 Landscape PDF for Factory Production + Sales Management:
+ * 1) Weekly Product x Shift (กะ A / กะ B) Overview
+ * 2) Excel-Style Side-by-Side Schedule per Product (กะ A | กะ B, อา.–ส.)
+ * 3) All Customers Combined Weekly Allocation in ONE Document
+ */
+export async function exportProductionSummaryPdf(
+  data: ProductionSummaryReportData
+): Promise<void> {
+  const container = document.createElement('div');
+  container.style.position = 'fixed';
+  container.style.left = '-10000px';
+  container.style.top = '0';
+  container.style.width = '1122px';
+  container.style.background = '#ffffff';
+  container.style.color = '#111827';
+  container.style.fontFamily = '"Noto Sans Thai", "Prompt", sans-serif';
+  container.style.padding = '20px';
+  container.style.boxSizing = 'border-box';
+  container.style.zIndex = '-1';
+
+  const overviewRowsHtml = data.productShiftOverview
+    .map(
+      (p, idx) => `
+      <tr style="background:${idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
+        <td style="border:1px solid #d1d5db;padding:6px 8px;font-weight:700;">${escapeHtml(p.product)}</td>
+        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${p.shiftANetSupplyKg.toLocaleString()}</td>
+        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:600;">${p.shiftAReservedKg.toLocaleString()}</td>
+        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${formatCumCell(p.shiftAEndCumulativeKg)}</td>
+        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${p.shiftBNetSupplyKg.toLocaleString()}</td>
+        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:600;">${p.shiftBReservedKg.toLocaleString()}</td>
+        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;">${formatCumCell(p.shiftBEndCumulativeKg)}</td>
+        <td style="border:1px solid #d1d5db;padding:6px 8px;text-align:right;font-weight:700;color:#b91c1c;">${p.totalReservedKg.toLocaleString()}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const renderShiftMiniTable = (
+    product: string,
+    shiftTitle: string,
+    rows: ProductionSummaryShiftDayRow[],
+    weekNet: number,
+    weekRes: number,
+    endCum: number
+  ) => {
+    const bodyHtml = rows
+      .map((r, idx) => {
+        const wc = getWeekdayColor(typeof r.dayIndex === 'number' ? r.dayIndex : idx);
+        const custText =
+          r.bookings.length > 0
+            ? r.bookings
+                .map((b) => `${escapeHtml(b.customer)} (${b.kg.toLocaleString()})`)
+                .join(' · ')
+            : r.isClosed
+              ? 'หยุด'
+              : '—';
+        const provHtml = r.provenanceNote
+          ? `<div style="font-size:9px;color:#047857;font-weight:500;margin-top:2px;line-height:1.2;">${escapeHtml(r.provenanceNote)}</div>`
+          : '';
+        const dailyNetVal = r.dailyNetKg ?? 0;
+        const dailyNetText = r.isClosed
+          ? '—'
+          : dailyNetVal > 0
+            ? `<span style="color:#047857;font-weight:700;">+${dailyNetVal.toLocaleString()}</span>`
+            : dailyNetVal < 0
+              ? `<span style="color:#b91c1c;font-weight:700;">-${Math.abs(dailyNetVal).toLocaleString()}</span>`
+              : `<span style="color:#6b7280;">0</span>`;
+        return `
+          <tr style="background:${r.isClosed ? '#fef2f2' : idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
+            <td style="border:1px solid #d1d5db;padding:4px 6px;white-space:nowrap;font-weight:700;background:${wc.pdfBgHex};color:${wc.pdfTextHex};">${escapeHtml(r.dayLabel)}${r.isClosed ? ' (ปิด)' : ''}</td>
+            <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${r.isClosed ? '—' : r.netSupplyKg.toLocaleString()}</td>
+            <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;vertical-align:top;">
+              <div>${formatCumCell(r.cumulativeKg)}</div>
+              ${provHtml}
+            </td>
+            <td style="border:1px solid #d1d5db;padding:4px 6px;">${custText}</td>
+            <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;white-space:nowrap;">${dailyNetText}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    return `
+      <div style="flex:1;min-width:0;border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;">
+        <div style="background:#f3f4f6;padding:5px 8px;font-size:11.5px;font-weight:700;display:flex;justify-content:space-between;border-bottom:1px solid #cbd5e1;">
+          <span>${escapeHtml(product)} · ${escapeHtml(shiftTitle)}</span>
+          <span>ปลายสัปดาห์: ${formatCumCell(endCum)} กก.</span>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:10.5px;">
+          <thead>
+            <tr style="background:#1f2937;color:#ffffff;">
+              <th style="border:1px solid #374151;padding:4px 6px;text-align:left;width:72px;">วัน</th>
+              <th style="border:1px solid #374151;padding:4px 6px;text-align:right;width:62px;">มีสุทธิ</th>
+              <th style="border:1px solid #374151;padding:4px 6px;text-align:right;width:96px;">เหลือสะสม</th>
+              <th style="border:1px solid #374151;padding:4px 6px;text-align:left;">ลูกค้าที่เข้ารับ (กก.)</th>
+              <th style="border:1px solid #374151;padding:4px 6px;text-align:right;width:54px;">ท้ายกะ</th>
+            </tr>
+          </thead>
+          <tbody>${bodyHtml}</tbody>
+          <tfoot>
+            <tr style="background:#f8fafc;font-weight:700;">
+              <td style="border:1px solid #d1d5db;padding:4px 6px;">รวมสัปดาห์</td>
+              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${weekNet.toLocaleString()}</td>
+              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${formatCumCell(endCum)}</td>
+              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">จองรวม ${weekRes.toLocaleString()} กก.</td>
+              <td style="border:1px solid #d1d5db;padding:4px 6px;text-align:right;">${formatCumCell(endCum)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    `;
+  };
+
+  const excelTablesHtml = data.productExcelTables
+    .map(
+      (pt) => `
+      <div style="display:flex;gap:10px;margin-bottom:10px;align-items:flex-start;">
+        ${renderShiftMiniTable(
+          pt.product,
+          'กะ A (เช้า 06:00–15:40)',
+          pt.shiftARows,
+          pt.shiftAWeekNetSupply,
+          pt.shiftAWeekReserved,
+          pt.shiftAEndCumulative
+        )}
+        ${renderShiftMiniTable(
+          pt.product,
+          'กะ B (ค่ำ 20:00–04:00)',
+          pt.shiftBRows,
+          pt.shiftBWeekNetSupply,
+          pt.shiftBWeekReserved,
+          pt.shiftBEndCumulative
+        )}
+      </div>
+    `
+    )
+    .join('');
+
+  const customersRowsHtml =
+    data.customerSections.length > 0
+      ? data.customerSections
+          .map((c, idx) => {
+            const pickupSummary = c.pickups
+              .map(
+                (p) =>
+                  `${escapeHtml(p.dayLabel)} ${escapeHtml(p.shiftTag.split(' ')[0] + ' ' + p.shiftTag.split(' ')[1])} · ${escapeHtml(p.product)} ${p.kg.toLocaleString()} กก.`
+              )
+              .join(' | ');
+            return `
+              <tr style="background:${idx % 2 === 1 ? '#f9fafb' : '#ffffff'};">
+                <td style="border:1px solid #d1d5db;padding:5px 7px;text-align:center;">${idx + 1}</td>
+                <td style="border:1px solid #d1d5db;padding:5px 7px;font-weight:700;">${escapeHtml(c.customerName)}</td>
+                <td style="border:1px solid #d1d5db;padding:5px 7px;text-align:right;font-weight:700;color:#b91c1c;">${c.totalKg.toLocaleString()}</td>
+                <td style="border:1px solid #d1d5db;padding:5px 7px;">${escapeHtml(c.productDigest)}</td>
+                <td style="border:1px solid #d1d5db;padding:5px 7px;font-size:10.5px;">${pickupSummary}</td>
+              </tr>
+            `;
+          })
+          .join('')
+      : `<tr><td colspan="5" style="border:1px solid #d1d5db;padding:10px;text-align:center;color:#6b7280;">ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้</td></tr>`;
+
+  container.innerHTML = `
+    <div style="background:#ffffff;color:#111827;">
+      <div style="display:flex;justify-content:space-between;align-items:center;background:#C91E24;color:#ffffff;padding:12px 18px;border-radius:6px;">
+        <div>
+          <div style="font-size:11.5px;opacity:0.9;">SIAM FEED &amp; FOOD • เอกสารรวมฝ่ายผลิต &amp; จัดสรรยอดขายทั้งหมด</div>
+          <div style="font-size:20px;font-weight:700;margin-top:2px;">สรุปรวมยอดผลิต-จอง-เหลือ &amp; รายการลูกค้าทั้งหมด (รอบ ${escapeHtml(data.weekRangeLabel)})</div>
+        </div>
+        <div style="text-align:right;font-size:11.5px;">
+          <div>ลูกค้า ${data.activeCustomersCount} ราย • ${data.activeBillsCount} รายการจอง</div>
+          <div>ออกเอกสารเมื่อ ${new Date().toLocaleDateString('th-TH')}</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px;">
+        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
+          <div style="font-size:11px;color:#4b5563;">ยอดมีสุทธิขายทั้งสัปดาห์ (หลังหักช่องทาง ${data.totalDeductedKg.toLocaleString()})</div>
+          <div style="font-size:18px;font-weight:700;">${data.totalNetSupplyKg.toLocaleString()} กก.</div>
+        </div>
+        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
+          <div style="font-size:11px;color:#4b5563;">ยอดลูกค้าจองรวมทั้งหมด</div>
+          <div style="font-size:18px;font-weight:700;color:#b91c1c;">${data.totalBookedKg.toLocaleString()} กก.</div>
+        </div>
+        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
+          <div style="font-size:11px;color:#4b5563;">คงเหลือสะสมปลายสัปดาห์</div>
+          <div style="font-size:18px;font-weight:700;">${formatCumCell(data.weekEndCumulativeKg)} กก.</div>
+        </div>
+        <div style="border:1px solid #d1d5db;border-radius:6px;padding:8px 12px;background:#f9fafb;">
+          <div style="font-size:11px;color:#4b5563;">จำนวนลูกค้า / รายการ</div>
+          <div style="font-size:18px;font-weight:700;">${data.activeCustomersCount} ราย / ${data.activeBillsCount} บิล</div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:5px;">
+          1. สรุปรวมทั้งสัปดาห์แยกตามสินค้า และ กะ A / กะ B (กก.)
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:11px;">
+          <thead>
+            <tr style="background:#1f2937;color:#ffffff;">
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:left;">สินค้า</th>
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ A มีสุทธิ</th>
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ A จองลูกค้า</th>
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ A สะสม</th>
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ B มีสุทธิ</th>
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ B จองลูกค้า</th>
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">กะ B สะสม</th>
+              <th style="border:1px solid #374151;padding:6px 8px;text-align:right;">รวมจองทั้งหมด</th>
+            </tr>
+          </thead>
+          <tbody>${overviewRowsHtml}</tbody>
+        </table>
+      </div>
+
+      <div style="margin-top:14px;">
+        <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:5px;">
+          2. ตารางรายวัน กะ A คู่ กะ B (อา.–ส.) และลูกค้าที่เข้ารับแต่ละรอบ
+        </div>
+        ${excelTablesHtml}
+      </div>
+
+      <div style="margin-top:12px;">
+        <div style="font-size:13px;font-weight:700;color:#991b1b;margin-bottom:5px;">
+          3. สรุปรวมรายลูกค้าทุกรายในสัปดาห์นี้ (${data.customerSections.length} ราย)
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:11px;">
+          <thead>
+            <tr style="background:#1f2937;color:#ffffff;">
+              <th style="border:1px solid #374151;padding:5px 7px;text-align:center;width:30px;">#</th>
+              <th style="border:1px solid #374151;padding:5px 7px;text-align:left;width:150px;">ชื่อลูกค้า</th>
+              <th style="border:1px solid #374151;padding:5px 7px;text-align:right;width:85px;">รวม (กก.)</th>
+              <th style="border:1px solid #374151;padding:5px 7px;text-align:left;width:220px;">สรุปแยกสินค้า</th>
+              <th style="border:1px solid #374151;padding:5px 7px;text-align:left;">ตารางวัน-กะรับของ</th>
+            </tr>
+          </thead>
+          <tbody>${customersRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(container);
+  try {
+    await exportElementToPdf(
+      container,
+      `สรุปรวมส่งฝ่ายผลิต-${data.weekRangeLabel}.pdf`,
+      { orientation: 'landscape' }
+    );
   } finally {
     document.body.removeChild(container);
   }

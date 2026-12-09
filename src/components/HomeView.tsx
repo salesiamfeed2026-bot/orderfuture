@@ -5,11 +5,11 @@ import {
   formatActualTodayThaiDate,
   formatSaleDayDate,
   formatSaleDayNumMonth,
-  formatShiftProdDate,
   formatThaiDayDate,
   formatThaiWeekRange,
   useAppStore,
 } from '../store/useAppStore';
+import { getWeekdayColor } from '../utils/weekdayColors';
 
 export const HomeView: React.FC = () => {
   const {
@@ -78,17 +78,17 @@ export const HomeView: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background flex flex-col">
-      {/* Red App Header */}
-      <header className="holo-header sticky top-0 z-30 bg-brand-red text-light-on-primary-container px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
+      {/* Clean White Day / Black Night Header */}
+      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-sm min-w-0">
-          <span className="material-symbols-outlined text-[26px] shrink-0" aria-hidden="true">
+          <span className="material-symbols-outlined text-[26px] text-brand-red shrink-0" aria-hidden="true">
             storefront
           </span>
           <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight text-light-on-primary truncate">
+            <h1 className="font-headline text-title-lg leading-tight truncate">
               ระบบขายไก่สด
             </h1>
-            <p className="font-label text-label-sm text-light-on-primary/90 truncate">
+            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
               วันนี้ {todayLabel} • ขายล่วงหน้ารอบ {weekRangeLabel}
             </p>
           </div>
@@ -104,10 +104,10 @@ export const HomeView: React.FC = () => {
                 setScreen('settings');
               }
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-60 text-light-on-primary font-label text-label-sm whitespace-nowrap transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red disabled:opacity-60 font-label text-label-sm whitespace-nowrap transition-colors"
             title={user ? `ซิงก์แล้ว: ${user.email}` : 'กดเพื่อเชื่อมต่อซิงก์ข้ามเครื่อง'}
           >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+            <span className="material-symbols-outlined text-[16px] text-brand-red" aria-hidden="true">
               {isSigningInGoogle
                 ? 'hourglass_top'
                 : cloudStatus === 'synced'
@@ -133,7 +133,7 @@ export const HomeView: React.FC = () => {
             type="button"
             onClick={() => setScreen('settings')}
             aria-label="ตั้งค่าระบบ"
-            className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
           >
             <span className="material-symbols-outlined text-[22px]">settings</span>
           </button>
@@ -141,7 +141,7 @@ export const HomeView: React.FC = () => {
             type="button"
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
           >
             <span className="material-symbols-outlined text-[22px]">
               {isDark ? 'light_mode' : 'dark_mode'}
@@ -151,7 +151,7 @@ export const HomeView: React.FC = () => {
             type="button"
             onClick={lockApp}
             aria-label="ล็อกหน้าจอ"
-            className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
           >
             <span className="material-symbols-outlined text-[22px]">lock</span>
           </button>
@@ -273,25 +273,10 @@ export const HomeView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                สรุปยอดขายทั้งวัน — วันขาย {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)}
+                สรุปยอดประจำวัน — {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)}
               </h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                รอบเช้า (06:00–15:40): กะ B คืน
-                {formatShiftProdDate(
-                  state.weekStartDate,
-                  daySummary.prevBShift.id,
-                  'B',
-                  daySummary.prevBShift.shortLabel
-                )}{' '}
-                เหลือ + กะ A เช้า
-                {formatShiftProdDate(
-                  state.weekStartDate,
-                  daySummary.currAShift.id,
-                  'A',
-                  daySummary.currAShift.shortLabel
-                )}{' '}
-                • รอบค่ำคืนนี้ (20:00–04:00): กะ B คืนนี้ (เหลือ{' '}
-                {daySummary.tonightBShiftStock.totalRemainingKg.toLocaleString()} กก.)
+                กะ A เช้า (06:00–15:40) เหลือสะสม {daySummary.currAShiftStock.totalSignedRemainingKg.toLocaleString()} กก. · กะ B ค่ำ (20:00–04:00) เหลือสะสม {daySummary.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()} กก.
               </p>
             </div>
             <button
@@ -307,35 +292,32 @@ export const HomeView: React.FC = () => {
             </button>
           </div>
 
-          {/* 7-Day Selector with Real Dates */}
+          {/* 7-Day Selector with Real Dates + 7 Thai Weekday Colors */}
           <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายดูสรุปทั้งวัน">
             {SALE_DAY_ORDER.map((idx) => {
               const label = DAYS_SHORT[idx];
               const dateText = formatSaleDayNumMonth(state.weekStartDate, idx);
               const dInfo = getSaleDayInfo(idx);
               const isSelected = selectedSummaryDay === idx;
+              const dayColor = getWeekdayColor(idx);
               return (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => setSelectedSummaryDay(idx)}
-                  className={`min-h-[54px] px-0.5 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors ${
+                  className={`min-h-[54px] px-0.5 py-1 rounded-md border font-label text-label-sm flex flex-col items-center justify-center transition-colors ${
                     isSelected
-                      ? 'bg-brand-red text-light-on-primary-container'
-                      : dInfo.isSaleDayClosed
-                        ? 'bg-light-error-container/60 text-light-on-error-container'
-                        : dInfo.hasDeficit
-                          ? 'bg-light-error-container/40 border border-light-error text-light-error dark:text-dark-error'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                      ? dayColor.pickerActiveClass
+                      : `${dayColor.pickerIdleClass} ${dInfo.isSaleDayClosed ? 'opacity-55' : ''}`
                   }`}
                 >
                   <span className={`leading-tight ${dInfo.isSaleDayClosed ? 'line-through' : ''}`}>
                     {label}
                   </span>
-                  <span className="text-[9px] leading-tight opacity-85 whitespace-nowrap">
+                  <span className="text-[9px] leading-tight opacity-90 whitespace-nowrap">
                     {dateText}
                   </span>
-                  <span className="text-[10px] leading-tight font-mono opacity-90 tabular-nums">
+                  <span className="text-[10px] leading-tight font-mono opacity-95 tabular-nums">
                     {dInfo.isSaleDayClosed
                       ? 'หยุด'
                       : dInfo.hasDeficit
@@ -351,18 +333,24 @@ export const HomeView: React.FC = () => {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 tabular-nums">
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
               <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                กองรวมรอบเช้า (Bคืนก่อน+Aเช้า)
+                ผลิตวันนี้ (A + B)
               </span>
               <span className="font-mono text-title-md">
-                {daySummary.morningPoolStock.totalSourceKg.toLocaleString()} กก.
+                {daySummary.totalSourceKg.toLocaleString()} กก.
+              </span>
+              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                A {daySummary.currAShiftStock.totalSourceKg.toLocaleString()} · B {daySummary.tonightBShiftStock.totalSourceKg.toLocaleString()}
               </span>
             </div>
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
               <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                หักช่องทาง
+                หักช่องทาง / ทบเมื่อวาน
               </span>
               <span className="font-mono text-title-md">
                 {daySummary.totalDeductedKg.toLocaleString()} กก.
+              </span>
+              <span className="block font-mono text-[11px] text-light-primary dark:text-dark-primary">
+                ทบเมื่อวาน {(daySummary.currAShiftStock.totalPrevCarryoverKg + daySummary.tonightBShiftStock.totalPrevCarryoverKg).toLocaleString()} กก.
               </span>
             </div>
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
@@ -378,50 +366,55 @@ export const HomeView: React.FC = () => {
             </div>
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
               <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                {daySummary.totalSignedRemainingKg < 0 ? 'ขาดกำลังผลิต' : 'เหลือพร้อมขาย'}
+                เหลือสะสม (A / B)
               </span>
               <span
                 className={`font-mono text-title-md ${
-                  daySummary.totalSignedRemainingKg < 0
+                  daySummary.hasDeficit || daySummary.totalSignedRemainingKg < 0
                     ? 'text-light-error dark:text-dark-error'
                     : 'text-success dark:text-success-container'
                 }`}
               >
                 {daySummary.totalSignedRemainingKg.toLocaleString()} กก.
               </span>
+              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                A {daySummary.currAShiftStock.totalSignedRemainingKg.toLocaleString()} · B {daySummary.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()}
+              </span>
             </div>
           </div>
 
           {/* Per-Product Breakdown Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 tabular-nums">
-            {daySummary.rows.map((row) => (
-              <div
-                key={row.product}
-                className={`rounded-sm px-2.5 py-1.5 border text-label-sm ${
-                  row.signedRemainingKg < 0
-                    ? 'bg-light-error-container/50 border-light-error text-light-on-error-container'
-                    : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-label truncate">{row.product}</span>
-                  <span
-                    className={`font-mono text-[11px] whitespace-nowrap ${
-                      row.signedRemainingKg < 0
-                        ? 'text-light-error dark:text-dark-error font-semibold'
-                        : 'text-success dark:text-success-container'
-                    }`}
-                  >
-                    {row.signedRemainingKg < 0
-                      ? `ลบ ${row.signedRemainingKg}`
-                      : `เหลือ ${row.remainingKg}`}
-                  </span>
+            {daySummary.rows.map((row) => {
+              const hasAnyDeficit = row.currACumulativeKg < 0 || row.currBCumulativeKg < 0;
+              return (
+                <div
+                  key={row.product}
+                  className={`rounded-sm px-2.5 py-1.5 border text-label-sm ${
+                    hasAnyDeficit
+                      ? 'bg-light-error-container/50 border-light-error text-light-on-error-container'
+                      : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-label truncate">{row.product}</span>
+                    <span
+                      className={`font-mono text-[11px] whitespace-nowrap ${
+                        hasAnyDeficit
+                          ? 'text-light-error dark:text-dark-error font-semibold'
+                          : 'text-success dark:text-success-container'
+                      }`}
+                    >
+                      A {row.currACumulativeKg} · B {row.currBCumulativeKg}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] opacity-80">
+                    มี {row.netSupplyKg} · จอง {row.reservedKg}
+                    {row.pulledFromPrevKg > 0 ? ` · ทบ +${row.pulledFromPrevKg}` : ''}
+                  </div>
                 </div>
-                <div className="font-mono text-[11px] opacity-80">
-                  ผลิต {row.sourceKg} • หัก {row.deductedKg} • จอง {row.reservedKg}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -552,23 +545,25 @@ export const HomeView: React.FC = () => {
             <span className="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">
               schedule
             </span>
-            <span>กะผลิต (ฝ่ายผลิต) &amp; เวลารับของ (ลูกค้า)</span>
+            <span>ระบบบัญชีสต็อกแบบ Excel (แยก กะ A และ กะ B · ทบสะสมอัตโนมัติ)</span>
           </h3>
           <div className="grid grid-cols-1 gap-gutter-xs font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
             <p>
               <strong className="text-light-on-surface dark:text-dark-on-surface">
-                1. รอบเช้า (06:00–15:40 น. • กะ A):
+                1. กะ A เช้า (06:00–15:40 น.):
               </strong>{' '}
-              ตัดจากกองรวมของ <strong className="text-light-on-surface dark:text-dark-on-surface">กะ B คืนก่อนหน้า (ส่วนที่เหลือ) + กะ A เช้าวันนี้</strong> (ชำระก่อน 16:00 น. วันก่อนรับ)
+              นับยอดที่มีวันนี้แยกเฉพาะกะ A และทบยอดเหลือเมื่อวานเป็น{' '}
+              <strong className="text-light-on-surface dark:text-dark-on-surface">เหลือสะสม</strong> ให้อัตโนมัติ (ชำระก่อน 16:00 น. วันก่อนรับ)
             </p>
             <p>
               <strong className="text-light-on-surface dark:text-dark-on-surface">
-                2. รอบค่ำคืนนี้ (20:00–04:00 น. • กะ B):
+                2. กะ B ค่ำ (20:00–04:00 น.):
               </strong>{' '}
-              ลูกค้ามารับคิว 20:00–04:00 น. จากยอดผลิต กะ B คืนนั้น (ส่วนที่เหลือยกไปรวมรอบเช้าวันถัดไป)
+              แยกบัญชีอิสระจาก กะ A ทบยอดสะสมต่อเนื่องรายวัน • หากกะใดขาดสามารถกด{' '}
+              <strong className="text-light-on-surface dark:text-dark-on-surface">ดึงข้ามกะ</strong> หรือโยกลูกค้าไปรับอีกกะได้ทันที
             </p>
             <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
-              รอบสัปดาห์นี้: อาทิตย์ กะ A หยุด → เริ่มผลิต กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} (20:00–04:00) + กะ A เช้า{formatSaleDayDate(state.weekStartDate, 1)} (06:00–15:40) → จบเสาร์ กะ A เช้า{formatSaleDayDate(state.weekStartDate, 6)}
+              รอบสัปดาห์นี้: อาทิตย์ {formatThaiDayDate(state.weekStartDate, 0)} – เสาร์ {formatSaleDayDate(state.weekStartDate, 6)}
             </p>
           </div>
         </section>

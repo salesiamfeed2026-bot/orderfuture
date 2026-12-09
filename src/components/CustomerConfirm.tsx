@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  DAYS_FULL,
   SALE_DAY_ORDER,
   SHIFTS_14,
   formatCustomerPickupLabel,
@@ -9,13 +10,17 @@ import {
   normalizeProductBaseName,
   useAppStore,
 } from '../store/useAppStore';
-import { exportCustomerSummaryPdf } from '../utils/pdfExport';
+import { exportCustomerSummaryPdf, exportProductionSummaryPdf } from '../utils/pdfExport';
+import { buildProductionSummaryReportData } from '../utils/productionSummaryBuilder';
+import { getWeekdayColor } from '../utils/weekdayColors';
+import { ReservationEditModal } from './ReservationEditModal';
 
 interface WeeklyProductRow {
   product: string;
   totalKg: number;
   totalBaht: number;
   prices: number[];
+  pickupCount: number;
   allConfirmed: boolean;
   allPaid: boolean;
 }
@@ -33,6 +38,9 @@ interface DailyPickupRow {
   paid: boolean;
   status: string;
   isBatch: boolean;
+  teamOriginNote?: string;
+  customerOriginNote?: string;
+  changedNote?: string;
 }
 
 interface CustomerDirectoryCard {
@@ -51,13 +59,17 @@ export const CustomerConfirm: React.FC = () => {
     isDark,
     toggleTheme,
     confirmCustomerOrder,
+    getSaleDayInfo,
     showToast,
     selectedConfirmCustomer,
     setSelectedConfirmCustomer,
   } = useAppStore();
   const [viewMode, setViewMode] = useState<'link' | 'line'>('link');
   const [copiedSummaryPreview, setCopiedSummaryPreview] = useState<string | null>(null);
+  const [includeOriginForCustomer, setIncludeOriginForCustomer] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [isDownloadingAllProdPdf, setIsDownloadingAllProdPdf] = useState(false);
+  const [editingResId, setEditingResId] = useState<string | null>(null);
 
   const customerDirectory: CustomerDirectoryCard[] = useMemo(() => {
     const map = new Map<
@@ -135,7 +147,7 @@ export const CustomerConfirm: React.FC = () => {
     [state.reservations, activeCustomer]
   );
 
-  // 1. Weekly totals compiled by product (automatically combines all single + weekly batch orders)
+  // 1. Weekly totals compiled by product (displayed as top summary cards)
   const weeklyProductSummary: WeeklyProductRow[] = useMemo(() => {
     if (activeItems.length === 0) return [];
     const map = new Map<
@@ -145,6 +157,7 @@ export const CustomerConfirm: React.FC = () => {
         totalKg: number;
         totalBaht: number;
         priceSet: Set<number>;
+        pickupCount: number;
         allConfirmed: boolean;
         allPaid: boolean;
       }
@@ -158,6 +171,7 @@ export const CustomerConfirm: React.FC = () => {
         existing.totalKg += r.kg;
         existing.totalBaht += baht;
         existing.priceSet.add(r.price);
+        existing.pickupCount += 1;
         existing.allConfirmed = existing.allConfirmed && r.status === 'คอนเฟิร์ม';
         existing.allPaid = existing.allPaid && !!r.paid;
       } else {
@@ -166,6 +180,7 @@ export const CustomerConfirm: React.FC = () => {
           totalKg: r.kg,
           totalBaht: baht,
           priceSet: new Set([r.price]),
+          pickupCount: 1,
           allConfirmed: r.status === 'คอนเฟิร์ม',
           allPaid: !!r.paid,
         });
@@ -177,13 +192,13 @@ export const CustomerConfirm: React.FC = () => {
       totalKg: v.totalKg,
       totalBaht: v.totalBaht,
       prices: Array.from(v.priceSet),
+      pickupCount: v.pickupCount,
       allConfirmed: v.allConfirmed,
       allPaid: v.allPaid,
     }));
   }, [activeItems]);
 
-  // 2. Chronological day-by-day & pickup-window schedule (Sun -> Sat, Morning 06:00-15:40 before Night 20:00-04:00)
-  // Never exposes internal shift codes (กะ B / กะ A) to the customer.
+  // 2. Chronological day-by-day & pickup-window schedule with provenance notes
   const dailyPickupSchedule: DailyPickupRow[] = useMemo(() => {
     if (activeItems.length === 0) return [];
     const mapped = activeItems.map((r) => {
@@ -199,6 +214,21 @@ export const CustomerConfirm: React.FC = () => {
         state.weekStartDate
       );
       const isEveningWait = !!r.shiftLabel?.includes('รอรับค่ำ');
+
+      const dayInfo = getSaleDayInfo(saleDayIndex);
+      const shiftStock = r.shiftCode === 'B' ? dayInfo.tonightBShiftStock : dayInfo.currAShiftStock;
+      const stockRow = shiftStock.rows.find(
+        (sr) => normalizeProductBaseName(sr.product) === normalizeProductBaseName(r.product)
+      );
+      const teamOriginNote = stockRow?.provenanceNote;
+      const uniqueDates = Array.from(
+        new Set((stockRow?.pulledSources || []).map((s) => s.fromDateLabel))
+      );
+      const customerOriginNote =
+        uniqueDates.length > 0
+          ? `ส่วนหนึ่งมาจากรอบผลิต ${uniqueDates.join(', ')}`
+          : undefined;
+
       return {
         id: r.id,
         saleDayIndex,
@@ -213,6 +243,9 @@ export const CustomerConfirm: React.FC = () => {
         paid: !!r.paid,
         status: r.status,
         isBatch: !!r.batchId,
+        teamOriginNote,
+        customerOriginNote,
+        changedNote: r.changedNote,
       };
     });
 
@@ -226,7 +259,7 @@ export const CustomerConfirm: React.FC = () => {
     });
 
     return mapped.map(({ shiftOrder: _shiftOrder, ...row }) => row);
-  }, [activeItems, state.weekStartDate]);
+  }, [activeItems, state.weekStartDate, getSaleDayInfo]);
 
   const totalKg = useMemo(() => activeItems.reduce((s, r) => s + r.kg, 0), [activeItems]);
   const grandTotal = useMemo(
@@ -280,7 +313,18 @@ export const CustomerConfirm: React.FC = () => {
         customerName: activeCustomer,
         weekRangeLabel,
         weeklyProducts: weeklyProductSummary,
-        dailyRows: dailyPickupSchedule,
+        dailyRows: dailyPickupSchedule.map((r) => ({
+          saleDayIndex: r.saleDayIndex,
+          pickupDateLabel: r.pickupDateLabel,
+          pickupWindowLabel: r.pickupWindowLabel,
+          product: r.product,
+          kg: r.kg,
+          price: r.price,
+          total: r.total,
+          status: r.status,
+          paid: r.paid,
+          originNote: includeOriginForCustomer ? r.customerOriginNote : undefined,
+        })),
         totalKg,
         grandTotal,
         hasShiftBUnpaid,
@@ -292,6 +336,20 @@ export const CustomerConfirm: React.FC = () => {
       showToast('ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองอีกครั้ง');
     } finally {
       setIsDownloadingPdf(false);
+    }
+  };
+
+  const handleDownloadAllProductionPdf = async () => {
+    if (isDownloadingAllProdPdf) return;
+    setIsDownloadingAllProdPdf(true);
+    try {
+      const reportData = buildProductionSummaryReportData(state, getSaleDayInfo);
+      await exportProductionSummaryPdf(reportData);
+      showToast('ดาวน์โหลดไฟล์สรุปรวมทุกลูกค้า & ฝ่ายผลิต (PDF) เรียบร้อยแล้ว');
+    } catch {
+      showToast('ไม่สามารถสร้างไฟล์ PDF รวมได้ กรุณาลองอีกครั้ง');
+    } finally {
+      setIsDownloadingAllProdPdf(false);
     }
   };
 
@@ -318,10 +376,13 @@ export const CustomerConfirm: React.FC = () => {
 
     const scheduleLines =
       dailyPickupSchedule.length > 0
-        ? dailyPickupSchedule.map(
-            (r) =>
-              `• ${r.pickupFullLabel} — ${r.product} ${r.kg.toLocaleString()} กก. x ${r.price} บ. = ${r.total.toLocaleString()} บ.`
-          )
+        ? dailyPickupSchedule.map((r) => {
+            const originSuffix =
+              includeOriginForCustomer && r.customerOriginNote
+                ? ` (${r.customerOriginNote})`
+                : '';
+            return `• ${r.pickupFullLabel} — ${r.product} ${r.kg.toLocaleString()} กก. x ${r.price} บ. = ${r.total.toLocaleString()} บ.${originSuffix}`;
+          })
         : ['• ยังไม่มีกำหนดการรับสินค้า'];
 
     const text = [
@@ -366,8 +427,8 @@ export const CustomerConfirm: React.FC = () => {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      // Header bar
-      ctx.fillStyle = '#D32F2F';
+      // Clean white/brand accent header bar
+      ctx.fillStyle = '#DC2626';
       ctx.fillRect(0, 0, canvas.width, 114);
 
       ctx.fillStyle = '#FFFFFF';
@@ -381,16 +442,16 @@ export const CustomerConfirm: React.FC = () => {
       ctx.textAlign = 'left';
 
       // Pickup summary row
-      ctx.fillStyle = '#5B403D';
+      ctx.fillStyle = '#475569';
       ctx.font = '400 20px "Noto Sans Thai", sans-serif';
       ctx.fillText('กำหนดรับสินค้า', 36, 158);
-      ctx.fillStyle = '#271816';
+      ctx.fillStyle = '#0F172A';
       ctx.font = '600 19px "Noto Sans Thai", sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(shiftsSummary.slice(0, 42), 744, 158);
       ctx.textAlign = 'left';
 
-      ctx.strokeStyle = '#E4BEBA';
+      ctx.strokeStyle = '#CBD5E1';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(36, 182);
@@ -399,19 +460,19 @@ export const CustomerConfirm: React.FC = () => {
 
       // Section 1: Weekly totals by product
       let y = 218;
-      ctx.fillStyle = '#D32F2F';
+      ctx.fillStyle = '#DC2626';
       ctx.font = '700 20px "Noto Sans Thai", sans-serif';
       ctx.fillText('1. สรุปรวมทั้งสัปดาห์ (แยกตามสินค้า)', 36, y);
       y += 34;
 
       if (visibleProducts.length === 0) {
-        ctx.fillStyle = '#5B403D';
+        ctx.fillStyle = '#475569';
         ctx.font = '400 19px "Noto Sans Thai", sans-serif';
         ctx.fillText('ยังไม่มีรายการสั่งจอง', 36, y);
         y += 34;
       } else {
         visibleProducts.forEach((p) => {
-          ctx.fillStyle = '#271816';
+          ctx.fillStyle = '#0F172A';
           ctx.font = '600 19px "Noto Sans Thai", sans-serif';
           ctx.fillText(`• ${p.product}`, 44, y);
           ctx.textAlign = 'right';
@@ -434,23 +495,26 @@ export const CustomerConfirm: React.FC = () => {
       y += 34;
 
       // Section 2: Daily pickup schedule
-      ctx.fillStyle = '#D32F2F';
+      ctx.fillStyle = '#DC2626';
       ctx.font = '700 20px "Noto Sans Thai", sans-serif';
       ctx.fillText('2. รายละเอียดวันและเวลารับสินค้า', 36, y);
       y += 34;
 
       if (visibleSchedule.length === 0) {
-        ctx.fillStyle = '#5B403D';
+        ctx.fillStyle = '#475569';
         ctx.font = '400 19px "Noto Sans Thai", sans-serif';
         ctx.fillText('ยังไม่มีกำหนดการรับสินค้า', 36, y);
         y += 40;
       } else {
         visibleSchedule.forEach((row, idx) => {
-          ctx.fillStyle = '#271816';
+          const dayCol = getWeekdayColor(row.saleDayIndex);
+          ctx.fillStyle = dayCol.pdfBgHex;
+          ctx.fillRect(36, y - 16, 12, 22);
+          ctx.fillStyle = '#0F172A';
           ctx.font = '400 18px "Noto Sans Thai", sans-serif';
           ctx.fillText(
             `${idx + 1}. ${row.pickupFullLabel} • ${row.product} ${row.kg.toLocaleString()} กก.`,
-            40,
+            56,
             y
           );
           ctx.textAlign = 'right';
@@ -460,7 +524,7 @@ export const CustomerConfirm: React.FC = () => {
           y += 40;
         });
         if (hasMoreSchedule) {
-          ctx.fillStyle = '#5B403D';
+          ctx.fillStyle = '#475569';
           ctx.font = '400 17px "Noto Sans Thai", sans-serif';
           ctx.fillText(`...และอีก ${dailyPickupSchedule.length - 14} รายการ (ดูทั้งหมดในลิงก์)`, 40, y - 6);
           y += 30;
@@ -474,10 +538,10 @@ export const CustomerConfirm: React.FC = () => {
 
       // Grand Total
       const totalY = y + 48;
-      ctx.fillStyle = '#271816';
+      ctx.fillStyle = '#0F172A';
       ctx.font = '700 23px "Noto Sans Thai", sans-serif';
       ctx.fillText(`รวมสุทธิ (${totalKg.toLocaleString()} กก.)`, 36, totalY);
-      ctx.fillStyle = '#D32F2F';
+      ctx.fillStyle = '#DC2626';
       ctx.font = '700 32px "Prompt", sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(`${grandTotal.toLocaleString()} บ.`, 744, totalY + 2);
@@ -485,9 +549,9 @@ export const CustomerConfirm: React.FC = () => {
 
       // Bottom Notice Box
       const boxY = totalY + 30;
-      ctx.fillStyle = hasShiftBUnpaid ? '#FFE8C2' : '#DDF6E4';
+      ctx.fillStyle = hasShiftBUnpaid ? '#FEF3C7' : '#DCFCE7';
       ctx.fillRect(36, boxY, 708, 60);
-      ctx.fillStyle = hasShiftBUnpaid ? '#4A2800' : '#0E4E24';
+      ctx.fillStyle = hasShiftBUnpaid ? '#78350F' : '#14532D';
       ctx.font = '600 19px "Noto Sans Thai", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
@@ -512,22 +576,22 @@ export const CustomerConfirm: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Red Header */}
-      <header className="holo-header sticky top-0 z-30 bg-brand-red text-light-on-primary px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
+      {/* Clean White Day / Black Night Header */}
+      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-sm min-w-0">
           <button
             type="button"
             onClick={() => setScreen('preorder-hub')}
             aria-label="กลับหน้าขายล่วงหน้า"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change shrink-0"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
           >
             <span className="material-symbols-outlined text-[22px]">arrow_back</span>
           </button>
           <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight text-light-on-primary truncate">
+            <h1 className="font-headline text-title-lg leading-tight truncate">
               สรุปลูกค้า &amp; คอนเฟิร์มยอด
             </h1>
-            <p className="font-label text-label-sm text-light-on-primary/90 truncate">
+            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
               รอบ {weekRangeLabel} • {customerDirectory.length} ลูกค้าที่ลงยอดแล้ว
             </p>
           </div>
@@ -536,7 +600,7 @@ export const CustomerConfirm: React.FC = () => {
           type="button"
           onClick={toggleTheme}
           aria-label="สลับโหมดสว่างหรือมืด"
-          className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change shrink-0"
+          className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
         >
           <span className="material-symbols-outlined text-[22px]">
             {isDark ? 'light_mode' : 'dark_mode'}
@@ -544,8 +608,8 @@ export const CustomerConfirm: React.FC = () => {
         </button>
       </header>
 
-      <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-3xl mx-auto w-full flex flex-col gap-gutter-md">
-        {/* Customer Directory Overview (All customers who have booked in this week) */}
+      <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-4xl mx-auto w-full flex flex-col gap-gutter-md">
+        {/* Customer Directory Overview */}
         <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -553,7 +617,7 @@ export const CustomerConfirm: React.FC = () => {
                 รายชื่อลูกค้าที่ลงยอดแล้ว ({customerDirectory.length} ราย)
               </h2>
               <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                แตะชื่อลูกค้าเพื่อดูทันทีว่าสัปดาห์นี้สั่งอะไร กี่ กก. และรับของวันไหนบ้าง
+                เลือกลูกค้าเพื่อดูการ์ดรวมสินค้าด้านบนและตารางรับรายวันติดสีประจำวันด้านล่าง
               </p>
             </div>
             {customerList.length > 0 && (
@@ -576,7 +640,7 @@ export const CustomerConfirm: React.FC = () => {
           </div>
 
           {customerDirectory.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-0.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-0.5">
               {customerDirectory.map((cust, idx) => {
                 const isSelected = cust.name === activeCustomer;
                 return (
@@ -612,7 +676,7 @@ export const CustomerConfirm: React.FC = () => {
                         {cust.productDigest || `${cust.pickupCount} รอบรับของ`}
                       </span>
                       <span className="font-semibold text-brand-red dark:text-dark-primary whitespace-nowrap shrink-0">
-                        {cust.totalKg.toLocaleString()} กก. • {cust.totalBaht.toLocaleString()} บ.
+                        {cust.totalKg.toLocaleString()} กก.
                       </span>
                     </div>
                   </button>
@@ -627,40 +691,67 @@ export const CustomerConfirm: React.FC = () => {
         </section>
 
         {/* Quick Export & Share Actions Bar */}
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={!activeCustomer || isDownloadingPdf}
-            onClick={() => void handleDownloadPdf()}
-            className="min-h-[42px] px-3.5 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              {isDownloadingPdf ? 'hourglass_top' : 'picture_as_pdf'}
-            </span>
-            <span>{isDownloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
-          </button>
-          <button
-            type="button"
-            disabled={!activeCustomer}
-            onClick={handleCopyLineText}
-            className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              content_copy
-            </span>
-            <span>คัดลอกข้อความส่ง LINE</span>
-          </button>
-          <button
-            type="button"
-            disabled={!activeCustomer}
-            onClick={handleCopyLink}
-            className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              share
-            </span>
-            <span>คัดลอกลิงก์ลูกค้า</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!activeCustomer || isDownloadingPdf}
+              onClick={() => void handleDownloadPdf()}
+              className="min-h-[42px] px-3.5 rounded-md bg-brand-red text-white font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45 hover:bg-light-primary transition-colors"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                {isDownloadingPdf ? 'hourglass_top' : 'picture_as_pdf'}
+              </span>
+              <span>{isDownloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!activeCustomer}
+              onClick={handleCopyLineText}
+              className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                content_copy
+              </span>
+              <span>คัดลอกส่ง LINE</span>
+            </button>
+            <button
+              type="button"
+              disabled={!activeCustomer}
+              onClick={handleCopyLink}
+              className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                share
+              </span>
+              <span>คัดลอกลิงก์</span>
+            </button>
+            <button
+              type="button"
+              disabled={isDownloadingAllProdPdf}
+              onClick={() => void handleDownloadAllProductionPdf()}
+              className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-brand-red text-brand-red dark:text-dark-primary hover:bg-brand-red/5 font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                {isDownloadingAllProdPdf ? 'hourglass_top' : 'summarize'}
+              </span>
+              <span>
+                {isDownloadingAllProdPdf
+                  ? 'กำลังสร้าง PDF รวม...'
+                  : 'สรุปรวมทุกลูกค้า / ส่งผลิต (PDF)'}
+              </span>
+            </button>
+          </div>
+
+          <label className="inline-flex items-center gap-2 font-label text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includeOriginForCustomer}
+              onChange={(e) => setIncludeOriginForCustomer(e.target.checked)}
+              className="w-4 h-4 accent-brand-red"
+            />
+            <span>แนบโน้ตสินค้าผลิตรอบก่อนใน LINE / PDF ลูกค้า</span>
+          </label>
         </div>
 
         {copiedSummaryPreview && (
@@ -676,18 +767,18 @@ export const CustomerConfirm: React.FC = () => {
             onClick={() => setViewMode('link')}
             className={`min-h-[42px] rounded-sm font-label text-label-lg transition-colors duration-state-change ${
               viewMode === 'link'
-                ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary shadow-xs'
+                ? 'bg-brand-red text-white shadow-xs font-semibold'
                 : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
             }`}
           >
-            ใบสรุปและยืนยันยอด
+            การ์ดสรุป &amp; ตารางรายวัน
           </button>
           <button
             type="button"
             onClick={() => setViewMode('line')}
             className={`min-h-[42px] rounded-sm font-label text-label-lg transition-colors duration-state-change ${
               viewMode === 'line'
-                ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-primary dark:text-dark-primary shadow-xs'
+                ? 'bg-brand-red text-white shadow-xs font-semibold'
                 : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
             }`}
           >
@@ -695,7 +786,7 @@ export const CustomerConfirm: React.FC = () => {
           </button>
         </div>
 
-        {/* VIEW 1: CUSTOMER SELF-CONFIRMATION & AUTO WEEKLY+DAILY SUMMARY */}
+        {/* VIEW 1: PRODUCT SUMMARY CARDS ON TOP + COLOR-CODED DAILY PICKUP TABLE */}
         {viewMode === 'link' && (
           <section className="flex flex-col gap-gutter-md">
             {hasUnreadChange && (
@@ -712,8 +803,9 @@ export const CustomerConfirm: React.FC = () => {
               </div>
             )}
 
+            {/* Customer Overview Banner + Section 1: Product Summary Cards Grid */}
             <article className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-light-outline-variant dark:border-dark-outline-variant">
                 <div>
                   <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                     รอบสัปดาห์ {weekRangeLabel}
@@ -721,81 +813,60 @@ export const CustomerConfirm: React.FC = () => {
                   <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
                     {activeCustomer || '—'}
                   </h2>
+                  <p className="font-label text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                    รับสินค้า {distinctPickupSlotsCount} รอบ • {shiftsSummary}
+                  </p>
                 </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full font-label text-label-sm shrink-0 ${
-                    hasUnreadChange
-                      ? 'bg-warning-container text-on-warning-container'
-                      : 'bg-success-container text-on-success-container'
-                  }`}
-                >
-                  {hasUnreadChange ? 'รอยืนยันยอด' : 'ยืนยันแล้ว'}
-                </span>
-              </div>
-
-              <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-gutter-sm flex flex-col gap-1 font-body text-body-md">
-                <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[18px] text-brand-red shrink-0" aria-hidden="true">
-                    local_shipping
+                <div className="flex flex-col items-end gap-1">
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-label text-label-sm shrink-0 ${
+                      hasUnreadChange
+                        ? 'bg-warning-container text-on-warning-container'
+                        : 'bg-success-container text-on-success-container'
+                    }`}
+                  >
+                    {hasUnreadChange ? 'รอยืนยันยอด' : 'ยืนยันแล้ว'}
                   </span>
-                  <span>
-                    กำหนดรับของ: {shiftsSummary} ({distinctPickupSlotsCount} รอบ)
+                  <span className="font-mono text-title-md font-bold text-brand-red dark:text-dark-primary tabular-nums">
+                    รวม {totalKg.toLocaleString()} กก. · {grandTotal.toLocaleString()} บ.
                   </span>
                 </div>
-                {hasShiftBUnpaid && (
-                  <div className="flex items-center gap-2 text-warning dark:text-warning-container">
-                    <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                      schedule
-                    </span>
-                    <span className="font-label text-label-sm">
-                      รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า
-                    </span>
-                  </div>
-                )}
-                {allPaid && (
-                  <div className="flex items-center gap-2 text-success dark:text-success-container">
-                    <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                      payments
-                    </span>
-                    <span className="font-label text-label-sm">รับเงินชำระครบทุกรายการแล้ว</span>
-                  </div>
-                )}
               </div>
 
-              {/* Section 1: Weekly Summary by Product */}
+              {/* Section 1: Product Cards Grid */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-title text-title-md">
-                    1. สรุปยอดรวมทั้งสัปดาห์ (ตามสินค้า)
-                  </h3>
-                  <span className="font-mono text-label-sm font-semibold text-brand-red dark:text-dark-primary tabular-nums">
-                    รวม {totalKg.toLocaleString()} กก. • {grandTotal.toLocaleString()} บ.
-                  </span>
-                </div>
+                <h3 className="font-title text-title-md">
+                  1. สรุปยอดรวมแยกตามสินค้า ({weeklyProductSummary.length} รายการสินค้า)
+                </h3>
                 {weeklyProductSummary.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {weeklyProductSummary.map((p) => (
                       <div
                         key={p.product}
-                        className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex items-center justify-between gap-2"
+                        className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-3 flex flex-col justify-between gap-1.5"
                       >
-                        <div className="min-w-0">
-                          <span className="font-label text-label-lg block truncate">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
                             {p.product}
                           </span>
                           <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                            {p.prices.length === 1
-                              ? `ราคา ${p.prices[0]} บ./กก.`
-                              : `ราคา ${Math.min(...p.prices)}–${Math.max(...p.prices)} บ./กก.`}
+                            {p.pickupCount} รอบ
                           </span>
                         </div>
-                        <div className="text-right font-mono tabular-nums shrink-0">
-                          <span className="block font-semibold text-label-lg">
-                            {p.totalKg.toLocaleString()} กก.
+                        <div className="flex items-baseline justify-between gap-2 font-mono tabular-nums pt-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+                          <span className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            {p.prices.length === 1
+                              ? `${p.prices[0]} บ./กก.`
+                              : `${Math.min(...p.prices)}–${Math.max(...p.prices)} บ./กก.`}
                           </span>
-                          <span className="block text-[12px] text-brand-red dark:text-dark-primary">
-                            {p.totalBaht.toLocaleString()} บ.
-                          </span>
+                          <div className="text-right">
+                            <span className="block font-bold text-title-md">
+                              {p.totalKg.toLocaleString()} กก.
+                            </span>
+                            <span className="block text-[12px] font-semibold text-brand-red dark:text-dark-primary">
+                              {p.totalBaht.toLocaleString()} บาท
+                            </span>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -807,60 +878,103 @@ export const CustomerConfirm: React.FC = () => {
                 )}
               </div>
 
-              {/* Section 2: Chronological Daily Pickup Schedule */}
+              {/* Section 2: 7-Day Colored Chronological Daily Pickup Table */}
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-title text-title-md">
                     2. ตารางรับสินค้ารายวัน ({dailyPickupSchedule.length} รายการ)
                   </h3>
-                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    เรียง อา. → ส.
+                  <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    เรียง อาทิตย์ → เสาร์ · แสดงสีประจำวันและโน้ตที่มาสินค้า
                   </span>
                 </div>
-                <div className="overflow-x-auto">
+
+                <div className="overflow-x-auto border border-light-outline-variant dark:border-dark-outline-variant rounded-lg">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        <th className="py-2 pr-2">วัน / เวลารับของ</th>
-                        <th className="py-2 pr-2">สินค้า</th>
-                        <th className="py-2 text-right">กก.</th>
-                        <th className="py-2 text-right">ราคา</th>
-                        <th className="py-2 text-right">รวม (บ.)</th>
+                      <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        <th className="py-2 px-2.5 whitespace-nowrap">วันประจำสี</th>
+                        <th className="py-2 px-2.5 whitespace-nowrap">วันที่ / เวลารับ</th>
+                        <th className="py-2 px-2.5 whitespace-nowrap">สินค้า</th>
+                        <th className="py-2 px-2 text-right whitespace-nowrap">กก.</th>
+                        <th className="py-2 px-2 text-right whitespace-nowrap">ราคา</th>
+                        <th className="py-2 px-2 text-right whitespace-nowrap">รวม (บ.)</th>
+                        <th className="py-2 px-2.5 whitespace-nowrap">หมายเหตุที่มาสินค้า</th>
+                        <th className="py-2 px-2.5 text-right whitespace-nowrap">จัดการ</th>
                       </tr>
                     </thead>
-                    <tbody className="font-mono text-mono-md tabular-nums divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+                    <tbody className="font-mono text-[12px] tabular-nums divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
                       {dailyPickupSchedule.length > 0 ? (
-                        dailyPickupSchedule.map((row) => (
-                          <tr key={row.id}>
-                            <td className="py-2.5 pr-2 font-body">
-                              <span className="block font-medium text-body-md">
-                                {row.pickupDateLabel}
-                              </span>
-                              <span className="block text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                                {row.pickupWindowLabel}
-                              </span>
-                            </td>
-                            <td className="py-2.5 pr-2 font-body">
-                              <span>{row.product}</span>
-                              <span
-                                className={`block text-[10px] font-label ${
-                                  row.status === 'คอนเฟิร์ม'
-                                    ? 'text-success dark:text-success-container'
-                                    : 'text-warning dark:text-warning-container'
-                                }`}
+                        dailyPickupSchedule.map((row) => {
+                          const dayColor = getWeekdayColor(row.saleDayIndex);
+                          return (
+                            <tr
+                              key={row.id}
+                              className="hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container/40"
+                            >
+                              <td
+                                className={`py-2 px-2.5 font-label text-[12px] font-semibold whitespace-nowrap text-center ${dayColor.tableCellClass}`}
                               >
-                                {row.status} • {row.paid ? 'ชำระแล้ว' : 'รอชำระ'}
-                              </span>
-                            </td>
-                            <td className="py-2.5 text-right">{row.kg.toLocaleString()}</td>
-                            <td className="py-2.5 text-right">{row.price}</td>
-                            <td className="py-2.5 text-right">{row.total.toLocaleString()}</td>
-                          </tr>
-                        ))
+                                {DAYS_FULL[row.saleDayIndex]}
+                              </td>
+                              <td className="py-2 px-2.5 font-body whitespace-nowrap">
+                                <span className="block font-medium text-[12px]">
+                                  {row.pickupDateLabel}
+                                </span>
+                                <span className="block text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                  {row.pickupWindowLabel}
+                                </span>
+                              </td>
+                              <td className="py-2 px-2.5 font-body whitespace-nowrap">
+                                <span className="font-semibold">{row.product}</span>
+                                <span
+                                  className={`block text-[10px] font-label ${
+                                    row.status === 'คอนเฟิร์ม'
+                                      ? 'text-success dark:text-success-container'
+                                      : 'text-warning dark:text-warning-container'
+                                  }`}
+                                >
+                                  {row.status} • {row.paid ? 'ชำระแล้ว' : 'รอชำระ'}
+                                </span>
+                              </td>
+                              <td className="py-2 px-2 text-right font-semibold">
+                                {row.kg.toLocaleString()}
+                              </td>
+                              <td className="py-2 px-2 text-right">{row.price}</td>
+                              <td className="py-2 px-2 text-right font-semibold">
+                                {row.total.toLocaleString()}
+                              </td>
+                              <td className="py-2 px-2.5 font-body text-[11px] min-w-[150px]">
+                                {row.teamOriginNote ? (
+                                  <span className="block text-light-tertiary dark:text-dark-tertiary leading-snug">
+                                    {row.teamOriginNote}
+                                  </span>
+                                ) : row.changedNote ? (
+                                  <span className="block text-warning dark:text-warning-container leading-snug">
+                                    {row.changedNote}
+                                  </span>
+                                ) : (
+                                  <span className="text-light-on-surface-variant/60 dark:text-dark-on-surface-variant/60">
+                                    ผลิตรอบปกติ
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingResId(row.id)}
+                                  className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] whitespace-nowrap"
+                                >
+                                  แก้ไข
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
                       ) : (
                         <tr>
                           <td
-                            colSpan={5}
+                            colSpan={8}
                             className="py-6 text-center font-body text-light-on-surface-variant dark:text-dark-on-surface-variant"
                           >
                             ยังไม่มีรายการจองคงค้างสำหรับลูกค้ารายนี้
@@ -869,41 +983,62 @@ export const CustomerConfirm: React.FC = () => {
                       )}
                     </tbody>
                     <tfoot>
-                      <tr className="border-t-2 border-light-outline-variant dark:border-dark-outline-variant font-headline text-title-md tabular-nums">
-                        <td colSpan={2} className="py-3">
+                      <tr className="border-t-2 border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container font-headline text-title-md tabular-nums">
+                        <td colSpan={3} className="py-3 px-2.5">
                           ยอดรวมสุทธิทั้งสัปดาห์
                         </td>
-                        <td className="py-3 text-right">{totalKg.toLocaleString()}</td>
-                        <td className="py-3" />
-                        <td className="py-3 text-right text-brand-red dark:text-dark-primary">
+                        <td className="py-3 px-2 text-right">{totalKg.toLocaleString()}</td>
+                        <td className="py-3 px-2" />
+                        <td className="py-3 px-2 text-right text-brand-red dark:text-dark-primary">
                           {grandTotal.toLocaleString()}
                         </td>
+                        <td colSpan={2} className="py-3 px-2.5" />
                       </tr>
                     </tfoot>
                   </table>
                 </div>
               </div>
 
-              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                สถานะล่าสุด: {confirmedLabel}
-              </p>
+              {(hasShiftBUnpaid || allPaid) && (
+                <div
+                  className={`rounded-md p-2.5 font-label text-label-sm flex items-center gap-2 ${
+                    hasShiftBUnpaid
+                      ? 'bg-warning-container text-on-warning-container'
+                      : 'bg-success-container text-on-success-container'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                    {hasShiftBUnpaid ? 'schedule' : 'payments'}
+                  </span>
+                  <span>
+                    {hasShiftBUnpaid
+                      ? 'รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า'
+                      : 'รับเงินชำระครบทุกรายการแล้ว'}
+                  </span>
+                </div>
+              )}
 
-              <button
-                type="button"
-                disabled={!hasUnreadChange || activeItems.length === 0}
-                onClick={() => confirmCustomerOrder(activeCustomer, pendingIds)}
-                className={`min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg transition-transform duration-state-change ${
-                  hasUnreadChange && activeItems.length > 0
-                    ? 'hover:bg-light-primary active:scale-[0.98]'
-                    : 'opacity-60 cursor-not-allowed'
-                }`}
-              >
-                {activeItems.length === 0
-                  ? 'ไม่มีรายการรอยืนยัน'
-                  : hasUnreadChange
-                    ? `กดยืนยันยอดนี้ (${pendingIds.length || activeItems.length} รายการ)`
-                    : 'ยืนยันยอดเรียบร้อยแล้ว'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  สถานะล่าสุด: {confirmedLabel}
+                </p>
+                <button
+                  type="button"
+                  disabled={!hasUnreadChange || activeItems.length === 0}
+                  onClick={() => confirmCustomerOrder(activeCustomer, pendingIds)}
+                  className={`min-h-[46px] px-6 rounded-md bg-brand-red text-white font-label text-label-lg transition-transform duration-state-change ${
+                    hasUnreadChange && activeItems.length > 0
+                      ? 'hover:bg-light-primary active:scale-[0.98]'
+                      : 'opacity-55 cursor-not-allowed'
+                  }`}
+                >
+                  {activeItems.length === 0
+                    ? 'ไม่มีรายการรอยืนยัน'
+                    : hasUnreadChange
+                      ? `กดยืนยันยอดนี้ (${pendingIds.length || activeItems.length} รายการ)`
+                      : 'ยืนยันยอดเรียบร้อยแล้ว'}
+                </button>
+              </div>
             </article>
           </section>
         )}
@@ -916,28 +1051,28 @@ export const CustomerConfirm: React.FC = () => {
             </p>
 
             {/* Clean Shareable Graphic Card */}
-            <article className="rounded-xl overflow-hidden bg-light-surface-container-lowest border-2 border-brand-red text-light-on-surface shadow-sm">
-              <div className="bg-brand-red text-light-on-primary px-gutter-lg py-gutter-md flex items-center justify-between gap-2">
+            <article className="rounded-xl overflow-hidden bg-white border-2 border-brand-red text-[#0F172A] shadow-sm">
+              <div className="bg-brand-red text-white px-gutter-lg py-gutter-md flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <span className="font-label text-label-sm block">
+                  <span className="font-label text-label-sm block opacity-90">
                     สรุปยอดสั่งซื้อไก่สดทั้งสัปดาห์
                   </span>
                   <h3 className="font-headline text-headline-md truncate">{activeCustomer}</h3>
                 </div>
-                <span className="font-mono text-label-sm px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary tabular-nums whitespace-nowrap shrink-0">
+                <span className="font-mono text-label-sm px-2.5 py-1 rounded-md bg-white/15 text-white tabular-nums whitespace-nowrap shrink-0">
                   รอบ {weekRangeLabel}
                 </span>
               </div>
               <div className="p-gutter-lg flex flex-col gap-gutter-md">
                 <div className="flex justify-between items-center gap-2 text-body-md">
-                  <span className="text-light-on-surface-variant shrink-0">กำหนดรับสินค้า</span>
+                  <span className="text-[#475569] shrink-0">กำหนดรับสินค้า</span>
                   <span className="font-label text-label-lg text-right truncate">
                     {shiftsSummary}
                   </span>
                 </div>
 
                 {/* Weekly product summary */}
-                <div className="rounded-md bg-light-surface-container-low p-3 flex flex-col gap-1.5">
+                <div className="rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col gap-1.5">
                   <span className="font-label text-label-sm text-brand-red font-semibold">
                     1. สรุปยอดรวมทั้งสัปดาห์ (ตามสินค้า)
                   </span>
@@ -954,31 +1089,37 @@ export const CustomerConfirm: React.FC = () => {
                       </div>
                     ))
                   ) : (
-                    <span className="font-body text-light-on-surface-variant">
-                      ยังไม่มีรายการสั่งจอง
-                    </span>
+                    <span className="font-body text-[#475569]">ยังไม่มีรายการสั่งจอง</span>
                   )}
                 </div>
 
                 {/* Daily pickup rows */}
-                <div className="border-y border-light-outline-variant py-gutter-sm flex flex-col gap-2 font-mono text-mono-md tabular-nums">
+                <div className="border-y border-[#CBD5E1] py-gutter-sm flex flex-col gap-2 font-mono text-mono-md tabular-nums">
                   <span className="font-label text-label-sm text-brand-red font-semibold">
                     2. รายละเอียดวันและเวลารับของ
                   </span>
                   {dailyPickupSchedule.length > 0 ? (
-                    dailyPickupSchedule.map((row, idx) => (
-                      <div key={row.id} className="flex justify-between gap-2">
-                        <span className="font-body truncate">
-                          {idx + 1}. {row.pickupFullLabel} • {row.product}{' '}
-                          {row.kg.toLocaleString()} กก. x {row.price} บ.
-                        </span>
-                        <span className="shrink-0">{row.total.toLocaleString()} บ.</span>
-                      </div>
-                    ))
+                    dailyPickupSchedule.map((row, idx) => {
+                      const dayCol = getWeekdayColor(row.saleDayIndex);
+                      return (
+                        <div key={row.id} className="flex justify-between items-center gap-2">
+                          <span className="font-body flex items-center gap-1.5 min-w-0 truncate">
+                            <span
+                              className="inline-block w-2.5 h-2.5 rounded-xs shrink-0"
+                              style={{ backgroundColor: dayCol.pdfBgHex }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              {idx + 1}. {row.pickupFullLabel} • {row.product}{' '}
+                              {row.kg.toLocaleString()} กก. x {row.price} บ.
+                            </span>
+                          </span>
+                          <span className="shrink-0">{row.total.toLocaleString()} บ.</span>
+                        </div>
+                      );
+                    })
                   ) : (
-                    <span className="font-body text-light-on-surface-variant">
-                      ยังไม่มีกำหนดการรับสินค้า
-                    </span>
+                    <span className="font-body text-[#475569]">ยังไม่มีกำหนดการรับสินค้า</span>
                   )}
                 </div>
 
@@ -991,11 +1132,11 @@ export const CustomerConfirm: React.FC = () => {
                   </span>
                 </div>
                 {hasShiftBUnpaid ? (
-                  <div className="rounded-md bg-warning-container text-on-warning-container px-3 py-2 font-label text-label-sm text-center">
+                  <div className="rounded-md bg-[#FEF3C7] text-[#78350F] px-3 py-2 font-label text-label-sm text-center">
                     รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า
                   </div>
                 ) : (
-                  <div className="rounded-md bg-success-container text-on-success-container px-3 py-2 font-label text-label-sm text-center">
+                  <div className="rounded-md bg-[#DCFCE7] text-[#14532D] px-3 py-2 font-label text-label-sm text-center">
                     {allPaid
                       ? 'ชำระเงินครบเรียบร้อยแล้ว'
                       : 'กรุณาตรวจสอบยอดและกดยืนยันทางลิงก์'}
@@ -1007,7 +1148,7 @@ export const CustomerConfirm: React.FC = () => {
             <button
               type="button"
               onClick={handleDownloadLineCard}
-              className="min-h-[48px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg flex items-center justify-center gap-2 hover:bg-light-primary active:scale-[0.98] transition-transform duration-state-change"
+              className="min-h-[48px] w-full rounded-md bg-brand-red text-white font-label text-label-lg flex items-center justify-center gap-2 hover:bg-light-primary active:scale-[0.98] transition-transform duration-state-change"
             >
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 download
@@ -1017,6 +1158,12 @@ export const CustomerConfirm: React.FC = () => {
           </section>
         )}
       </main>
+      <ReservationEditModal
+        reservation={
+          editingResId ? state.reservations.find((r) => r.id === editingResId) || null : null
+        }
+        onClose={() => setEditingResId(null)}
+      />
     </div>
   );
 };

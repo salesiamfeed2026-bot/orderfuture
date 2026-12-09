@@ -1,9 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   DAYS_FULL,
   SALE_DAY_ORDER,
   SHIFTS_14,
-  formatCustomerPickupLabel,
   formatSaleDayDate,
   formatShiftProdDate,
   formatThaiDayDate,
@@ -12,26 +11,41 @@ import {
   shiftWeekStartDate,
   useAppStore,
 } from '../store/useAppStore';
+import { ExcelScheduleSheet } from './ExcelScheduleSheet';
+import { ReservationEditModal } from './ReservationEditModal';
 import { SignedNumberInput } from './SignedNumberInput';
+import { exportProductionSummaryPdf } from '../utils/pdfExport';
+import {
+  buildProductionSummaryLineText,
+  buildProductionSummaryReportData,
+} from '../utils/productionSummaryBuilder';
+import { getWeekdayColor } from '../utils/weekdayColors';
 
 export const PreorderDesktop: React.FC = () => {
   const {
     state,
     setScreen,
+    setPreorderTab,
+    setPreorderReserveMode,
     isDark,
     toggleTheme,
     toastMessage,
-    showToast,
     cloudStatus,
     updateShiftCell,
     toggleShiftClosed,
     getSaleDayInfo,
     setWeekStartDate,
+    showToast,
     totalWeeklyProductionKg,
     totalChannelsDeductedKg,
     totalReservedKg,
     totalRemainingPreorderSignedKg,
   } = useAppStore();
+
+  const [viewMode, setViewMode] = useState<'excel' | 'matrix14'>('excel');
+  const [excelProduct, setExcelProduct] = useState<string>(state.products[0] || 'อก');
+  const [editingResId, setEditingResId] = useState<string | null>(null);
+  const [isDownloadingProdPdf, setIsDownloadingProdPdf] = useState(false);
 
   const closedCount = SHIFTS_14.filter((sh) => !!state.closedShifts?.[sh.id]).length;
 
@@ -57,16 +71,16 @@ export const PreorderDesktop: React.FC = () => {
     [getSaleDayInfo]
   );
 
-  // Collect exact negative stock alerts across morning pools and tonight B shifts
+  // Collect exact cumulative deficit alerts across กะ A and กะ B
   const negativeAlerts = useMemo(() => {
     const items: string[] = [];
     saleDaysSummary.forEach((dInfo) => {
       const dateStr = formatSaleDayDate(state.weekStartDate, dInfo.dayIndex);
-      if (!dInfo.isSaleDayClosed) {
-        dInfo.morningPoolStock.rows.forEach((r) => {
+      if (!dInfo.isCurrAClosed) {
+        dInfo.currAShiftStock.rows.forEach((r) => {
           if (r.signedRemainingKg < 0) {
             items.push(
-              `รอบเช้า ${dateStr} 06:00–15:40 (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`
+              `กะ A เช้า ${dateStr} 06:00–15:40 (${r.product}): ขาดสะสม ${Math.abs(r.signedRemainingKg).toLocaleString()} กก.`
             );
           }
         });
@@ -75,7 +89,7 @@ export const PreorderDesktop: React.FC = () => {
         dInfo.tonightBShiftStock.rows.forEach((r) => {
           if (r.signedRemainingKg < 0) {
             items.push(
-              `รอบค่ำคืน ${dateStr} 20:00–04:00 (${r.product}): ${r.signedRemainingKg.toLocaleString()} กก.`
+              `กะ B ค่ำ ${dateStr} 20:00–04:00 (${r.product}): ขาดสะสม ${Math.abs(r.signedRemainingKg).toLocaleString()} กก.`
             );
           }
         });
@@ -91,45 +105,75 @@ export const PreorderDesktop: React.FC = () => {
 
   const isShortfall = totalRemainingPreorderSignedKg < 0 || negativeAlerts.length > 0;
 
+  const productionSummaryData = useMemo(
+    () => buildProductionSummaryReportData(state, getSaleDayInfo),
+    [state, getSaleDayInfo]
+  );
+
+  const handleDownloadProdPdf = async () => {
+    if (isDownloadingProdPdf) return;
+    setIsDownloadingProdPdf(true);
+    try {
+      await exportProductionSummaryPdf(productionSummaryData);
+      showToast('ดาวน์โหลดไฟล์สรุปรวมส่งฝ่ายผลิต (PDF) เรียบร้อยแล้ว');
+    } catch {
+      showToast('ไม่สามารถสร้างไฟล์ PDF ได้ กรุณาลองอีกครั้ง');
+    } finally {
+      setIsDownloadingProdPdf(false);
+    }
+  };
+
+  const handleCopyProdLine = async () => {
+    const text = buildProductionSummaryLineText(productionSummaryData);
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('คัดลอกสรุปรวมส่งฝ่ายผลิต (LINE) แล้ว');
+    } catch {
+      showToast('ไม่สามารถคัดลอกอัตโนมัติได้ ลองดาวน์โหลด PDF หรือคัดลอกจากหน้าเอกสาร');
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Red Desktop Header */}
-      <header className="holo-header sticky top-0 z-30 bg-brand-red text-light-on-primary px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-md">
+      {/* Clean White Day / Black Night Header */}
+      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-md">
         <div className="flex items-center gap-gutter-md min-w-0">
           <button
             type="button"
             onClick={() => setScreen('home')}
             aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change shrink-0"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
           >
             <span className="material-symbols-outlined text-[22px]">arrow_back</span>
           </button>
           <div className="min-w-0">
-            <h1 className="font-headline text-headline-md leading-tight text-light-on-primary truncate">
+            <h1 className="font-headline text-headline-md leading-tight truncate">
               ตารางขายล่วงหน้า 14 กะ (มุมมองคอมพิวเตอร์)
             </h1>
-            <p className="font-label text-label-sm text-light-on-primary/90 truncate">
-              รอบ {formatThaiWeekRange(state.weekStartDate)} • กะ A เช้า (06:00–15:40) รวมของเหลือจาก กะ B คืนก่อน • กะ B ค่ำ (20:00–04:00) เหลือยกไปรวมเช้าวันถัดไป
+            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+              รอบ {formatThaiWeekRange(state.weekStartDate)} · แยก กะ A เช้า (06:00–15:40) และ กะ B ค่ำ (20:00–04:00) · ทบยอดเหลือสะสมอัตโนมัติทุกวัน
             </p>
           </div>
         </div>
         <div className="flex items-center gap-gutter-sm shrink-0">
-          <span className="px-3 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm whitespace-nowrap">
-            {toastMessage || (cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง')}
-          </span>
+          {(toastMessage || cloudStatus === 'synced') && (
+            <span className="px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+              {toastMessage || (cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง')}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setScreen('preorder-hub')}
-            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-light-on-primary font-label text-label-sm whitespace-nowrap transition-colors"
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm whitespace-nowrap transition-colors"
           >
-            <span className="material-symbols-outlined text-[18px]">smartphone</span>
+            <span className="material-symbols-outlined text-[18px] text-brand-red">smartphone</span>
             <span>มุมมองมือถือ</span>
           </button>
           <button
             type="button"
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
           >
             <span className="material-symbols-outlined text-[22px]">
               {isDark ? 'light_mode' : 'dark_mode'}
@@ -146,7 +190,7 @@ export const PreorderDesktop: React.FC = () => {
               ขายล่วงหน้ารอบ {formatThaiWeekRange(state.weekStartDate)}
             </span>
             <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              อาทิตย์ กะ A หยุด → เริ่ม กะ B คืน{formatThaiDayDate(state.weekStartDate, 0)} + กะ A เช้า{formatSaleDayDate(state.weekStartDate, 1)} → จบเสาร์ {formatSaleDayDate(state.weekStartDate, 6)}
+              ตาราง 7 วัน (อา.–ส.) แยก กะ A (06:00–15:40) และ กะ B (20:00–04:00) · ยอดเหลือเมื่อวานทบสะสมวันถัดไปให้อัตโนมัติ
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -245,15 +289,85 @@ export const PreorderDesktop: React.FC = () => {
           </section>
         )}
 
-        {/* Full 14-Shift Production Matrix */}
+        {/* View Mode Switcher: Excel Side-by-Side vs Compact 14-Shift Matrix */}
+        <section className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high gap-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('excel')}
+              className={`min-h-[38px] px-3.5 rounded-md font-label text-label-sm transition-colors ${
+                viewMode === 'excel'
+                  ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-brand-red dark:text-dark-primary shadow-xs font-semibold'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              }`}
+            >
+              ตารางแบบ Excel (กะ A คู่ กะ B)
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('matrix14')}
+              className={`min-h-[38px] px-3.5 rounded-md font-label text-label-sm transition-colors ${
+                viewMode === 'matrix14'
+                  ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-brand-red dark:text-dark-primary shadow-xs font-semibold'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+              }`}
+            >
+              กรอกยอดรวม 14 กะ (ทุกสินค้า)
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isDownloadingProdPdf}
+              onClick={() => void handleDownloadProdPdf()}
+              className="min-h-[38px] px-3 rounded-md bg-brand-red text-light-on-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+            >
+              <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                {isDownloadingProdPdf ? 'hourglass_top' : 'picture_as_pdf'}
+              </span>
+              <span>{isDownloadingProdPdf ? 'กำลังสร้าง PDF...' : 'สรุปรวมส่งผลิต (PDF)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopyProdLine()}
+              className="min-h-[38px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                content_copy
+              </span>
+              <span>คัดลอกส่งผลิต (LINE)</span>
+            </button>
+            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              {isShortfall ? 'พบจุดที่ยอดสะสมติดลบ/เกินกำลังผลิต' : 'ตรวจบัญชีตรงกัน'}
+            </span>
+          </div>
+        </section>
+
+        {viewMode === 'excel' ? (
+          <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md md:p-gutter-lg">
+            <ExcelScheduleSheet
+              editableProduction
+              allowAllProductsStack
+              selectedProduct={excelProduct}
+              onSelectProduct={setExcelProduct}
+              onClickReservation={(res) => setEditingResId(res.id)}
+              onSelectSlot={() => {
+                setPreorderTab('reserve');
+                setPreorderReserveMode('single');
+                setScreen('preorder-hub');
+              }}
+            />
+          </section>
+        ) : (
+        /* Full 14-Shift Production Matrix */
         <section className="surface-card rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg md:p-gutter-xl flex flex-col gap-gutter-md">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-headline-md">
-                ตารางกรอกยอดผลิต 14 กะ (เรียง อาทิตย์ → เสาร์ • กะ A เช้า → กะ B ค่ำ)
+                ตารางกรอกยอดผลิต 14 กะ (เรียง อาทิตย์ → เสาร์ · กะ A เช้า → กะ B ค่ำ)
               </h2>
               <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                แต่ละวันประกอบด้วย กะ A เช้า (06:00–15:40 รวมยอดเหลือจาก กะ B คืนก่อนหน้า) และ กะ B ค่ำ (20:00–04:00 ส่วนที่เหลือยกไปรวมเช้าวันถัดไป)
+                แต่ละวันประกอบด้วย กะ A เช้า (06:00–15:40) และ กะ B ค่ำ (20:00–04:00) · ยอดเหลือทบสะสมเฉพาะกะอัตโนมัติ
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -326,10 +440,17 @@ export const PreorderDesktop: React.FC = () => {
                     >
                       <td className="py-2.5 pr-3 font-body text-body-md whitespace-nowrap">
                         <div className="flex flex-col gap-0.5">
-                          <span className={`font-label text-label-lg ${isClosed ? 'line-through' : ''}`}>
-                            กะ {shift.shift} • ผลิต{isShiftB ? 'คืน' : 'เช้า'} {prodDate} ({shift.timeRange})
-                          </span>
-                          <span className="inline-flex w-fit px-2 py-0.5 rounded-full bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container font-label text-[11px] whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`px-1.5 py-0.5 rounded-sm font-label text-[11px] font-semibold ${getWeekdayColor(shift.dayIndex).tableCellClass}`}
+                            >
+                              {shift.dayShort}
+                            </span>
+                            <span className={`font-label text-label-lg ${isClosed ? 'line-through' : ''}`}>
+                              กะ {shift.shift} • ผลิต{isShiftB ? 'คืน' : 'เช้า'} {prodDate} ({shift.timeRange})
+                            </span>
+                          </div>
+                          <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
                             ลูกค้า{pickup.periodLabel} {saleDate} ({pickup.timeRange})
                           </span>
                         </div>
@@ -356,7 +477,6 @@ export const PreorderDesktop: React.FC = () => {
                             value={rowMap[prod] ?? 0}
                             onCommit={(val) => {
                               updateShiftCell(shift.id, prod, val);
-                              showToast('บันทึกแล้ว');
                             }}
                           />
                         </td>
@@ -410,15 +530,16 @@ export const PreorderDesktop: React.FC = () => {
             </table>
           </div>
         </section>
+        )}
 
         {/* Full-Day Sales Summary Across All 7 Sale Days */}
         <section className="surface-card rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg md:p-gutter-xl flex flex-col gap-gutter-md">
           <div>
             <h2 className="font-headline text-headline-md">
-              สรุปยอดขายแยก 7 วัน (รวม กะ B คืนก่อน + กะ A เช้าวันขาย − หักช่องทาง − จองลูกค้า)
+              สรุปยอดรายวัน (7 วัน · แยกเหลือสะสม กะ A และ กะ B)
             </h2>
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              แสดงยอดขายรวมทั้งวันทั้งน้ำหนัก (กก.) และมูลค่าเงิน (บาท) พร้อมสถานะคงเหลือหรือติดลบรายวัน
+              แสดงยอดผลิต หักช่องทาง ลูกค้าจอง มูลค่าเงิน และยอดคงเหลือสะสมแยก กะ A (06:00–15:40) / กะ B (20:00–04:00)
             </p>
           </div>
 
@@ -426,18 +547,20 @@ export const PreorderDesktop: React.FC = () => {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b-2 border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  <th className="py-2.5 pr-3 whitespace-nowrap">วันขาย (กะที่รวม)</th>
-                  <th className="py-2.5 px-2 text-right whitespace-nowrap">ผลิต (B+A)</th>
+                  <th className="py-2.5 pr-3 whitespace-nowrap">วัน</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">ผลิต (A+B)</th>
                   <th className="py-2.5 px-2 text-right whitespace-nowrap">หักช่องทาง</th>
                   <th className="py-2.5 px-2 text-right whitespace-nowrap">ลูกค้าจอง</th>
                   <th className="py-2.5 px-2 text-right whitespace-nowrap">ยอดขาย (บาท)</th>
-                  <th className="py-2.5 px-2 text-right whitespace-nowrap">จ่ายแล้ว / ค้าง</th>
-                  <th className="py-2.5 pl-3 text-right whitespace-nowrap">เหลือสุทธิ / ขาด</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">กะ A สะสม</th>
+                  <th className="py-2.5 pl-3 text-right whitespace-nowrap">กะ B สะสม</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant font-mono text-mono-md tabular-nums">
                 {saleDaysSummary.map((dInfo) => {
                   const hasShort = dInfo.hasDeficit || dInfo.totalSignedRemainingKg < 0;
+                  const cumA = dInfo.currAShiftStock.totalSignedRemainingKg;
+                  const cumB = dInfo.tonightBShiftStock.totalSignedRemainingKg;
                   return (
                     <tr
                       key={dInfo.dayIndex}
@@ -450,59 +573,50 @@ export const PreorderDesktop: React.FC = () => {
                       }
                     >
                       <td className="py-2.5 pr-3 font-body">
-                        <div className="font-label text-label-lg">
-                          วันขาย {DAYS_FULL[dInfo.dayIndex]} ({formatSaleDayDate(state.weekStartDate, dInfo.dayIndex)})
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded-sm font-label text-[11px] font-semibold shrink-0 ${getWeekdayColor(dInfo.dayIndex).tableCellClass}`}
+                          >
+                            {DAYS_FULL[dInfo.dayIndex]}
+                          </span>
+                          <span className="font-label text-label-lg">
+                            {formatSaleDayDate(state.weekStartDate, dInfo.dayIndex)}
+                          </span>
                           {dInfo.isSaleDayClosed && (
-                            <span className="ml-2 px-2 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[11px]">
-                              ปิดวันหยุด
+                            <span className="text-light-error dark:text-dark-error text-[11px]">
+                              · ปิดวันหยุด
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                          รอบเช้า 06:00–15:40: กะ B คืน
-                          {formatShiftProdDate(
-                            state.weekStartDate,
-                            dInfo.prevBShift.id,
-                            'B',
-                            dInfo.prevBShift.shortLabel
-                          )}{' '}
-                          เหลือ + กะ A เช้า
-                          {formatShiftProdDate(
-                            state.weekStartDate,
-                            dInfo.currAShift.id,
-                            'A',
-                            dInfo.currAShift.shortLabel
-                          )}{' '}
-                          • รอบค่ำคืนนี้ (กะ B): จอง {dInfo.tonightBShiftStock.totalReservedKg.toLocaleString()} / เหลือ {dInfo.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()} กก.
+                        <div className="text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                          กะ A จอง {dInfo.currAShiftStock.totalReservedKg.toLocaleString()} กก. · กะ B จอง {dInfo.tonightBShiftStock.totalReservedKg.toLocaleString()} กก. · ค้างรับ {dInfo.unpaidReservedBaht.toLocaleString()} บ.
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right">{dInfo.totalSourceKg.toLocaleString()}</td>
                       <td className="py-2.5 px-2 text-right">{dInfo.totalDeductedKg.toLocaleString()}</td>
                       <td className="py-2.5 px-2 text-right">
-                        {dInfo.totalReservedKg.toLocaleString()} กก. ({dInfo.reservationsCount} บิล)
+                        {dInfo.totalReservedKg.toLocaleString()} กก. ({dInfo.reservationsCount})
                       </td>
                       <td className="py-2.5 px-2 text-right font-semibold">
                         {dInfo.totalReservedBaht.toLocaleString()} บ.
                       </td>
-                      <td className="py-2.5 px-2 text-right text-label-sm">
-                        <span className="text-success dark:text-success-container">
-                          {dInfo.paidReservedBaht.toLocaleString()}
-                        </span>
-                        {' / '}
-                        <span className={dInfo.unpaidReservedBaht > 0 ? 'text-warning dark:text-warning-container' : ''}>
-                          {dInfo.unpaidReservedBaht.toLocaleString()}
-                        </span>
-                      </td>
                       <td
-                        className={`py-2.5 pl-3 text-right font-semibold ${
-                          hasShort
+                        className={`py-2.5 px-2 text-right font-semibold ${
+                          cumA < 0
                             ? 'text-light-error dark:text-dark-error'
                             : 'text-success dark:text-success-container'
                         }`}
                       >
-                        {dInfo.totalSignedRemainingKg < 0
-                          ? `${dInfo.totalSignedRemainingKg.toLocaleString()} กก. (ขาด)`
-                          : `${dInfo.totalSignedRemainingKg.toLocaleString()} กก.`}
+                        {cumA < 0 ? `ขาด ${Math.abs(cumA).toLocaleString()}` : cumA.toLocaleString()}
+                      </td>
+                      <td
+                        className={`py-2.5 pl-3 text-right font-semibold ${
+                          cumB < 0
+                            ? 'text-light-error dark:text-dark-error'
+                            : 'text-success dark:text-success-container'
+                        }`}
+                      >
+                        {cumB < 0 ? `ขาด ${Math.abs(cumB).toLocaleString()}` : cumB.toLocaleString()}
                       </td>
                     </tr>
                   );
@@ -512,6 +626,12 @@ export const PreorderDesktop: React.FC = () => {
           </div>
         </section>
       </main>
+      <ReservationEditModal
+        reservation={
+          editingResId ? state.reservations.find((r) => r.id === editingResId) || null : null
+        }
+        onClose={() => setEditingResId(null)}
+      />
     </div>
   );
 };

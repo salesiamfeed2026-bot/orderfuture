@@ -1,11 +1,21 @@
-import type { ShiftDefinition } from '../types';
+import type { ShiftCode, ShiftDefinition } from '../types';
 
 export interface ShiftStockSlot {
   shift: ShiftDefinition;
   pickupLabel: string;
   isClosed: boolean;
+  /** Cumulative remaining >= 0 (includes prevCarryoverKg) */
   remainingKg: number;
+  /** Cumulative remaining signed (includes prevCarryoverKg) */
   signedRemainingKg: number;
+  /** Running carryover brought in from yesterday in the same shift */
+  prevCarryoverKg?: number;
+  /** Today's net supply (prod - deducted) before carryover & reservations */
+  dailyNetSupplyKg?: number;
+  /** Today's reservations on this shift */
+  dailyReservedKg?: number;
+  /** How many kg can safely be pulled from the opposite shift through this day */
+  canPullFromOppositeKg?: number;
 }
 
 export interface MoveSplitLeg {
@@ -17,6 +27,13 @@ export interface MoveSplitLeg {
 export interface ShiftMoveRecommendation {
   headline: string;
   detail: string;
+  shortfallKg: number;
+  effectiveCurAvail: number;
+  isCoveredByCarryover: boolean;
+  usedCarryoverKg: number;
+  oppositeShiftCode: ShiftCode;
+  canPullFromOppositeKg: number;
+  canFullyCoverByOppositePull: boolean;
   canFulfillSameDaySingle: boolean;
   sameDayOtherSlot: ShiftStockSlot | null;
   tonightBSlot: ShiftStockSlot | null;
@@ -31,10 +48,10 @@ export interface ShiftMoveRecommendation {
 }
 
 /**
- * Analyze whether a customer order for `neededKg` on `currentShiftId` should:
- * 1) Move whole order to tonight's กะ B (20:00-04:00) or tomorrow morning's กะ A (06:00-15:40),
- * 2) Split between morning (06:00-15:40) & tonight (20:00-04:00) on the same day,
- * 3) Split cleanly across today morning + tonight + tomorrow morning without double-counting กะ B carryover.
+ * Analyze shortage & carryover handling under the Excel cumulative model:
+ * 1) Automatically pull yesterday's leftover (`prevCarryoverKg`) in the SAME shift first,
+ * 2) If still short by `shortfallKg`, offer pulling stock from the opposite shift (e.g., กะ B -> กะ A)
+ *    for morning pickup, OR splitting (A + B), OR moving the order to กะ B (20:00-04:00) / tomorrow morning (06:00-15:40).
  */
 export function buildShiftMoveRecommendation(params: {
   slotsChronological: ShiftStockSlot[];
@@ -53,6 +70,8 @@ export function buildShiftMoveRecommendation(params: {
   const targetKg = Math.max(1, Math.round(neededKg || 0));
   const curIdx = slotsChronological.findIndex((s) => s.shift.id === currentShiftId);
   const curSlot = curIdx >= 0 ? slotsChronological[curIdx] : slotsChronological[0];
+  const curShiftCode: ShiftCode = curSlot?.shift.shift === 'B' ? 'B' : 'A';
+  const oppositeShiftCode: ShiftCode = curShiftCode === 'A' ? 'B' : 'A';
 
   const effectiveCurAvail = curSlot
     ? curSlot.isClosed
@@ -60,7 +79,29 @@ export function buildShiftMoveRecommendation(params: {
       : Math.max(0, curSlot.signedRemainingKg + existingReservationKgInCurrentShift)
     : 0;
 
-  // Same calendar day opposite shift (e.g., if on 1-A morning, other is 1-B tonight 20:00-04:00)
+  const todayOnlyAvail = curSlot
+    ? curSlot.isClosed
+      ? 0
+      : Math.max(
+          0,
+          (curSlot.dailyNetSupplyKg ?? 0) -
+            (curSlot.dailyReservedKg ?? 0) +
+            existingReservationKgInCurrentShift
+        )
+    : 0;
+  const prevCarry = Math.max(0, curSlot?.prevCarryoverKg ?? 0);
+  const usedCarryoverKg =
+    curSlot && !curSlot.isClosed && prevCarry > 0 && targetKg > todayOnlyAvail
+      ? Math.min(prevCarry, targetKg - todayOnlyAvail)
+      : 0;
+  const isCoveredByCarryover =
+    !!curSlot &&
+    !curSlot.isClosed &&
+    usedCarryoverKg > 0 &&
+    effectiveCurAvail >= targetKg;
+
+  const shortfallKg = Math.max(0, targetKg - effectiveCurAvail);
+
   const sameDayOtherSlot =
     slotsChronological.find(
       (s) =>
@@ -82,10 +123,16 @@ export function buildShiftMoveRecommendation(params: {
     ) || null;
 
   const otherAvail = sameDayOtherSlot ? Math.max(0, sameDayOtherSlot.remainingKg) : 0;
+  const canPullFromOppositeKg =
+    curSlot && !curSlot.isClosed
+      ? Math.max(0, curSlot.canPullFromOppositeKg ?? otherAvail)
+      : 0;
+  const canFullyCoverByOppositePull =
+    shortfallKg > 0 && canPullFromOppositeKg >= shortfallKg;
+
   const sameDayCombinedKg = effectiveCurAvail + otherAvail;
   const canFulfillSameDaySingle = !!sameDayOtherSlot && otherAvail >= targetKg;
 
-  // Same-day split: morning (d-A) + tonight (d-B) do NOT overlap with each other
   let sameDaySplitLegs: MoveSplitLeg[] | null = null;
   if (sameDayOtherSlot && curSlot && !curSlot.isClosed && effectiveCurAvail > 0 && otherAvail > 0) {
     const takeCur = Math.min(effectiveCurAvail, targetKg);
@@ -119,17 +166,18 @@ export function buildShiftMoveRecommendation(params: {
     ) ||
     null;
 
-  // Greedy multi-shift split plan across forward shifts, deducting any consumed B-shift carryover
-  // from the immediately following (d+1)-A morning pool so night carryover is never double-counted.
+  // Greedy multi-shift split across forward shifts.
+  // Because each shift (A and B) accumulates carryover independently across days,
+  // track `consumedByTrack` per shift code so cumulative carryover isn't double-counted on subsequent days of the same shift.
   const multiShiftSplitLegs: MoveSplitLeg[] = [];
-  const consumedFromShiftBToNextA: Record<string, number> = {};
+  const consumedByTrack: Record<ShiftCode, number> = { A: 0, B: 0 };
   let remainingToCover = targetKg;
 
   for (const s of forwardFromCur) {
     if (remainingToCover <= 0) break;
     if (s.isClosed) continue;
-    const prevDeduction = consumedFromShiftBToNextA[s.shift.id] || 0;
-    const budget = Math.max(0, s.remainingKg - prevDeduction);
+    const track = s.shift.shift;
+    const budget = Math.max(0, s.remainingKg - consumedByTrack[track]);
     if (budget <= 0) continue;
 
     const take = Math.min(budget, remainingToCover);
@@ -140,11 +188,7 @@ export function buildShiftMoveRecommendation(params: {
         kg: take,
       });
       remainingToCover -= take;
-      if (s.shift.shift === 'B') {
-        const nextMorningId = `${(s.shift.dayIndex + 1) % 7}-A`;
-        consumedFromShiftBToNextA[nextMorningId] =
-          (consumedFromShiftBToNextA[nextMorningId] || 0) + take;
-      }
+      consumedByTrack[track] += take;
     }
   }
 
@@ -173,31 +217,40 @@ export function buildShiftMoveRecommendation(params: {
   if (curSlot?.isClosed) {
     headline = `${curSlot.pickupLabel} ปิด/ไม่มีการขายรอบนี้`;
     if (tonightBSlot && tonightBSlot.remainingKg > 0) {
-      detail = `แนะนำ: โยกไปรับรอบค่ำคืนนี้ ${tonightBSlot.pickupLabel} (เหลือ ${tonightBSlot.remainingKg.toLocaleString()} กก.)${nextMorningSlot && nextMorningSlot.remainingKg > 0 ? ` หรือ เช้าวันถัดไป (เหลือ ${nextMorningSlot.remainingKg.toLocaleString()} กก.)` : ''}`;
+      detail = `แนะนำ: โยกไปรับรอบค่ำคืนนี้ ${tonightBSlot.pickupLabel} (เหลือสะสม ${tonightBSlot.remainingKg.toLocaleString()} กก.)${nextMorningSlot && nextMorningSlot.remainingKg > 0 ? ` หรือ เช้าวันถัดไป (เหลือสะสม ${nextMorningSlot.remainingKg.toLocaleString()} กก.)` : ''}`;
     } else if (singleFitNextSlot) {
-      detail = `แนะนำ: โยกไปรับ ${singleFitNextSlot.pickupLabel} (เหลือ ${singleFitNextSlot.remainingKg.toLocaleString()} กก.)`;
+      detail = `แนะนำ: โยกไปรับ ${singleFitNextSlot.pickupLabel} (เหลือสะสม ${singleFitNextSlot.remainingKg.toLocaleString()} กก.)`;
     } else {
       detail = 'ยังไม่มีรอบเปิดอื่นที่มีสต็อกคงเหลือ กรุณาเติมยอดผลิตหรือเปิดกะ';
     }
+  } else if (isCoveredByCarryover) {
+    headline = `ยอดวันนี้เหลือไม่พอ แต่ดึงของเหลือเมื่อวาน (+${usedCarryoverKg.toLocaleString()} กก.) มาชดครบพอดี`;
+    detail = `รวมยอดเหลือสะสมรอบนี้มี ${effectiveCurAvail.toLocaleString()} กก. — กดบันทึกได้เลยโดยไม่ต้องโยกกะ`;
+  } else if (canFullyCoverByOppositePull) {
+    headline =
+      effectiveCurAvail > 0
+        ? `ทบเมื่อวานแล้วยังขาดอีก ${shortfallKg.toLocaleString()} กก. (กะ ${curShiftCode} เหลือสะสม ${effectiveCurAvail.toLocaleString()} กก.)`
+        : `กะ ${curShiftCode} เหลือสะสม 0 กก. (ต้องการ ${targetKg.toLocaleString()} กก.)`;
+    detail = `แนะนำ: กดดึงสต็อก กะ ${oppositeShiftCode} (+${shortfallKg.toLocaleString()} กก.) มาเติมกะ ${curShiftCode} เพื่อให้รับครบตามรอบเดิม หรือโยกไป กะ ${oppositeShiftCode}`;
   } else if (tonightHasEnough || tomorrowHasEnough) {
     headline =
       effectiveCurAvail > 0
-        ? `รอบนี้เหลือ ${effectiveCurAvail.toLocaleString()} กก. (ขาดอีก ${(targetKg - effectiveCurAvail).toLocaleString()} กก.)`
-        : `รอบนี้ขายหมดแล้ว (เหลือ 0 กก. • ต้องการ ${targetKg.toLocaleString()} กก.)`;
+        ? `ทบเมื่อวานแล้วยังเหลือ ${effectiveCurAvail.toLocaleString()} กก. (ขาดอีก ${shortfallKg.toLocaleString()} กก.)`
+        : `รอบนี้ขายหมดแล้ว (เหลือสะสม 0 กก. • ต้องการ ${targetKg.toLocaleString()} กก.)`;
 
     if (tonightHasEnough && tomorrowHasEnough && tonightBSlot && nextMorningSlot) {
-      detail = `แนะนำ: โยกให้ลูกค้ารับ ${tonightBSlot.pickupLabel} (เหลือ ${tonightBSlot.remainingKg.toLocaleString()} กก.) หรือ เช้าวันถัดไป ${nextMorningSlot.pickupLabel} (เหลือ ${nextMorningSlot.remainingKg.toLocaleString()} กก.)`;
+      detail = `แนะนำ: โยกให้ลูกค้ารับ ${tonightBSlot.pickupLabel} (เหลือสะสม ${tonightBSlot.remainingKg.toLocaleString()} กก.) หรือ เช้าวันถัดไป ${nextMorningSlot.pickupLabel} (เหลือสะสม ${nextMorningSlot.remainingKg.toLocaleString()} กก.)`;
     } else if (tonightHasEnough && tonightBSlot) {
-      detail = `แนะนำ: โยกไปรับรอบค่ำคืนนี้ ${tonightBSlot.pickupLabel} (เหลือ ${tonightBSlot.remainingKg.toLocaleString()} กก. พอรับครบ)`;
+      detail = `แนะนำ: โยกไปรับรอบค่ำคืนนี้ ${tonightBSlot.pickupLabel} (เหลือสะสม ${tonightBSlot.remainingKg.toLocaleString()} กก. พอรับครบ)`;
     } else if (tomorrowHasEnough && nextMorningSlot) {
-      detail = `แนะนำ: โยกไปรับเช้าวันถัดไป ${nextMorningSlot.pickupLabel} (เหลือ ${nextMorningSlot.remainingKg.toLocaleString()} กก. พอรับครบ)`;
+      detail = `แนะนำ: โยกไปรับเช้าวันถัดไป ${nextMorningSlot.pickupLabel} (เหลือสะสม ${nextMorningSlot.remainingKg.toLocaleString()} กก. พอรับครบ)`;
     }
   } else if (sameDaySplitLegs && sameDayCombinedKg >= targetKg) {
-    headline = `รอบนี้เหลือ ${effectiveCurAvail.toLocaleString()} กก. + ค่ำคืนนี้เหลือ ${otherAvail.toLocaleString()} กก. (รวม ${sameDayCombinedKg.toLocaleString()} กก.)`;
-    detail = `แนะนำ: แบ่งรับรอบเช้า ${sameDaySplitLegs[0].kg.toLocaleString()} กก. + รอบค่ำคืนนี้ ${sameDaySplitLegs[1].kg.toLocaleString()} กก. (ครบในวันเดียว)`;
+    headline = `รอบนี้เหลือ ${effectiveCurAvail.toLocaleString()} กก. + กะ ${oppositeShiftCode} เหลือ ${otherAvail.toLocaleString()} กก. (รวม ${sameDayCombinedKg.toLocaleString()} กก.)`;
+    detail = `แนะนำ: ดึงจาก กะ ${oppositeShiftCode} มาเติม หรือแบ่งรับ เช้า ${sameDaySplitLegs[0].kg.toLocaleString()} + ค่ำ ${sameDaySplitLegs[1].kg.toLocaleString()} กก.`;
   } else if (singleFitNextSlot) {
     headline = `วันนี้เหลือรวม ${sameDayCombinedKg.toLocaleString()} กก. (ไม่พอ ${targetKg.toLocaleString()} กก.)`;
-    detail = `แนะนำ: โยกไป ${singleFitNextSlot.pickupLabel} (เหลือ ${singleFitNextSlot.remainingKg.toLocaleString()} กก. พอรับครบทีเดียว)`;
+    detail = `แนะนำ: โยกไป ${singleFitNextSlot.pickupLabel} (เหลือสะสม ${singleFitNextSlot.remainingKg.toLocaleString()} กก. พอรับครบทีเดียว)`;
   } else if (multiShiftSplitLegs.length > 1) {
     headline = `รอบนี้เหลือ ${effectiveCurAvail.toLocaleString()} กก.${nextFutureSlot ? ` • รอบถัดไปมี ${nextFutureSlot.remainingKg.toLocaleString()} กก.` : ''}`;
     detail =
@@ -205,16 +258,23 @@ export function buildShiftMoveRecommendation(params: {
         ? `แนะนำ: แบ่งส่งข้ามรอบ (${multiShiftSplitLegs.map((l) => `${l.pickupLabel} ${l.kg.toLocaleString()}`).join(' + ')}) ครบ ${targetKg.toLocaleString()} กก.`
         : `ยอดคงเหลือรวมทุกรอบถัดไปมี ${multiShiftCoveredKg.toLocaleString()} กก. (ยังขาดอีก ${shortfallAfterAllKg.toLocaleString()} กก. ต้องผลิตเพิ่ม)`;
   } else {
-    headline = `รอบนี้เหลือ ${effectiveCurAvail.toLocaleString()} กก. (ต้องการ ${targetKg.toLocaleString()} กก.)`;
+    headline = `รอบนี้เหลือสะสม ${effectiveCurAvail.toLocaleString()} กก. (ต้องการ ${targetKg.toLocaleString()} กก.)`;
     detail =
       openSlotsWithStock.length > 0
-        ? 'สามารถโยกไปรับกะ B คืนนี้ (20:00–04:00) หรือเช้าวันถัดไป (06:00–15:40)'
+        ? 'สามารถดึงจากอีกกะ หรือโยกไปรับกะ B คืนนี้ (20:00–04:00) / เช้าวันถัดไป (06:00–15:40)'
         : 'ยังไม่มีสต็อกเหลือเพียงพอในรอบถัดไป กรุณาเติมยอดผลิต';
   }
 
   return {
     headline,
     detail,
+    shortfallKg,
+    effectiveCurAvail,
+    isCoveredByCarryover,
+    usedCarryoverKg,
+    oppositeShiftCode,
+    canPullFromOppositeKg,
+    canFullyCoverByOppositePull,
     canFulfillSameDaySingle,
     sameDayOtherSlot,
     tonightBSlot,

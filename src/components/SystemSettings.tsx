@@ -69,35 +69,37 @@ export const SystemSettings: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Red Header */}
-      <header className="holo-header sticky top-0 z-30 bg-brand-red text-light-on-primary px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
+      {/* Clean White Day / Black Night Header */}
+      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-sm min-w-0">
           <button
             type="button"
             onClick={() => setScreen('home')}
             aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change shrink-0"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
           >
             <span className="material-symbols-outlined text-[22px]">arrow_back</span>
           </button>
           <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight text-light-on-primary truncate">
+            <h1 className="font-headline text-title-lg leading-tight truncate">
               ตั้งค่าสินค้า &amp; ส่วนลด
             </h1>
-            <p className="font-label text-label-sm text-light-on-primary/90 truncate">
+            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
               เพิ่ม/แก้ไขได้ทันทีโดยไม่ต้องแก้โค้ด
             </p>
           </div>
         </div>
         <div className="flex items-center gap-gutter-xs shrink-0">
-          <span className="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm whitespace-nowrap">
-            {toastMessage || 'บันทึกแล้ว'}
-          </span>
+          {toastMessage && (
+            <span className="px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+              {toastMessage}
+            </span>
+          )}
           <button
             type="button"
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
           >
             <span className="material-symbols-outlined text-[22px]">
               {isDark ? 'light_mode' : 'dark_mode'}

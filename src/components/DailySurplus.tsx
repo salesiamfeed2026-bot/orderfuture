@@ -8,6 +8,7 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import type { SurplusBidItem, SurplusCondition, SurplusTabId } from '../types';
+import { getWeekdayColor } from '../utils/weekdayColors';
 
 export const DailySurplus: React.FC = () => {
   const {
@@ -150,35 +151,37 @@ export const DailySurplus: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col pb-24 bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Sticky Red Header */}
-      <header className="holo-header sticky top-0 z-30 bg-brand-red text-light-on-primary-container px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
+      {/* Clean White Day / Black Night Header */}
+      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-sm min-w-0">
           <button
             type="button"
             onClick={() => setScreen('home')}
             aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change shrink-0"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
           >
             <span className="material-symbols-outlined text-[22px]">arrow_back</span>
           </button>
           <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight text-light-on-primary truncate">
+            <h1 className="font-headline text-title-lg leading-tight truncate">
               ขายของเหลือรายวัน
             </h1>
-            <p className="font-label text-label-sm text-light-on-primary/90 truncate">
+            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
               {formatThaiDayDate(state.weekStartDate, new Date().getDay())} • คำนวณอายุ &amp; แผนคุ้มสุด
             </p>
           </div>
         </div>
         <div className="flex items-center gap-gutter-xs shrink-0">
-          <span className="px-2.5 py-1 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm whitespace-nowrap">
-            {toastMessage || 'บันทึกแล้ว'}
-          </span>
+          {toastMessage && (
+            <span className="px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+              {toastMessage}
+            </span>
+          )}
           <button
             type="button"
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-primary transition-colors duration-state-change"
+            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
           >
             <span className="material-symbols-outlined text-[22px]">
               {isDark ? 'light_mode' : 'dark_mode'}
@@ -274,19 +277,20 @@ export const DailySurplus: React.FC = () => {
                   const dRem = dInfo.isSaleDayClosed
                     ? 0
                     : dInfo.rows.reduce((s, r) => s + Math.max(0, r.remainingKg), 0);
+                  const dayColor = getWeekdayColor(idx);
                   return (
                     <button
                       key={label}
                       type="button"
                       onClick={() => setImportDayIdx(idx)}
-                      className={`min-h-[44px] px-1 py-1 rounded-md font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
+                      className={`min-h-[44px] px-1 py-1 rounded-md border font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
                         importDayIdx === idx
-                          ? 'bg-brand-red text-light-on-primary-container'
-                          : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          ? dayColor.pickerActiveClass
+                          : `${dayColor.pickerIdleClass} ${dInfo.isSaleDayClosed ? 'opacity-55' : ''}`
                       }`}
                     >
-                      <span>{label}</span>
-                      <span className="text-[10px] leading-none opacity-85 tabular-nums">
+                      <span className={dInfo.isSaleDayClosed ? 'line-through' : ''}>{label}</span>
+                      <span className="text-[10px] leading-none opacity-90 tabular-nums">
                         {dInfo.isSaleDayClosed ? 'หยุด' : `${dRem}`}
                       </span>
                     </button>
