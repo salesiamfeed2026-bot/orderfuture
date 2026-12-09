@@ -45,6 +45,9 @@ export const DailySurplus: React.FC = () => {
     addSurplusBid,
     removeSurplusBid,
     executeRecommendedPlan,
+    executeSurplusBid,
+    toggleSurplusBidBundle,
+    sellProductToBid,
     totalSurplusRemainingKg,
     optimalSurplusPlan,
   } = useAppStore();
@@ -214,8 +217,7 @@ export const DailySurplus: React.FC = () => {
     setDraftBidItems((prev) => [...prev, { product: bidProduct, kg, pricePerKg: price }]);
     setBidKg('');
     setBidPrice('');
-    setBidIsBundle(true);
-    showToast(`เพิ่ม ${bidProduct} ${kg} กก. ลงชุดข้อเสนอแล้ว`);
+    showToast(`เพิ่ม ${bidProduct} ${kg} กก. ลงรายการข้อเสนอแล้ว`);
   };
 
   const handleAddBid = () => {
@@ -242,7 +244,7 @@ export const DailySurplus: React.FC = () => {
     addSurplusBid({
       customer: cust,
       items,
-      isBundle: bidIsBundle || items.length > 1,
+      isBundle: bidIsBundle,
       note: bidNote.trim() || undefined,
     });
     setBidCustomer('');
@@ -992,17 +994,19 @@ export const DailySurplus: React.FC = () => {
                     onChange={(e) => setBidIsBundle(e.target.checked)}
                     className="w-5 h-5 rounded-sm text-brand-red focus:ring-brand-red border-light-outline"
                   />
-                  <span className="font-label text-label-lg">รับทั้งชุด (All-or-Nothing)</span>
+                  <span className="font-label text-label-lg">
+                    บังคับรับทั้งชุด (ไม่แยกขายรายตัว)
+                  </span>
                 </label>
                 <button
                   type="button"
                   onClick={handleAddDraftBidItem}
-                  className="min-h-[36px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-primary dark:text-dark-primary flex items-center gap-1"
+                  className="min-h-[36px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-primary dark:text-dark-primary flex items-center gap-1 whitespace-nowrap"
                 >
                   <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                     add
                   </span>
-                  <span>เพิ่มสินค้าในชุด</span>
+                  <span>เพิ่มสินค้าในบิลนี้</span>
                 </button>
               </div>
 
@@ -1010,7 +1014,7 @@ export const DailySurplus: React.FC = () => {
                 <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-brand-red/40 p-2.5 flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-label text-label-sm text-brand-red dark:text-dark-primary">
-                      สินค้าในชุดข้อเสนอ ({draftBidItems.length} รายการ)
+                      รายการสินค้าของลูกค้ารายนี้ ({draftBidItems.length} รายการ)
                     </span>
                     <button
                       type="button"
@@ -1032,7 +1036,7 @@ export const DailySurplus: React.FC = () => {
                         <span>{Math.round(it.kg * it.pricePerKg).toLocaleString()} บ.</span>
                         <button
                           type="button"
-                          aria-label="ลบรายการในชุด"
+                          aria-label="ลบรายการในบิล"
                           onClick={() =>
                             setDraftBidItems((prev) => prev.filter((_, i) => i !== idx))
                           }
@@ -1052,7 +1056,7 @@ export const DailySurplus: React.FC = () => {
                 className="min-h-[48px] w-full rounded-md bg-brand-red text-white font-label text-label-lg hover:bg-light-primary active:scale-[0.98] transition-transform duration-state-change"
               >
                 {draftBidItems.length > 0
-                  ? `บันทึกข้อเสนอทั้งชุด (${
+                  ? `บันทึกข้อเสนอ${bidIsBundle ? 'ทั้งชุด ' : ''}(${
                       draftBidItems.length +
                       ((Number(bidKg) || 0) > 0 && (Number(bidPrice) || 0) > 0 ? 1 : 0)
                     } รายการ)`
@@ -1071,55 +1075,76 @@ export const DailySurplus: React.FC = () => {
                   (s, it) => s + it.kg * getReferencePrice(it.product),
                   0
                 );
-                const avgPrice = totalKg > 0 ? (totalAmount / totalKg).toFixed(1) : '0';
                 const diffPct =
                   announcedTotal > 0
                     ? (((totalAmount - announcedTotal) / announcedTotal) * 100).toFixed(1)
                     : '0.0';
 
-                const desc =
-                  bid.items.length > 1
-                    ? `${bid.items.map((it) => `${it.product} ${it.kg}`).join(' + ')} @ เฉลี่ย ${avgPrice} บ. (${diffPct}%)`
-                    : `${bid.items[0].product} ${bid.items[0].kg} กก. @ ${Math.round(
-                        bid.items[0].pricePerKg
-                      )} บ. (${diffPct}% จากปกติ)`;
-
                 return (
                   <article
                     key={bid.id}
-                    className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex items-center justify-between gap-2"
+                    className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2"
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-baseline gap-2">
-                        <h4 className="font-title text-title-md">{bid.customer}</h4>
-                        {bid.isBundle && (
-                          <span className="font-label text-label-sm text-light-tertiary dark:text-dark-tertiary whitespace-nowrap">
-                            · ต้องรับทั้งชุด
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <h4 className="font-title text-title-md">{bid.customer}</h4>
+                          <span
+                            className={`font-label text-label-sm whitespace-nowrap ${
+                              bid.isBundle
+                                ? 'text-light-tertiary dark:text-dark-tertiary'
+                                : 'text-success dark:text-success-container'
+                            }`}
+                          >
+                            · {bid.isBundle ? 'รับทั้งชุด' : 'แยกขายรายตัวได้'}
                           </span>
-                        )}
-                        {bid.tag && !bid.isBundle && (
-                          <span className="font-label text-label-sm text-light-error dark:text-dark-error whitespace-nowrap">
-                            · {bid.tag}
-                          </span>
-                        )}
+                        </div>
+                        <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                          รวม {totalKg.toLocaleString()} กก. · เฉลี่ยจากราคาปกติ {diffPct}%
+                        </p>
                       </div>
-                      <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                        {desc}
-                      </p>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface whitespace-nowrap">
+                          {totalAmount.toLocaleString()} บ.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeSurplusBid(bid.id)}
+                          aria-label={`ลบข้อเสนอ ${bid.customer}`}
+                          className="w-8 h-8 rounded-md flex items-center justify-center text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container/50 transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">delete</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface whitespace-nowrap">
-                        {totalAmount.toLocaleString()} บ.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removeSurplusBid(bid.id)}
-                        aria-label={`ลบข้อเสนอ ${bid.customer}`}
-                        className="w-8 h-8 rounded-md flex items-center justify-center text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container/50 transition-colors"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">delete</span>
-                      </button>
+
+                    <div className="border-t border-light-outline-variant dark:border-dark-outline-variant pt-2 flex flex-col gap-1 font-body text-body-md tabular-nums">
+                      {bid.items.map((it, i) => (
+                        <div
+                          key={`${bid.id}-${it.product}-${i}`}
+                          className="flex items-center justify-between gap-2 text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                        >
+                          <span className="truncate">
+                            {it.product} {it.kg.toLocaleString()} กก.
+                          </span>
+                          <span className="font-mono shrink-0 text-light-on-surface dark:text-dark-on-surface">
+                            @ {it.pricePerKg.toLocaleString()} บ./กก.
+                          </span>
+                        </div>
+                      ))}
                     </div>
+
+                    {bid.items.length > 1 && (
+                      <div className="flex items-center justify-end pt-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleSurplusBidBundle(bid.id)}
+                          className="min-h-[30px] px-2.5 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-brand-red whitespace-nowrap"
+                        >
+                          {bid.isBundle ? 'ปลดล็อกเป็นแยกขายรายตัวได้' : 'ตั้งเป็นรับทั้งชุด'}
+                        </button>
+                      </div>
+                    )}
                   </article>
                 );
               })}
@@ -1127,126 +1152,480 @@ export const DailySurplus: React.FC = () => {
           </section>
         )}
 
-        {/* TAB 3: ตัววิเคราะห์ "ควรขายใคร" */}
+        {/* TAB 3: สรุปแผนปิดการขายวันนี้ ("ควรขายใคร") */}
         {surplusTab === 'analyze' && (
           <section aria-labelledby="tab-analyze" className="flex flex-col gap-gutter-md">
-            <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-              วิเคราะห์ &ldquo;ควรขายใคร&rdquo;
-            </h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
+                  แผนปล่อยของเหลือวันนี้ (&ldquo;ควรขายใคร&rdquo;)
+                </h2>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  จัดลำดับขายออกภายในวันนี้ให้ได้เงินสดสูงสุดและค้างสต็อกน้อยที่สุด
+                </p>
+              </div>
+            </div>
+
+            {/* 4-Column Same-Day Clearance KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-sm">
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  ของเหลือทั้งหมดวันนี้
+                </span>
+                <p className="font-mono text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums mt-0.5">
+                  {optimalSurplusPlan.totalStockKg.toLocaleString()} กก.
+                </p>
+              </div>
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  ขายออกได้วันนี้ (ตามแผน)
+                </span>
+                <p className="font-mono text-title-lg text-success dark:text-success-container tabular-nums mt-0.5">
+                  {optimalSurplusPlan.soldTodayKg.toLocaleString()} กก.{' '}
+                  <span className="text-label-sm font-label">
+                    ({optimalSurplusPlan.clearancePct}%)
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  เงินสดรับวันนี้
+                </span>
+                <p className="font-mono text-title-lg text-brand-red dark:text-dark-primary tabular-nums mt-0.5">
+                  {optimalSurplusPlan.cashToday.toLocaleString()} บ.
+                </p>
+              </div>
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  ยังไม่มีผู้รับซื้อวันนี้
+                </span>
+                <p className="font-mono text-title-lg text-warning dark:text-warning-container tabular-nums mt-0.5">
+                  {optimalSurplusPlan.unsoldKg.toLocaleString()} กก.{' '}
+                  <span className="text-label-sm font-label">
+                    ({optimalSurplusPlan.unsoldLots.length} ล็อต)
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            {/* Section 1: Per-Product Price Comparison ("ตัวไหนควรขายให้ใคร ได้ราคาดีกว่ากัน") */}
+            <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                    เทียบราคาแยกตามสินค้า — ตัวไหนควรขายให้ใคร
+                  </h3>
+                  <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    เรียงราคาที่ลูกค้าเสนอจากสูงสุดไปต่ำสุด เพื่อดูทันทีว่าสินค้าแต่ละตัวขายให้ใครคุ้มกว่า
+                  </p>
+                </div>
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  {optimalSurplusPlan.productComparisons.filter((pc) => pc.offers.length > 0).length}{' '}
+                  สินค้าที่มีผู้เสนอ
+                </span>
+              </div>
+
+              {optimalSurplusPlan.productComparisons.filter((pc) => pc.offers.length > 0).length ===
+              0 ? (
+                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-gutter-md text-center flex flex-col items-center gap-2">
+                  <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    ยังไม่มีข้อเสนอราคาสินค้าจากลูกค้า — เพิ่มข้อเสนอเพื่อดูตารางเทียบราคาทีละสินค้า
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSurplusTab('bids')}
+                    className="min-h-[36px] px-3 rounded-md border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm text-brand-red dark:text-dark-primary"
+                  >
+                    ไปลงข้อเสนอลูกค้า
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-gutter-md">
+                  {optimalSurplusPlan.productComparisons
+                    .filter((pc) => pc.offers.length > 0)
+                    .map((pc) => {
+                      const refPrice = getReferencePrice(pc.product);
+                      return (
+                        <div
+                          key={pc.product}
+                          className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low/50 dark:bg-dark-surface-container/50 p-gutter-sm md:p-gutter-md flex flex-col gap-2"
+                        >
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <h4 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                                {pc.product}
+                              </h4>
+                              <span className="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                                เหลือ {pc.stockKg.toLocaleString()} กก. · ปกติ{' '}
+                                {refPrice.toLocaleString()} บ./กก.
+                              </span>
+                            </div>
+                            <span
+                              className={`font-label text-label-sm tabular-nums ${
+                                pc.allocatedKg > 0
+                                  ? 'text-success dark:text-success-container'
+                                  : 'text-warning dark:text-warning-container'
+                              }`}
+                            >
+                              {pc.summaryNote}
+                            </span>
+                          </div>
+
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse">
+                              <thead>
+                                <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                  <th className="py-1.5 pr-3">ผู้เสนอราคา</th>
+                                  <th className="py-1.5 pr-3 text-right">จำนวนที่ขอ</th>
+                                  <th className="py-1.5 pr-3 text-right">ราคาที่เสนอ</th>
+                                  <th className="py-1.5 pr-3 text-right">เทียบดีสุด / ปกติ</th>
+                                  <th className="py-1.5 pr-3">สถานะ</th>
+                                  <th className="py-1.5 text-right">เลือกขายตัวนี้</th>
+                                </tr>
+                              </thead>
+                              <tbody className="font-body text-body-md divide-y divide-light-outline-variant/60 dark:divide-dark-outline-variant/60 tabular-nums">
+                                {pc.offers.map((offer) => {
+                                  const vsNormalPct =
+                                    refPrice > 0
+                                      ? (((offer.pricePerKg - refPrice) / refPrice) * 100).toFixed(1)
+                                      : '0.0';
+                                  const statusText =
+                                    offer.allocatedKg > 0
+                                      ? `แนะนำขาย ${offer.allocatedKg.toLocaleString()} กก.`
+                                      : pc.stockKg <= 0
+                                        ? 'ไม่มีสต็อก'
+                                        : offer.isBundle
+                                          ? 'ติดเงื่อนไขรับทั้งชุด'
+                                          : 'ราคาต่ำกว่า / ครบโควตา';
+                                  const statusColor =
+                                    offer.allocatedKg > 0
+                                      ? 'text-success dark:text-success-container'
+                                      : offer.isBundle
+                                        ? 'text-warning dark:text-warning-container'
+                                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant';
+
+                                  return (
+                                    <tr key={`${pc.product}-${offer.bidId}`}>
+                                      <td className="py-2 pr-3 font-medium text-light-on-surface dark:text-dark-on-surface">
+                                        {offer.customer}
+                                        {offer.isBundle && (
+                                          <span className="font-label text-[11px] text-light-tertiary dark:text-dark-tertiary font-normal ml-1.5">
+                                            · รับทั้งชุด
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="py-2 pr-3 text-right font-mono">
+                                        {offer.kg.toLocaleString()} กก.
+                                      </td>
+                                      <td
+                                        className={`py-2 pr-3 text-right font-mono ${
+                                          offer.isHighestPrice
+                                            ? 'text-success dark:text-success-container font-semibold'
+                                            : 'text-light-on-surface dark:text-dark-on-surface'
+                                        }`}
+                                      >
+                                        {offer.pricePerKg.toLocaleString()} บ./กก.
+                                      </td>
+                                      <td className="py-2 pr-3 text-right font-mono text-label-sm">
+                                        {offer.isHighestPrice ? (
+                                          <span className="text-success dark:text-success-container">
+                                            ราคาดีสุด ({vsNormalPct}%)
+                                          </span>
+                                        ) : (
+                                          <span className="text-light-error dark:text-dark-error">
+                                            {offer.diffVsBestBahtPerKg} บ. ({vsNormalPct}%)
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className={`py-2 pr-3 font-label text-label-sm ${statusColor}`}>
+                                        {statusText}
+                                      </td>
+                                      <td className="py-2 text-right">
+                                        <div className="inline-flex items-center gap-1.5">
+                                          {!offer.allocatedKg && offer.isBundle && pc.stockKg > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => toggleSurplusBidBundle(offer.bidId)}
+                                              className="min-h-[28px] px-2 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-light-on-surface dark:text-dark-on-surface whitespace-nowrap"
+                                            >
+                                              ปลดล็อกเป็นแยกขาย
+                                            </button>
+                                          )}
+                                          {pc.stockKg > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                sellProductToBid(offer.bidId, pc.product)
+                                              }
+                                              className="min-h-[28px] px-2.5 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-brand-red dark:text-dark-primary whitespace-nowrap"
+                                            >
+                                              ขายตัวนี้
+                                            </button>
+                                          )}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </article>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-start">
-              {/* Recommended Plan Highlight Card */}
+              {/* Left: Recommended Same-Day Buyers */}
               <article className="lg:col-span-6 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-brand-red p-gutter-lg flex flex-col gap-gutter-md">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-label text-label-md text-brand-red dark:text-dark-primary flex items-center gap-1.5 whitespace-nowrap">
                     <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      auto_awesome
+                      sell
                     </span>
-                    <span>แผนที่ได้มูลค่ารวมสูงสุด</span>
+                    <span>แผนขายออกวันนี้ที่คุ้มที่สุด</span>
                   </span>
-                  <span className="font-mono text-label-sm text-success dark:text-success-container tabular-nums">
-                    +{optimalSurplusPlan.gainVsHoldAll.toLocaleString()} บ. ดีกว่าเก็บไว้พรุ่งนี้
+                  <span className="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                    เลือก {optimalSurplusPlan.selectedBids.length} ราย ·{' '}
+                    {optimalSurplusPlan.soldTodayKg.toLocaleString()} กก.
                   </span>
                 </div>
 
                 <div>
                   <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    มูลค่ารวมตามแผนแนะนำ
+                    ยอดเงินสดที่ได้จากการขายวันนี้
                   </span>
                   <p className="font-display text-display-lg-mobile text-light-on-surface dark:text-dark-on-surface tabular-nums">
-                    {optimalSurplusPlan.totalValue.toLocaleString()} บาท
+                    {optimalSurplusPlan.cashToday.toLocaleString()} บาท
                   </p>
                   <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                    เงินสดวันนี้ {optimalSurplusPlan.cashToday.toLocaleString()} บ. + เก็บขายพรุ่งนี้{' '}
-                    {optimalSurplusPlan.tomorrowValue.toLocaleString()} บ.
+                    {optimalSurplusPlan.totalStockKg > 0
+                      ? `ปล่อยออกวันนี้ ${optimalSurplusPlan.soldTodayKg.toLocaleString()} จาก ${optimalSurplusPlan.totalStockKg.toLocaleString()} กก. (${optimalSurplusPlan.clearancePct}%)`
+                      : 'ยังไม่ได้ลงยอดของเหลือวันนี้'}
                   </p>
                 </div>
 
-                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-gutter-sm flex flex-col gap-1 font-body text-body-md tabular-nums">
+                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-gutter-sm flex flex-col gap-2 font-body text-body-md tabular-nums">
                   {optimalSurplusPlan.steps.length > 0 ? (
                     optimalSurplusPlan.steps.map((step, idx) => (
-                      <div key={idx} className="flex justify-between gap-2">
-                        <span className="truncate">{step.label}</span>
-                        <span className="font-mono shrink-0">{step.amount.toLocaleString()} บ.</span>
+                      <div key={idx} className="flex items-start justify-between gap-2">
+                        <span className="leading-snug">{step.label}</span>
+                        <span className="font-mono shrink-0 text-light-on-surface dark:text-dark-on-surface">
+                          {step.amount.toLocaleString()} บ.
+                        </span>
                       </div>
                     ))
                   ) : (
-                    <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      ไม่มีของเหลือรอขายในวันนี้
-                    </p>
+                    <div className="flex flex-col gap-2 py-1">
+                      <p className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {state.surplusBids.length === 0
+                          ? 'ยังไม่มีข้อเสนอราคาจากลูกค้าในวันนี้'
+                          : 'ข้อเสนอที่มีอยู่ติดเงื่อนไขรับทั้งชุดหรือยังไม่ตรงกับสต็อกที่เหลือ — ลองกดปลดล็อกเป็นแยกขายในตารางด้านบนหรือด้านขวา'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSurplusTab('bids')}
+                        className="self-start min-h-[36px] px-3 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-white dark:bg-dark-surface-container-low hover:border-brand-red font-label text-label-sm text-brand-red dark:text-dark-primary"
+                      >
+                        ไปเพิ่มข้อเสนอลูกค้า
+                      </button>
+                    </div>
                   )}
                 </div>
 
                 <button
                   type="button"
+                  disabled={optimalSurplusPlan.selectedBids.length === 0}
                   onClick={handleExecutePlan}
-                  className="min-h-[48px] w-full rounded-md bg-brand-red text-white font-label text-label-lg hover:bg-light-primary active:scale-[0.98] transition-transform duration-state-change"
+                  className="min-h-[48px] w-full rounded-md bg-brand-red text-white font-label text-label-lg hover:bg-light-primary active:scale-[0.98] transition-transform duration-state-change disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  ขายตามแผนนี้
+                  {optimalSurplusPlan.selectedBids.length > 0
+                    ? `ยืนยันปิดการขายทั้งหมดตามแผน (${optimalSurplusPlan.cashToday.toLocaleString()} บ.)`
+                    : 'ยังไม่มีรายการพร้อมขายตามแผน'}
                 </button>
               </article>
 
-              {/* Customer Comparison Table */}
+              {/* Right: Customer Offer Evaluation Table */}
               <article className="lg:col-span-6 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
-                <h3 className="font-title text-title-md">เทียบข้อเสนอรายลูกค้า</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-title text-title-md">ภาพรวมข้อเสนอรายลูกค้า</h3>
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                    {state.surplusBids.length} ข้อเสนอ
+                  </span>
+                </div>
+
+                {optimalSurplusPlan.bidEvaluations.length === 0 ? (
+                  <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant py-4 text-center">
+                    ยังไม่มีข้อเสนอลูกค้า — กดแท็บ &ldquo;ข้อเสนอลูกค้า&rdquo; เพื่อบันทึกผู้สนใจซื้อ
+                  </p>
+                ) : (
+                  <div className="flex flex-col divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+                    {optimalSurplusPlan.bidEvaluations.map((ev) => {
+                      const { bid } = ev;
+                      const totalAmount = Math.round(
+                        bid.items.reduce((s, it) => s + it.kg * it.pricePerKg, 0)
+                      );
+                      const announcedTotal = bid.items.reduce(
+                        (s, it) => s + it.kg * getReferencePrice(it.product),
+                        0
+                      );
+                      const diffNum =
+                        announcedTotal > 0
+                          ? ((totalAmount - announcedTotal) / announcedTotal) * 100
+                          : 0;
+                      const diffCls =
+                        diffNum <= -20
+                          ? 'text-light-error dark:text-dark-error'
+                          : diffNum <= -12
+                            ? 'text-warning dark:text-warning-container'
+                            : 'text-success dark:text-success-container';
+
+                      const statusCls = ev.accepted
+                        ? 'text-success dark:text-success-container'
+                        : ev.statusLabel === 'สต็อกไม่พอ'
+                          ? 'text-light-error dark:text-dark-error'
+                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant';
+
+                      const itemDesc = bid.items
+                        .map((it) => `${it.product} ${it.kg.toLocaleString()} กก. @ ${it.pricePerKg}`)
+                        .join(' + ');
+
+                      return (
+                        <div key={bid.id} className="py-3 flex flex-col gap-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-baseline gap-2">
+                                <span className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                                  {bid.customer}
+                                </span>
+                                <span
+                                  className={`font-label text-label-sm ${
+                                    bid.isBundle
+                                      ? 'text-light-tertiary dark:text-dark-tertiary'
+                                      : 'text-success dark:text-success-container'
+                                  }`}
+                                >
+                                  · {bid.isBundle ? 'รับทั้งชุด' : 'แยกขายรายตัวได้'}
+                                </span>
+                                <span className={`font-label text-label-sm ${statusCls}`}>
+                                  · {ev.statusLabel}
+                                </span>
+                              </div>
+                              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                                {itemDesc}
+                              </p>
+                              <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                เหตุผล: {ev.reasonDetail}
+                              </p>
+                            </div>
+
+                            <div className="text-right shrink-0 tabular-nums flex flex-col items-end">
+                              <div className="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface">
+                                {totalAmount.toLocaleString()} บ.
+                              </div>
+                              <div className={`font-mono text-label-sm ${diffCls}`}>
+                                {diffNum.toFixed(1)}%
+                              </div>
+                              <div className="mt-1 flex flex-wrap justify-end gap-1">
+                                {bid.items.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSurplusBidBundle(bid.id)}
+                                    className="px-2 min-h-[28px] rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap"
+                                  >
+                                    {bid.isBundle ? 'ปลดล็อกแยกขาย' : 'ตั้งเป็นรับทั้งชุด'}
+                                  </button>
+                                )}
+                                {ev.statusLabel !== 'สต็อกไม่พอ' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => executeSurplusBid(bid.id)}
+                                    className="px-2.5 min-h-[28px] rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-brand-red dark:text-dark-primary whitespace-nowrap"
+                                  >
+                                    ขายทั้งบิลนี้เลย
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </article>
+            </div>
+
+            {/* Remaining Unsold Stock That Still Needs Buyers Today */}
+            {optimalSurplusPlan.unsoldLots.length > 0 && (
+              <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                      ของเหลือที่ยังไม่มีคนรับวันนี้ ({optimalSurplusPlan.unsoldKg.toLocaleString()} กก.)
+                    </h3>
+                    <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      รายการด้านล่างควรหาลูกค้าปล่อยออกภายในวันนี้ — กด &ldquo;ลงข้อเสนอ&rdquo; เพื่อบันทึกผู้ซื้อทันที
+                    </p>
+                  </div>
+                </div>
+
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        <th className="py-2">ลูกค้า</th>
-                        <th className="py-2 text-right">เทียบราคาปกติ</th>
-                        <th className="py-2 text-right">รวมเงิน</th>
+                        <th className="py-2 pr-3">สินค้า</th>
+                        <th className="py-2 pr-3">สภาพ</th>
+                        <th className="py-2 pr-3 text-right">เหลือปล่อย (กก.)</th>
+                        <th className="py-2 pr-3 text-right">ราคาปกติ</th>
+                        <th className="py-2 pr-3 text-right">แนะนำปล่อยวันนี้</th>
+                        <th className="py-2 text-right">จัดการ</th>
                       </tr>
                     </thead>
                     <tbody className="font-body text-body-md divide-y divide-light-outline-variant dark:divide-dark-outline-variant tabular-nums">
-                      {state.surplusBids.map((bid) => {
-                        const totalAmount = Math.round(
-                          bid.items.reduce((s, it) => s + it.kg * it.pricePerKg, 0)
-                        );
-                        const announcedTotal = bid.items.reduce(
-                          (s, it) => s + it.kg * getReferencePrice(it.product),
-                          0
-                        );
-                        const diffNum =
-                          announcedTotal > 0
-                            ? ((totalAmount - announcedTotal) / announcedTotal) * 100
-                            : 0;
-                        const diffCls =
-                          diffNum <= -20
-                            ? 'text-light-error dark:text-dark-error'
-                            : diffNum <= -12
-                              ? 'text-warning dark:text-warning-container'
-                              : 'text-success dark:text-success-container';
-
-                        return (
-                          <tr key={bid.id}>
-                            <td className="py-2">
-                              {bid.customer.split(' ')[0]}{' '}
-                              {bid.isBundle && (
-                                <span className="text-label-sm text-light-tertiary dark:text-dark-tertiary">
-                                  (รับทั้งชุด)
-                                </span>
-                              )}
-                              {bid.tag && !bid.isBundle && (
-                                <span className="text-label-sm text-light-error dark:text-dark-error">
-                                  ({bid.tag})
-                                </span>
-                              )}
-                            </td>
-                            <td className={`py-2 text-right font-mono ${diffCls}`}>
-                              {diffNum.toFixed(1)}%
-                            </td>
-                            <td className="py-2 text-right font-mono">
-                              {totalAmount.toLocaleString()}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {optimalSurplusPlan.unsoldLots.map((u) => (
+                        <tr key={u.lot.id}>
+                          <td className="py-2.5 pr-3 font-medium text-light-on-surface dark:text-dark-on-surface">
+                            {u.lot.product}{' '}
+                            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-normal">
+                              ({u.lot.lotCode})
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 font-label text-label-sm">
+                            {u.lot.condition}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono">
+                            {u.remainingKg.toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            {u.lot.announcedPrice.toLocaleString()} บ.
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono text-brand-red dark:text-dark-primary">
+                            {u.recommendedUnitPrice.toLocaleString()} บ./กก.
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBidProduct(u.lot.product);
+                                setBidKg(String(u.remainingKg));
+                                setBidPrice(String(u.recommendedUnitPrice));
+                                setSurplusTab('bids');
+                              }}
+                              className="min-h-[32px] px-3 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm text-brand-red dark:text-dark-primary whitespace-nowrap"
+                            >
+                              + ลงข้อเสนอ
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
               </article>
-            </div>
+            )}
           </section>
         )}
       </main>

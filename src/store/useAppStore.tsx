@@ -629,14 +629,72 @@ export function getRecommendedSurplusPrice(lot: SurplusLot, rules: DiscountRules
   return Math.max(1, Math.round(lot.announcedPrice * (1 - totalDiscountPct)));
 }
 
+export interface SurplusProductOfferRow {
+  bidId: string;
+  customer: string;
+  kg: number;
+  pricePerKg: number;
+  isBundle: boolean;
+  allocatedKg: number;
+  allocatedBaht: number;
+  diffVsBestBahtPerKg: number;
+  isHighestPrice: boolean;
+}
+
+export interface SurplusProductComparison {
+  product: string;
+  stockKg: number;
+  allocatedKg: number;
+  remainingKg: number;
+  bestPricePerKg: number;
+  bestCustomers: string[];
+  offers: SurplusProductOfferRow[];
+  summaryNote: string;
+}
+
+export interface SurplusPlannedSaleLeg {
+  bidId: string;
+  customer: string;
+  isBundle: boolean;
+  items: SurplusBidItem[];
+  totalKg: number;
+  totalBaht: number;
+}
+
+export interface SurplusBidEvaluation {
+  bid: SurplusBid;
+  accepted: boolean;
+  statusLabel: 'แนะนำขาย' | 'สต็อกไม่พอ' | 'ชนกับข้อเสนอที่คุ้มกว่า';
+  reasonDetail: string;
+  fulfilledItems: SurplusBidItem[];
+  fulfilledKg: number;
+  fulfilledBaht: number;
+  shortDetails: string[];
+}
+
+export interface SurplusUnsoldLotSummary {
+  lot: SurplusLot;
+  remainingKg: number;
+  recommendedUnitPrice: number;
+  recommendedTotalValue: number;
+}
+
 export interface SurplusPlanResult {
   totalValue: number;
   cashToday: number;
   tomorrowValue: number;
   gainVsHoldAll: number;
+  totalStockKg: number;
+  soldTodayKg: number;
+  unsoldKg: number;
+  clearancePct: number;
   selectedBids: SurplusBid[];
+  plannedSaleLegs: SurplusPlannedSaleLeg[];
+  productComparisons: SurplusProductComparison[];
   heldLots: { lot: SurplusLot; holdUnitPrice: number; holdValue: number }[];
-  steps: { label: string; amount: number }[];
+  unsoldLots: SurplusUnsoldLotSummary[];
+  bidEvaluations: SurplusBidEvaluation[];
+  steps: { label: string; amount: number; kg?: number; customer?: string }[];
 }
 
 export function computeOptimalSurplusPlan(
@@ -647,109 +705,404 @@ export function computeOptimalSurplusPlan(
   const availableMap: Record<string, number> = {};
   lots.forEach((lot) => {
     if (lot.remainingKg > 0) {
-      availableMap[lot.product] = (availableMap[lot.product] || 0) + lot.remainingKg;
+      const p = lot.product.trim();
+      availableMap[p] = (availableMap[p] || 0) + lot.remainingKg;
     }
   });
 
-  const holdPriceForLot = (lot: SurplusLot) => {
-    const recToday = getRecommendedSurplusPrice(lot, rules);
-    const tomorrowDiscount = Math.max(0.5, 1 - rules.agePerDayPct / 100);
-    return Math.max(1, Math.round(recToday * tomorrowDiscount));
-  };
+  const totalStockKg = Object.values(availableMap).reduce((s, v) => s + v, 0);
 
-  const holdAllValue = lots.reduce((sum, lot) => {
-    return sum + lot.remainingKg * holdPriceForLot(lot);
-  }, 0);
+  const bundleBids = bids.filter((b) => b.isBundle).slice(0, 12);
+  const splitBids = bids.filter((b) => !b.isBundle);
 
-  const candidateBids = bids.slice(0, 12);
-  let bestScore = holdAllValue;
-  let bestMask: number[] = [];
+  // Pre-group splittable offers by product, sorted highest pricePerKg first
+  type SplitEntry = { bid: SurplusBid; item: SurplusBidItem; itemIdx: number };
+  const splitByProduct = new Map<string, SplitEntry[]>();
+  splitBids.forEach((bid) => {
+    bid.items.forEach((item, itemIdx) => {
+      const p = item.product.trim();
+      if (!p || item.kg <= 0 || item.pricePerKg <= 0) return;
+      const list = splitByProduct.get(p) || [];
+      list.push({ bid, item: { ...item, product: p }, itemIdx });
+      splitByProduct.set(p, list);
+    });
+  });
+  splitByProduct.forEach((list) => {
+    list.sort((a, b) => b.item.pricePerKg - a.item.pricePerKg || b.item.kg - a.item.kg);
+  });
 
-  function evaluate(index: number, remaining: Record<string, number>, chosen: number[], cash: number) {
-    let holdVal = 0;
-    for (const lot of lots) {
-      const rem = remaining[lot.product] || 0;
-      if (rem > 0) {
-        holdVal += rem * holdPriceForLot(lot);
+  function solveSplits(remMap: Record<string, number>) {
+    const nextRem = { ...remMap };
+    const allocMap = new Map<string, { bid: SurplusBid; items: SurplusBidItem[] }>();
+    let cash = 0;
+    let kg = 0;
+
+    splitByProduct.forEach((entries, prod) => {
+      let avail = nextRem[prod] || 0;
+      if (avail <= 0) return;
+      for (const entry of entries) {
+        if (avail <= 0) break;
+        const take = Math.min(avail, entry.item.kg);
+        if (take <= 0) continue;
+        avail -= take;
+        cash += take * entry.item.pricePerKg;
+        kg += take;
+        const cur = allocMap.get(entry.bid.id) || { bid: entry.bid, items: [] };
+        cur.items.push({ ...entry.item, kg: take });
+        allocMap.set(entry.bid.id, cur);
       }
-    }
-    const total = Math.round(cash + holdVal);
-    if (total > bestScore) {
-      bestScore = total;
-      bestMask = [...chosen];
-    }
+      nextRem[prod] = avail;
+    });
 
-    if (index >= candidateBids.length) return;
-
-    const bid = candidateBids[index];
-    let canTake = true;
-    const nextRem = { ...remaining };
-    let bidCash = 0;
-    for (const item of bid.items) {
-      const avail = nextRem[item.product] || 0;
-      if (avail < item.kg || item.kg <= 0) {
-        canTake = false;
-        break;
-      }
-      nextRem[item.product] = avail - item.kg;
-      bidCash += item.kg * item.pricePerKg;
-    }
-    if (canTake && bidCash > 0) {
-      evaluate(index + 1, nextRem, [...chosen, index], cash + bidCash);
-    }
-
-    evaluate(index + 1, remaining, chosen, cash);
+    return { nextRem, allocMap, cash, kg };
   }
 
-  evaluate(0, availableMap, [], 0);
+  function tryApplyBundle(bid: SurplusBid, remMap: Record<string, number>) {
+    const nextRem = { ...remMap };
+    const items: SurplusBidItem[] = [];
+    let cash = 0;
+    let kg = 0;
+    for (const item of bid.items) {
+      const p = item.product.trim();
+      const avail = nextRem[p] || 0;
+      if (item.kg <= 0 || item.pricePerKg <= 0 || avail < item.kg) return null;
+      nextRem[p] = avail - item.kg;
+      items.push({ ...item, product: p });
+      cash += item.kg * item.pricePerKg;
+      kg += item.kg;
+    }
+    if (cash <= 0 || kg <= 0) return null;
+    return { nextRem, items, cash, kg };
+  }
 
-  const selectedBids = bestMask.map((i) => candidateBids[i]);
+  let bestCash = -1;
+  let bestSoldKg = -1;
+  let bestBundleMask: number[] = [];
+
+  function evaluateBundles(
+    index: number,
+    remaining: Record<string, number>,
+    chosen: number[],
+    bundleCash: number,
+    bundleKg: number
+  ) {
+    if (index >= bundleBids.length) {
+      const splitRes = solveSplits(remaining);
+      const totalCash = Math.round(bundleCash + splitRes.cash);
+      const totalKg = bundleKg + splitRes.kg;
+      if (
+        totalCash > bestCash ||
+        (totalCash === bestCash && totalKg > bestSoldKg)
+      ) {
+        bestCash = totalCash;
+        bestSoldKg = totalKg;
+        bestBundleMask = [...chosen];
+      }
+      return;
+    }
+
+    const applied = tryApplyBundle(bundleBids[index], remaining);
+    if (applied) {
+      evaluateBundles(
+        index + 1,
+        applied.nextRem,
+        [...chosen, index],
+        bundleCash + applied.cash,
+        bundleKg + applied.kg
+      );
+    }
+
+    evaluateBundles(index + 1, remaining, chosen, bundleCash, bundleKg);
+  }
+
+  evaluateBundles(0, availableMap, [], 0, 0);
+
+  // Reconstruct optimal allocation (bundles + greedy item splits)
   const usedAfter = { ...availableMap };
-  let cashToday = 0;
-  const steps: { label: string; amount: number }[] = [];
+  const plannedSaleLegs: SurplusPlannedSaleLeg[] = [];
+  const legByBidId = new Map<string, SurplusPlannedSaleLeg>();
+  const allocByBidAndProduct = new Map<string, number>();
 
-  selectedBids.forEach((bid, idx) => {
-    let bidAmount = 0;
-    const descParts: string[] = [];
-    bid.items.forEach((item) => {
-      usedAfter[item.product] = Math.max(0, (usedAfter[item.product] || 0) - item.kg);
-      bidAmount += item.kg * item.pricePerKg;
-      descParts.push(`${item.product} ${item.kg}`);
-    });
-    const roundedBidAmount = Math.round(bidAmount);
-    cashToday += roundedBidAmount;
-    steps.push({
-      label: `${idx + 1}. ขายชุด${bid.customer.split(' ')[0]} (${descParts.join(' + ')})`,
-      amount: roundedBidAmount,
+  bestBundleMask.forEach((bIdx) => {
+    const bid = bundleBids[bIdx];
+    const applied = tryApplyBundle(bid, usedAfter);
+    if (!applied) return;
+    Object.assign(usedAfter, applied.nextRem);
+    const totalBaht = Math.round(applied.cash);
+    const leg: SurplusPlannedSaleLeg = {
+      bidId: bid.id,
+      customer: bid.customer,
+      isBundle: true,
+      items: applied.items,
+      totalKg: applied.kg,
+      totalBaht,
+    };
+    plannedSaleLegs.push(leg);
+    legByBidId.set(bid.id, leg);
+    applied.items.forEach((it) => {
+      const key = `${bid.id}::${it.product.trim()}`;
+      allocByBidAndProduct.set(key, (allocByBidAndProduct.get(key) || 0) + it.kg);
     });
   });
 
+  const finalSplitRes = solveSplits(usedAfter);
+  Object.assign(usedAfter, finalSplitRes.nextRem);
+  finalSplitRes.allocMap.forEach(({ bid, items }) => {
+    const totalKg = items.reduce((s, it) => s + it.kg, 0);
+    const totalBaht = Math.round(items.reduce((s, it) => s + it.kg * it.pricePerKg, 0));
+    const leg: SurplusPlannedSaleLeg = {
+      bidId: bid.id,
+      customer: bid.customer,
+      isBundle: false,
+      items,
+      totalKg,
+      totalBaht,
+    };
+    plannedSaleLegs.push(leg);
+    legByBidId.set(bid.id, leg);
+    items.forEach((it) => {
+      const key = `${bid.id}::${it.product.trim()}`;
+      allocByBidAndProduct.set(key, (allocByBidAndProduct.get(key) || 0) + it.kg);
+    });
+  });
+
+  const cashToday = plannedSaleLegs.reduce((s, leg) => s + leg.totalBaht, 0);
+  const soldTodayKg = plannedSaleLegs.reduce((s, leg) => s + leg.totalKg, 0);
+  const selectedBids = plannedSaleLegs
+    .map((leg) => bids.find((b) => b.id === leg.bidId))
+    .filter((b): b is SurplusBid => Boolean(b));
+
+  const steps = plannedSaleLegs.map((leg, idx) => {
+    const descParts = leg.items.map((it) => `${it.product} ${it.kg.toLocaleString()} (@${it.pricePerKg})`);
+    return {
+      label: `${idx + 1}. ขายให้ ${leg.customer.split(' ')[0]} (${descParts.join(' + ')})`,
+      amount: leg.totalBaht,
+      kg: leg.totalKg,
+      customer: leg.customer,
+    };
+  });
+
+  // Per-product comparison: "ตัวไหนควรขายให้ใคร ได้ราคาดีกว่ากัน"
+  const allProducts = new Set<string>(Object.keys(availableMap));
+  bids.forEach((b) =>
+    b.items.forEach((it) => {
+      const p = it.product.trim();
+      if (p) allProducts.add(p);
+    })
+  );
+
+  const productComparisons: SurplusProductComparison[] = Array.from(allProducts)
+    .map((prod) => {
+      const stockKg = availableMap[prod] || 0;
+      const rawOffers: {
+        bidId: string;
+        customer: string;
+        kg: number;
+        pricePerKg: number;
+        isBundle: boolean;
+      }[] = [];
+
+      bids.forEach((b) => {
+        const matchingItems = b.items.filter(
+          (it) => it.product.trim() === prod && it.kg > 0 && it.pricePerKg > 0
+        );
+        if (matchingItems.length === 0) return;
+        const sumKg = matchingItems.reduce((s, it) => s + it.kg, 0);
+        const weightedPrice =
+          sumKg > 0
+            ? Math.round(
+                (matchingItems.reduce((s, it) => s + it.kg * it.pricePerKg, 0) / sumKg) * 10
+              ) / 10
+            : matchingItems[0].pricePerKg;
+        rawOffers.push({
+          bidId: b.id,
+          customer: b.customer,
+          kg: sumKg,
+          pricePerKg: weightedPrice,
+          isBundle: b.isBundle,
+        });
+      });
+
+      rawOffers.sort((a, b) => b.pricePerKg - a.pricePerKg || b.kg - a.kg);
+      const bestPricePerKg = rawOffers.length > 0 ? rawOffers[0].pricePerKg : 0;
+
+      const offers: SurplusProductOfferRow[] = rawOffers.map((o) => {
+        const allocKg = allocByBidAndProduct.get(`${o.bidId}::${prod}`) || 0;
+        return {
+          ...o,
+          allocatedKg: allocKg,
+          allocatedBaht: Math.round(allocKg * o.pricePerKg),
+          diffVsBestBahtPerKg: Math.round((o.pricePerKg - bestPricePerKg) * 10) / 10,
+          isHighestPrice: bestPricePerKg > 0 && o.pricePerKg === bestPricePerKg,
+        };
+      });
+
+      const allocatedKg = offers.reduce((s, o) => s + o.allocatedKg, 0);
+      const remainingKg = Math.max(0, stockKg - allocatedKg);
+      const winners = offers.filter((o) => o.allocatedKg > 0);
+      const bestCustomers = winners.map((w) => w.customer.split(' ')[0]);
+
+      let summaryNote = '';
+      if (offers.length === 0) {
+        summaryNote = 'ยังไม่มีลูกค้าเสนอราคาสินค้านี้';
+      } else if (winners.length > 0) {
+        const topWinner = winners[0];
+        const runnerUp = offers.find((o) => o.bidId !== topWinner.bidId);
+        const winnerStr = winners
+          .map(
+            (w) =>
+              `${w.customer.split(' ')[0]} ${w.allocatedKg.toLocaleString()} กก. @ ${w.pricePerKg} บ.`
+          )
+          .join(' + ');
+        if (runnerUp && topWinner.pricePerKg > runnerUp.pricePerKg) {
+          const gap = Math.round((topWinner.pricePerKg - runnerUp.pricePerKg) * 10) / 10;
+          summaryNote = `ขายให้ ${winnerStr} (ดีกว่า ${runnerUp.customer.split(' ')[0]} +${gap} บ./กก.)`;
+        } else {
+          summaryNote = `แนะนำขายให้ ${winnerStr}`;
+        }
+      } else {
+        const topOffer = offers[0];
+        if (stockKg <= 0) {
+          summaryNote = 'ไม่มีสต็อกคงเหลือสำหรับสินค้านี้';
+        } else if (topOffer.isBundle) {
+          summaryNote = `ราคาดีสุดคือ ${topOffer.customer.split(' ')[0]} @ ${topOffer.pricePerKg} บ. แต่ติดเงื่อนไข "รับทั้งชุด" (ลองปลดล็อกเป็นแยกขายรายตัว)`;
+        } else {
+          summaryNote = `มีผู้เสนอ ${topOffer.customer.split(' ')[0]} @ ${topOffer.pricePerKg} บ.`;
+        }
+      }
+
+      return {
+        product: prod,
+        stockKg,
+        allocatedKg,
+        remainingKg,
+        bestPricePerKg,
+        bestCustomers,
+        offers,
+        summaryNote,
+      };
+    })
+    .sort((a, b) => {
+      if (a.offers.length !== b.offers.length) return b.offers.length - a.offers.length;
+      return b.stockKg - a.stockKg;
+    });
+
+  // Evaluate every recorded bid individually
+  const bidEvaluations: SurplusBidEvaluation[] = bids.map((bid) => {
+    const leg = legByBidId.get(bid.id);
+    if (leg) {
+      const requestedKg = bid.items.reduce((s, it) => s + it.kg, 0);
+      const isPartialItems = leg.items.length < bid.items.length || leg.totalKg < requestedKg;
+      return {
+        bid,
+        accepted: true,
+        statusLabel: 'แนะนำขาย',
+        reasonDetail: isPartialItems
+          ? `เลือกเฉพาะตัวที่ให้ราคาดีกว่า/มีสต็อก (${leg.items.map((it) => `${it.product} ${it.kg.toLocaleString()}`).join(', ')})`
+          : 'ให้ยอดขายรวมวันนี้สูงสุด',
+        fulfilledItems: leg.items,
+        fulfilledKg: leg.totalKg,
+        fulfilledBaht: leg.totalBaht,
+        shortDetails: [],
+      };
+    }
+
+    const shortDetails: string[] = [];
+    let anyCanFulfill = false;
+    for (const item of bid.items) {
+      const p = item.product.trim();
+      const avail = availableMap[p] || 0;
+      if (avail <= 0) {
+        shortDetails.push(`ไม่มีสต็อก ${p}`);
+      } else if (avail < item.kg) {
+        shortDetails.push(`${p} ขาด ${(item.kg - avail).toLocaleString()} กก. (มี ${avail.toLocaleString()})`);
+      }
+      if (avail > 0 && item.kg > 0 && item.pricePerKg > 0) {
+        anyCanFulfill = true;
+      }
+    }
+
+    const totalKg = bid.items.reduce((s, it) => s + it.kg, 0);
+    const totalBaht = Math.round(bid.items.reduce((s, it) => s + it.kg * it.pricePerKg, 0));
+
+    const isStockShort = bid.isBundle ? shortDetails.length > 0 : !anyCanFulfill;
+    if (isStockShort) {
+      return {
+        bid,
+        accepted: false,
+        statusLabel: 'สต็อกไม่พอ',
+        reasonDetail: shortDetails.slice(0, 2).join(', ') || 'สต็อกไม่พอสำหรับรายการนี้',
+        fulfilledItems: [],
+        fulfilledKg: totalKg,
+        fulfilledBaht: totalBaht,
+        shortDetails,
+      };
+    }
+
+    return {
+      bid,
+      accepted: false,
+      statusLabel: 'ชนกับข้อเสนอที่คุ้มกว่า',
+      reasonDetail: bid.isBundle
+        ? 'ติดเงื่อนไข "รับทั้งชุด" จึงชนกับรายอื่นที่คุ้มกว่า (กดปลดล็อกเป็นแยกขายรายตัวได้)'
+        : 'มีลูกค้ารายอื่นเสนอราคาต่อ กก. สูงกว่า',
+      fulfilledItems: [],
+      fulfilledKg: totalKg,
+      fulfilledBaht: totalBaht,
+      shortDetails,
+    };
+  });
+
+  // Compute remaining unsold stock sequentially by lot (zero double-counting)
+  const soldByProduct: Record<string, number> = {};
+  Object.keys(availableMap).forEach((p) => {
+    soldByProduct[p] = Math.max(0, (availableMap[p] || 0) - (usedAfter[p] || 0));
+  });
+  const remainingToDeduct = { ...soldByProduct };
+  const unsoldLots: SurplusUnsoldLotSummary[] = [];
   const heldLots: { lot: SurplusLot; holdUnitPrice: number; holdValue: number }[] = [];
-  let tomorrowValue = 0;
+
   lots.forEach((lot) => {
-    const rem = usedAfter[lot.product] || 0;
+    if (lot.remainingKg <= 0) return;
+    const p = lot.product.trim();
+    const deduct = Math.min(lot.remainingKg, remainingToDeduct[p] || 0);
+    remainingToDeduct[p] = Math.max(0, (remainingToDeduct[p] || 0) - deduct);
+    const rem = lot.remainingKg - deduct;
     if (rem > 0) {
-      const unitP = holdPriceForLot(lot);
-      const val = Math.round(rem * unitP);
-      tomorrowValue += val;
-      heldLots.push({ lot: { ...lot, remainingKg: rem }, holdUnitPrice: unitP, holdValue: val });
-      steps.push({
-        label: `${steps.length + 1}. เก็บ${lot.product} ${rem} กก. ขายพรุ่งนี้ (@${unitP} บ.)`,
-        amount: val,
+      const recP = getRecommendedSurplusPrice(lot, rules);
+      const val = Math.round(rem * recP);
+      unsoldLots.push({
+        lot: { ...lot, remainingKg: rem },
+        remainingKg: rem,
+        recommendedUnitPrice: recP,
+        recommendedTotalValue: val,
+      });
+      heldLots.push({
+        lot: { ...lot, remainingKg: rem },
+        holdUnitPrice: recP,
+        holdValue: val,
       });
     }
   });
 
-  const totalValue = cashToday + tomorrowValue;
-  const gainVsHoldAll = totalValue - holdAllValue;
+  const unsoldKg = Math.max(0, totalStockKg - soldTodayKg);
+  const clearancePct = totalStockKg > 0 ? Math.round((soldTodayKg / totalStockKg) * 100) : 0;
 
   return {
-    totalValue,
+    totalValue: cashToday,
     cashToday,
-    tomorrowValue,
-    gainVsHoldAll,
+    tomorrowValue: 0,
+    gainVsHoldAll: cashToday,
+    totalStockKg,
+    soldTodayKg,
+    unsoldKg,
+    clearancePct,
     selectedBids,
+    plannedSaleLegs,
+    productComparisons,
     heldLots,
+    unsoldLots,
+    bidEvaluations,
     steps,
   };
 }
@@ -949,7 +1302,10 @@ interface AppContextValue {
   importSaleDaySurplus: (dayIndex: number) => number;
   addSurplusBid: (bid: Omit<SurplusBid, 'id'>) => void;
   removeSurplusBid: (id: string) => void;
+  toggleSurplusBidBundle: (id: string) => void;
   executeRecommendedPlan: () => void;
+  executeSurplusBid: (bidId: string) => boolean;
+  sellProductToBid: (bidId: string, product: string) => boolean;
   // Confirm actions
   confirmCustomerOrder: (customerName?: string, reservationIds?: string[]) => void;
   // Settings actions
@@ -5147,37 +5503,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const executeRecommendedPlan = () => {
     const plan = optimalSurplusPlan;
-    if (plan.selectedBids.length === 0) {
-      showToast('เก็บสินค้าทั้งหมดไว้ขายพรุ่งนี้ตามแผน');
+    if (plan.plannedSaleLegs.length === 0) {
+      showToast('ยังไม่มีข้อเสนอที่พร้อมขายตามสต็อกวันนี้');
       return;
     }
     const nextLots = state.surplusLots.map((lot) => ({ ...lot }));
     const changedLotIds = new Set<string>();
-    plan.selectedBids.forEach((bid) => {
-      bid.items.forEach((item) => {
+    const soldByBidAndProd = new Map<string, number>();
+
+    plan.plannedSaleLegs.forEach((leg) => {
+      leg.items.forEach((item) => {
         let toDeduct = item.kg;
+        const pName = item.product.trim();
+        let deductedTotal = 0;
         for (const lot of nextLots) {
-          if (lot.product === item.product && lot.remainingKg > 0 && toDeduct > 0) {
+          if (lot.product.trim() === pName && lot.remainingKg > 0 && toDeduct > 0) {
             const take = Math.min(lot.remainingKg, toDeduct);
             lot.remainingKg -= take;
             lot.soldKg += take;
             toDeduct -= take;
+            deductedTotal += take;
             changedLotIds.add(lot.id);
           }
         }
+        if (deductedTotal > 0) {
+          const k = `${leg.bidId}::${pName}`;
+          soldByBidAndProd.set(k, (soldByBidAndProd.get(k) || 0) + deductedTotal);
+        }
       });
     });
-    const usedBidIds = new Set(plan.selectedBids.map((b) => b.id));
+
+    const deletedBidIds = new Set<string>();
+    const updatedBidsMap = new Map<string, SurplusBidItem[]>();
+    const nextBids: SurplusBid[] = [];
+
+    state.surplusBids.forEach((b) => {
+      const hasAnyFulfilled = b.items.some(
+        (it) => (soldByBidAndProd.get(`${b.id}::${it.product.trim()}`) || 0) > 0
+      );
+      if (!hasAnyFulfilled) {
+        nextBids.push(b);
+        return;
+      }
+      if (b.isBundle) {
+        deletedBidIds.add(b.id);
+        return;
+      }
+      const remainingItems: SurplusBidItem[] = [];
+      b.items.forEach((it) => {
+        const key = `${b.id}::${it.product.trim()}`;
+        const soldHere = soldByBidAndProd.get(key) || 0;
+        const remItemKg = Math.max(0, it.kg - soldHere);
+        if (remItemKg > 0) {
+          remainingItems.push({ ...it, kg: remItemKg });
+        }
+      });
+      if (remainingItems.length === 0) {
+        deletedBidIds.add(b.id);
+      } else {
+        updatedBidsMap.set(b.id, remainingItems);
+        nextBids.push({ ...b, items: remainingItems });
+      }
+    });
+
     const logEntry = {
       id: makeDocId('log'),
       time: formatNowTime(),
-      message: `ขายของเหลือตามแผนแนะนำ มูลค่ารับเงินสด ${plan.cashToday.toLocaleString()} บ.`,
+      message: `ขายของเหลือวันนี้ตามแผน (${plan.soldTodayKg.toLocaleString()} กก.) รับเงินสด ${plan.cashToday.toLocaleString()} บ.`,
     };
 
     setState((prev) => ({
       ...prev,
       surplusLots: nextLots,
-      surplusBids: prev.surplusBids.filter((b) => !usedBidIds.has(b.id)),
+      surplusBids: nextBids,
       auditLogs: [logEntry, ...prev.auditLogs],
     }));
 
@@ -5196,8 +5594,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         }
       });
-      usedBidIds.forEach((bidId) => {
+      deletedBidIds.forEach((bidId) => {
         batch.delete(doc(db, bidsPath, bidId));
+      });
+      updatedBidsMap.forEach((items, bidId) => {
+        batch.update(doc(db, bidsPath, bidId), {
+          items: items.slice(0, 40).map((it) => ({
+            product: String(it.product).slice(0, 80),
+            kg: Math.max(0, Number(it.kg) || 0),
+            pricePerKg: Math.max(0, Number(it.pricePerKg) || 0),
+          })),
+          updatedAt: serverTimestamp(),
+        });
       });
       if (workspaceOwnerId) {
         batch.set(doc(db, logPath, logEntry.id), {
@@ -5207,7 +5615,216 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, lotsPath));
     }
-    showToast('บันทึกขายตามแผนแล้ว!');
+    showToast(`ปิดการขายวันนี้ ${plan.cashToday.toLocaleString()} บ. แล้ว!`);
+  };
+
+  const toggleSurplusBidBundle = (bidId: string) => {
+    const target = state.surplusBids.find((b) => b.id === bidId);
+    if (!target) return;
+    const nextIsBundle = !target.isBundle;
+    const nextTag = nextIsBundle ? 'ต้องรับทั้งชุด' : '';
+    setState((prev) => ({
+      ...prev,
+      surplusBids: prev.surplusBids.map((b) =>
+        b.id === bidId ? { ...b, isBundle: nextIsBundle, tag: nextTag || undefined } : b
+      ),
+    }));
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/surplusBids/${bidId}`;
+      void updateDoc(doc(db, docPath), {
+        isBundle: nextIsBundle,
+        tag: nextTag,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+    }
+    showToast(
+      nextIsBundle
+        ? `ตั้ง ${target.customer} เป็น "รับทั้งชุด (ไม่แยก)" แล้ว`
+        : `ปลดล็อก ${target.customer} เป็น "แยกขายรายตัวได้" แล้ว`
+    );
+  };
+
+  const sellProductToBid = (bidId: string, product: string): boolean => {
+    const bid = state.surplusBids.find((b) => b.id === bidId);
+    if (!bid) return false;
+    const pName = product.trim();
+    const matchingItems = bid.items.filter((it) => it.product.trim() === pName && it.kg > 0);
+    if (matchingItems.length === 0) return false;
+
+    const nextLots = state.surplusLots.map((lot) => ({ ...lot }));
+    const changedLotIds = new Set<string>();
+    let soldKg = 0;
+    let cashTotal = 0;
+
+    matchingItems.forEach((item) => {
+      let toDeduct = item.kg;
+      for (const lot of nextLots) {
+        if (lot.product.trim() === pName && lot.remainingKg > 0 && toDeduct > 0) {
+          const take = Math.min(lot.remainingKg, toDeduct);
+          lot.remainingKg -= take;
+          lot.soldKg += take;
+          toDeduct -= take;
+          soldKg += take;
+          cashTotal += take * item.pricePerKg;
+          changedLotIds.add(lot.id);
+        }
+      }
+    });
+
+    if (soldKg <= 0) {
+      showToast(`ไม่มีสต็อก ${pName} คงเหลือสำหรับขาย`);
+      return false;
+    }
+
+    const remainingItems = bid.items.filter((it) => it.product.trim() !== pName);
+    const shouldDeleteBid = remainingItems.length === 0;
+    const roundedCash = Math.round(cashTotal);
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `ขาย ${pName} ${soldKg.toLocaleString()} กก. ให้ ${bid.customer} (${roundedCash.toLocaleString()} บ.)`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      surplusLots: nextLots,
+      surplusBids: shouldDeleteBid
+        ? prev.surplusBids.filter((b) => b.id !== bidId)
+        : prev.surplusBids.map((b) =>
+            b.id === bidId ? { ...b, items: remainingItems, isBundle: false } : b
+          ),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const lotsPath = `workspaces/${workspaceId}/surplusLots`;
+      const bidsPath = `workspaces/${workspaceId}/surplusBids`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      nextLots.forEach((lot) => {
+        if (changedLotIds.has(lot.id)) {
+          batch.update(doc(db, lotsPath, lot.id), {
+            remainingKg: lot.remainingKg,
+            soldKg: lot.soldKg,
+            condition: lot.condition,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      if (shouldDeleteBid) {
+        batch.delete(doc(db, bidsPath, bidId));
+      } else {
+        batch.update(doc(db, bidsPath, bidId), {
+          items: remainingItems.slice(0, 40).map((it) => ({
+            product: String(it.product).slice(0, 80),
+            kg: Math.max(0, Number(it.kg) || 0),
+            pricePerKg: Math.max(0, Number(it.pricePerKg) || 0),
+          })),
+          isBundle: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (workspaceOwnerId) {
+        batch.set(doc(db, logPath, logEntry.id), {
+          ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+        });
+      }
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, lotsPath));
+    }
+
+    showToast(`ขาย ${pName} ${soldKg.toLocaleString()} กก. ให้ ${bid.customer} แล้ว!`);
+    return true;
+  };
+
+  const executeSurplusBid = (bidId: string): boolean => {
+    const bid = state.surplusBids.find((b) => b.id === bidId);
+    if (!bid) return false;
+
+    const availableMap: Record<string, number> = {};
+    state.surplusLots.forEach((l) => {
+      if (l.remainingKg > 0) {
+        const p = l.product.trim();
+        availableMap[p] = (availableMap[p] || 0) + l.remainingKg;
+      }
+    });
+
+    if (bid.isBundle) {
+      for (const item of bid.items) {
+        if ((availableMap[item.product.trim()] || 0) < item.kg) {
+          showToast(`สต็อก ${item.product} ไม่พอสำหรับรับทั้งชุด`);
+          return false;
+        }
+      }
+    }
+
+    const nextLots = state.surplusLots.map((lot) => ({ ...lot }));
+    const changedLotIds = new Set<string>();
+    let soldKg = 0;
+    let cashTotal = 0;
+
+    bid.items.forEach((item) => {
+      let toDeduct = item.kg;
+      const pName = item.product.trim();
+      for (const lot of nextLots) {
+        if (lot.product.trim() === pName && lot.remainingKg > 0 && toDeduct > 0) {
+          const take = Math.min(lot.remainingKg, toDeduct);
+          lot.remainingKg -= take;
+          lot.soldKg += take;
+          toDeduct -= take;
+          soldKg += take;
+          cashTotal += take * item.pricePerKg;
+          changedLotIds.add(lot.id);
+        }
+      }
+    });
+
+    if (soldKg <= 0) {
+      showToast('ไม่มีสต็อกเพียงพอสำหรับข้อเสนอนี้');
+      return false;
+    }
+
+    const roundedCash = Math.round(cashTotal);
+    const logEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: `ปิดการขายของเหลือให้ ${bid.customer} (${soldKg.toLocaleString()} กก. · ${roundedCash.toLocaleString()} บ.)`,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      surplusLots: nextLots,
+      surplusBids: prev.surplusBids.filter((b) => b.id !== bidId),
+      auditLogs: [logEntry, ...prev.auditLogs],
+    }));
+
+    if (user && workspaceId) {
+      const lotsPath = `workspaces/${workspaceId}/surplusLots`;
+      const bidsPath = `workspaces/${workspaceId}/surplusBids`;
+      const logPath = `workspaces/${workspaceId}/auditLogs`;
+      const batch = writeBatch(db);
+      nextLots.forEach((lot) => {
+        if (changedLotIds.has(lot.id)) {
+          batch.update(doc(db, lotsPath, lot.id), {
+            remainingKg: lot.remainingKg,
+            soldKg: lot.soldKg,
+            condition: lot.condition,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      batch.delete(doc(db, bidsPath, bidId));
+      if (workspaceOwnerId) {
+        batch.set(doc(db, logPath, logEntry.id), {
+          ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+        });
+      }
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, lotsPath));
+    }
+
+    showToast(`ปิดการขายให้ ${bid.customer} (${roundedCash.toLocaleString()} บ.) แล้ว!`);
+    return true;
   };
 
   const confirmCustomerOrder = (customerName?: string, reservationIds?: string[]) => {
@@ -5943,7 +6560,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     importSaleDaySurplus,
     addSurplusBid,
     removeSurplusBid,
+    toggleSurplusBidBundle,
     executeRecommendedPlan,
+    executeSurplusBid,
+    sellProductToBid,
     confirmCustomerOrder,
     addProduct,
     removeProduct,
