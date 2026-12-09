@@ -44,6 +44,7 @@ export interface ReservationItem {
   changedNote?: string;
   batchId?: string;
   batchLabel?: string;
+  weekStartDate?: string;
 }
 
 export interface AuditLogEntry {
@@ -179,9 +180,26 @@ export interface PendingOrder {
   scheduledAt?: string;
 }
 
+export interface WeeklyPlanSnapshot {
+  weekStartDate: string;
+  announcedPrices: Record<string, number>;
+  specialPriceNote: string;
+  shiftProduction: Record<string, Record<string, number>>;
+  closedShifts: Record<string, boolean>;
+  deductionMode: 'day' | 'shift';
+  deductions: Record<string, Record<string, number>>;
+  deductionsByDay: Record<number, Record<string, Record<string, number>>>;
+  deductionsByShift: {
+    A: Record<string, Record<string, number>>;
+    B: Record<string, Record<string, number>>;
+  };
+}
+
 export interface AppState {
   pin: string;
   weekStartDate: string;
+  legacyWeekStartDate?: string;
+  weeklyPlans?: Record<string, WeeklyPlanSnapshot>;
   archivedWeeks: ArchivedWeekSummary[];
   products: string[];
   channels: string[];

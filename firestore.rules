@@ -78,6 +78,7 @@ service cloud.firestore {
         'ownerId',
         'name',
         'weekStartDate',
+        'legacyWeekStartDate',
         'pin',
         'products',
         'channels',
@@ -100,6 +101,7 @@ service cloud.firestore {
       isValidId(data.ownerId) &&
       data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
       data.weekStartDate is string && data.weekStartDate.size() == 10 && data.weekStartDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      (!('legacyWeekStartDate' in data) || (data.legacyWeekStartDate is string && data.legacyWeekStartDate.size() == 10 && data.legacyWeekStartDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
       data.pin is string && data.pin.size() == 4 && data.pin.matches('^[0-9]{4}$') &&
       data.products is list && data.products.size() >= 1 && data.products.size() <= 30 && data.products[0] is string && data.products[0].size() <= 80 &&
       data.channels is list && data.channels.size() >= 1 && data.channels.size() <= 20 && data.channels[0] is string && data.channels[0].size() <= 80 &&
@@ -116,6 +118,48 @@ service cloud.firestore {
       (!('customerConfirmState' in data) || data.customerConfirmState is map) &&
       (!('activeTeamLinkHash' in data) || (data.activeTeamLinkHash is string && data.activeTeamLinkHash.size() <= 128 && (data.activeTeamLinkHash == '' || data.activeTeamLinkHash.matches('^[a-f0-9]{64}$')))) &&
       (!('teamPasscodeHint' in data) || (data.teamPasscodeHint is string && data.teamPasscodeHint.size() <= 80)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWeekPlan(data) {
+      return data.keys().hasAll([
+        'workspaceOwnerId',
+        'weekStartDate',
+        'announcedPrices',
+        'shiftProduction',
+        'closedShifts',
+        'deductionMode',
+        'deductions',
+        'deductionsByDay',
+        'deductionsByShift',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'workspaceOwnerId',
+        'weekStartDate',
+        'announcedPrices',
+        'specialPriceNote',
+        'shiftProduction',
+        'closedShifts',
+        'deductionMode',
+        'deductions',
+        'deductionsByDay',
+        'deductionsByShift',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.workspaceOwnerId) &&
+      data.weekStartDate is string && data.weekStartDate.size() == 10 && data.weekStartDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.announcedPrices is map &&
+      (!('specialPriceNote' in data) || (data.specialPriceNote is string && data.specialPriceNote.size() <= 300)) &&
+      data.shiftProduction is map &&
+      data.closedShifts is map &&
+      data.deductionMode in ['day', 'shift'] &&
+      data.deductions is map &&
+      data.deductionsByDay is map &&
+      data.deductionsByShift is map &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -225,6 +269,7 @@ service cloud.firestore {
         'changedNote',
         'batchId',
         'batchLabel',
+        'weekStartDate',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -243,6 +288,7 @@ service cloud.firestore {
       (!('changedNote' in data) || (data.changedNote is string && data.changedNote.size() <= 240)) &&
       (!('batchId' in data) || (data.batchId is string && data.batchId.size() <= 80)) &&
       (!('batchLabel' in data) || (data.batchLabel is string && data.batchLabel.size() <= 120)) &&
+      (!('weekStartDate' in data) || (data.weekStartDate is string && data.weekStartDate.size() == 10 && data.weekStartDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -541,6 +587,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name',
               'weekStartDate',
+              'legacyWeekStartDate',
               'pin',
               'products',
               'channels',
@@ -564,6 +611,7 @@ service cloud.firestore {
             isWorkspaceMember(workspaceId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'weekStartDate',
+              'legacyWeekStartDate',
               'products',
               'channels',
               'announcedPrices',
@@ -583,6 +631,47 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(workspaceId) && isAdmin();
+
+      // Per-Week Production, Closed Shifts, Deductions & Prices
+      match /weeks/{weekId} {
+        allow get: if isValidId(workspaceId) && isValidId(weekId) && canAccessWorkspace(workspaceId);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
+
+        allow create: if isValidId(workspaceId) && isValidId(weekId) &&
+          isVerifiedUser() &&
+          isValidWeekPlan(incoming()) &&
+          incoming().weekStartDate == weekId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canAccessWorkspace(workspaceId) &&
+          incoming().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
+
+        allow update: if isValidId(workspaceId) && isValidId(weekId) &&
+          isVerifiedUser() &&
+          isValidWeekPlan(incoming()) &&
+          incoming().workspaceOwnerId == existing().workspaceOwnerId &&
+          incoming().weekStartDate == existing().weekStartDate &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canAccessWorkspace(workspaceId) && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'announcedPrices',
+              'specialPriceNote',
+              'shiftProduction',
+              'closedShifts',
+              'deductionMode',
+              'deductions',
+              'deductionsByDay',
+              'deductionsByShift',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(workspaceId) && isValidId(weekId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+      }
 
       // Team Members
       match /members/{memberUid} {

@@ -8,6 +8,7 @@ import {
   formatThaiWeekRange,
   getCustomerPickupWindow,
   normalizeProductBaseName,
+  shiftWeekStartDate,
   useAppStore,
 } from '../store/useAppStore';
 import { exportCustomerSummaryPdf, exportProductionSummaryPdf } from '../utils/pdfExport';
@@ -63,6 +64,8 @@ export const CustomerConfirm: React.FC = () => {
     showToast,
     selectedConfirmCustomer,
     setSelectedConfirmCustomer,
+    setWeekStartDate,
+    isCurrentWeekSaved,
   } = useAppStore();
   const [viewMode, setViewMode] = useState<'link' | 'line'>('link');
   const [copiedSummaryPreview, setCopiedSummaryPreview] = useState<string | null>(null);
@@ -609,6 +612,40 @@ export const CustomerConfirm: React.FC = () => {
       </header>
 
       <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-4xl mx-auto w-full flex flex-col gap-gutter-md">
+        {/* Week Switcher Bar */}
+        <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="font-title text-title-sm">
+              รอบ {weekRangeLabel}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-sm font-label text-[11px] font-medium ${
+                isCurrentWeekSaved
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+              }`}
+            >
+              {isCurrentWeekSaved ? 'บันทึกแล้ว' : 'สัปดาห์ใหม่ (ยังว่าง)'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, -1))}
+              className="min-h-[34px] px-2.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red"
+            >
+              ← สัปดาห์ก่อน
+            </button>
+            <button
+              type="button"
+              onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, 1))}
+              className="min-h-[34px] px-2.5 rounded-md bg-brand-red text-white font-label text-label-sm"
+            >
+              สัปดาห์หน้า →
+            </button>
+          </div>
+        </section>
+
         {/* Customer Directory Overview */}
         <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">

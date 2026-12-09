@@ -35,6 +35,8 @@ export const PreorderDesktop: React.FC = () => {
     toggleShiftClosed,
     getSaleDayInfo,
     setWeekStartDate,
+    savedWeekDates,
+    isCurrentWeekSaved,
     showToast,
     totalWeeklyProductionKg,
     totalChannelsDeductedKg,
@@ -184,31 +186,68 @@ export const PreorderDesktop: React.FC = () => {
 
       <main className="flex-1 px-gutter-md md:px-gutter-xl py-gutter-xl max-w-6xl mx-auto w-full flex flex-col gap-gutter-xl">
         {/* Quick Week Switcher */}
-        <section className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span className="font-title text-title-md">
-              ขายล่วงหน้ารอบ {formatThaiWeekRange(state.weekStartDate)}
-            </span>
-            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              ตาราง 7 วัน (อา.–ส.) แยก กะ A (06:00–15:40) และ กะ B (20:00–04:00) · ยอดเหลือเมื่อวานทบสะสมวันถัดไปให้อัตโนมัติ
-            </p>
+        <section className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-title text-title-md">
+                  ขายล่วงหน้ารอบ {formatThaiWeekRange(state.weekStartDate)}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-sm font-label text-label-sm font-medium ${
+                    isCurrentWeekSaved
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                  }`}
+                >
+                  {isCurrentWeekSaved ? 'บันทึกแล้ว' : 'สัปดาห์ใหม่ (ยังว่าง)'}
+                </span>
+              </div>
+              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                ตาราง 7 วัน (อา.–ส.) แยก กะ A (06:00–15:40) และ กะ B (20:00–04:00) · ยอดเหลือเมื่อวานทบสะสมวันถัดไปให้อัตโนมัติ
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, -1))}
+                className="min-h-[38px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red"
+              >
+                ← สัปดาห์ก่อน
+              </button>
+              <button
+                type="button"
+                onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, 1))}
+                className="min-h-[38px] px-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm"
+              >
+                สัปดาห์หน้า →
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, -1))}
-              className="min-h-[38px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red"
-            >
-              ← สัปดาห์ก่อน
-            </button>
-            <button
-              type="button"
-              onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, 1))}
-              className="min-h-[38px] px-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm"
-            >
-              สัปดาห์หน้า →
-            </button>
-          </div>
+          {savedWeekDates.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                สลับดูรอบที่บันทึกไว้:
+              </span>
+              {savedWeekDates.map((wk) => {
+                const active = wk === state.weekStartDate;
+                return (
+                  <button
+                    key={wk}
+                    type="button"
+                    onClick={() => setWeekStartDate(wk)}
+                    className={`px-2.5 py-1 rounded-sm font-label text-label-sm border transition-colors ${
+                      active
+                        ? 'bg-brand-red text-white border-brand-red'
+                        : 'bg-light-surface-container dark:bg-dark-surface-container-high border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red'
+                    }`}
+                  >
+                    {formatThaiWeekRange(wk)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Top Summary Metrics */}

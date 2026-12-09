@@ -22,6 +22,12 @@
           "maxLength": 10,
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
+        "legacyWeekStartDate": {
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD) anchoring pre-migration reservations without an explicit weekStartDate.",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
         "pin": {
           "type": "string",
           "description": "4-digit local lock screen PIN.",
@@ -280,6 +286,12 @@
         "batchLabel": {
           "type": "string",
           "maxLength": 120
+        },
+        "weekStartDate": {
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD) of the Sunday starting the sales week for this reservation.",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "createdAt": {
           "type": "string",
@@ -653,6 +665,76 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "WeekPlan": {
+      "title": "WeekPlan",
+      "description": "Independent weekly production, closed shifts, channel deductions, and announced prices keyed by Sunday ISO date (YYYY-MM-DD).",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "weekStartDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "announcedPrices": {
+          "type": "object",
+          "description": "Map of product name to announced THB/kg price for this week."
+        },
+        "specialPriceNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "shiftProduction": {
+          "type": "object",
+          "description": "14-shift production kg map keyed by shiftId (0-A..6-B) for this week."
+        },
+        "closedShifts": {
+          "type": "object",
+          "description": "Map of shiftId to boolean indicating holiday/closed shifts for this week."
+        },
+        "deductionMode": {
+          "type": "string",
+          "enum": ["day", "shift"]
+        },
+        "deductions": {
+          "type": "object",
+          "description": "Channel deductions map for Monday sale day."
+        },
+        "deductionsByDay": {
+          "type": "object",
+          "description": "Channel deductions map keyed by dayIndex 0..6."
+        },
+        "deductionsByShift": {
+          "type": "object",
+          "description": "Channel deductions split by shift A and B."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "weekStartDate",
+        "announcedPrices",
+        "shiftProduction",
+        "closedShifts",
+        "deductionMode",
+        "deductions",
+        "deductionsByDay",
+        "deductionsByShift",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -667,6 +749,10 @@
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/Workspace" },
       "description": "Primary chicken sales workspace document storing production, deductions, and settings."
+    },
+    "/workspaces/{workspaceId}/weeks/{weekId}": {
+      "schema": { "$ref": "#/entities/WeekPlan" },
+      "description": "Per-week independent production, closed shifts, deductions, and announced prices keyed by Sunday ISO date."
     },
     "/workspaces/{workspaceId}/members/{memberUid}": {
       "schema": { "$ref": "#/entities/WorkspaceMember" },

@@ -33,6 +33,8 @@ export const SystemSettings: React.FC = () => {
     leaveSharedWorkspace,
     removeTeamMember,
     setWeekStartDate,
+    savedWeekDates,
+    isCurrentWeekSaved,
     archiveAndStartNextWeek,
     addProduct,
     removeProduct,
@@ -356,7 +358,18 @@ export const SystemSettings: React.FC = () => {
         <section className="surface-card rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-title text-title-md">รอบสัปดาห์ขายปัจจุบัน</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-title text-title-md">รอบสัปดาห์ขายปัจจุบัน</h2>
+                <span
+                  className={`px-2 py-0.5 rounded-sm font-label text-[11px] font-medium ${
+                    isCurrentWeekSaved
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                  }`}
+                >
+                  {isCurrentWeekSaved ? 'บันทึกแล้ว' : 'สัปดาห์ใหม่ (ยังว่าง)'}
+                </span>
+              </div>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 รอบขาย (อา.–ส.): {formatThaiWeekRange(state.weekStartDate)} (เริ่มผลิตคืน {formatThaiDayDate(state.weekStartDate, 0)})
               </p>
@@ -379,6 +392,31 @@ export const SystemSettings: React.FC = () => {
             </div>
           </div>
 
+          {savedWeekDates.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                สัปดาห์ที่มีข้อมูลในฐานข้อมูล:
+              </span>
+              {savedWeekDates.map((wk) => {
+                const active = wk === state.weekStartDate;
+                return (
+                  <button
+                    key={wk}
+                    type="button"
+                    onClick={() => setWeekStartDate(wk)}
+                    className={`px-2.5 py-1 rounded-sm font-label text-label-sm border transition-colors ${
+                      active
+                        ? 'bg-brand-red text-white border-brand-red'
+                        : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red'
+                    }`}
+                  >
+                    {formatThaiWeekRange(wk)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={archiveAndStartNextWeek}
@@ -390,18 +428,20 @@ export const SystemSettings: React.FC = () => {
           {state.archivedWeeks && state.archivedWeeks.length > 0 && (
             <div className="flex flex-col gap-1.5 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant">
               <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ประวัติสัปดาห์ที่ปิดรอบแล้ว ({state.archivedWeeks.length})
+                ประวัติสัปดาห์ที่ปิดรอบแล้ว ({state.archivedWeeks.length}) • กดเพื่อย้อนดูข้อมูล
               </span>
-              {state.archivedWeeks.slice(0, 5).map((wk) => (
-                <div
+              {state.archivedWeeks.slice(0, 8).map((wk) => (
+                <button
                   key={wk.id}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container font-label text-label-sm tabular-nums"
+                  type="button"
+                  onClick={() => setWeekStartDate(wk.weekStartDate)}
+                  className="w-full text-left flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container hover:border hover:border-brand-red font-label text-label-sm tabular-nums transition-colors"
                 >
                   <span>รอบ {wk.weekRangeLabel}</span>
                   <span>
                     ผลิต {wk.totalProdKg.toLocaleString()} • หัก {wk.totalDeductedKg.toLocaleString()} • จอง {wk.totalReservedKg.toLocaleString()} กก.
                   </span>
-                </div>
+                </button>
               ))}
             </div>
           )}

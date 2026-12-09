@@ -41,6 +41,7 @@ import type {
   SurplusLot,
   SurplusTabId,
   WeeklyAllocationStrategy,
+  WeeklyPlanSnapshot,
 } from '../types';
 
 export const DAYS_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'] as const;
@@ -95,6 +96,7 @@ export const SHIFTS_14: ShiftDefinition[] = SALE_DAY_ORDER.flatMap((dayIndex) =>
 });
 
 const STORAGE_KEY = 'siam_poultry_app_state_v1';
+const ALL_RES_STORAGE_KEY = 'siam_poultry_all_reservations_v1';
 const THEME_KEY = 'siam_poultry_theme_v1';
 const PREORDER_WEEK_MIGRATED_KEY = 'siam_poultry_preorder_nextweek_v2';
 
@@ -342,6 +344,97 @@ function buildEmptyDeductionsByDay(
     map[idx] = buildEmptyProductChannelMap(products, channels);
   });
   return map;
+}
+
+function createBlankWeekPlan(
+  weekStartDate: string,
+  products: string[],
+  channels: string[],
+  basePrices: Record<string, number>
+): WeeklyPlanSnapshot {
+  const emptyProdCh = buildEmptyProductChannelMap(products, channels);
+  return {
+    weekStartDate,
+    announcedPrices: { ...basePrices },
+    specialPriceNote: '',
+    shiftProduction: buildEmptyProduction(products),
+    closedShifts: {},
+    deductionMode: 'day',
+    deductions: emptyProdCh,
+    deductionsByDay: buildEmptyDeductionsByDay(products, channels),
+    deductionsByShift: {
+      A: buildEmptyProductChannelMap(products, channels),
+      B: buildEmptyProductChannelMap(products, channels),
+    },
+  };
+}
+
+function extractWeekPlanFromState(s: Pick<
+  AppState,
+  | 'weekStartDate'
+  | 'products'
+  | 'channels'
+  | 'announcedPrices'
+  | 'specialPriceNote'
+  | 'shiftProduction'
+  | 'closedShifts'
+  | 'deductionMode'
+  | 'deductions'
+  | 'deductionsByDay'
+  | 'deductionsByShift'
+>, targetWeek?: string): WeeklyPlanSnapshot {
+  const week = targetWeek || s.weekStartDate || getCurrentSundayIso();
+  const prods = s.products && s.products.length > 0 ? s.products : DEFAULT_PRODUCTS;
+  const chans = s.channels && s.channels.length > 0 ? s.channels : DEFAULT_CHANNELS;
+  return {
+    weekStartDate: week,
+    announcedPrices: { ...(s.announcedPrices || {}) },
+    specialPriceNote: String(s.specialPriceNote || '').slice(0, 300),
+    shiftProduction: s.shiftProduction || buildEmptyProduction(prods),
+    closedShifts: { ...(s.closedShifts || {}) },
+    deductionMode: s.deductionMode === 'shift' ? 'shift' : 'day',
+    deductions: s.deductions || buildEmptyProductChannelMap(prods, chans),
+    deductionsByDay: s.deductionsByDay || buildEmptyDeductionsByDay(prods, chans),
+    deductionsByShift: s.deductionsByShift || {
+      A: buildEmptyProductChannelMap(prods, chans),
+      B: buildEmptyProductChannelMap(prods, chans),
+    },
+  };
+}
+
+function hasWeekPlanData(plan: WeeklyPlanSnapshot | undefined): boolean {
+  if (!plan) return false;
+  if (plan.specialPriceNote && plan.specialPriceNote.trim().length > 0) return true;
+  if (Object.values(plan.closedShifts || {}).some(Boolean)) return true;
+  for (const prodMap of Object.values(plan.shiftProduction || {})) {
+    for (const v of Object.values(prodMap || {})) {
+      if ((Number(v) || 0) !== 0) return true;
+    }
+  }
+  for (const chMap of Object.values(plan.deductions || {})) {
+    for (const v of Object.values(chMap || {})) {
+      if ((Number(v) || 0) !== 0) return true;
+    }
+  }
+  for (const dayMap of Object.values(plan.deductionsByDay || {})) {
+    for (const chMap of Object.values(dayMap || {})) {
+      for (const v of Object.values(chMap || {})) {
+        if ((Number(v) || 0) !== 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function filterReservationsForWeek(
+  allList: ReservationItem[],
+  targetWeek: string,
+  legacyAnchor: string
+): ReservationItem[] {
+  return allList.filter((r) => {
+    const w = r.weekStartDate || legacyAnchor;
+    return w === targetWeek;
+  });
 }
 
 function buildLegacyMockProduction(): Record<string, Record<string, number>> {
@@ -834,6 +927,8 @@ interface AppContextValue {
   // Week calendar & archiving
   setWeekStartDate: (isoDate: string) => void;
   archiveAndStartNextWeek: () => void;
+  savedWeekDates: string[];
+  isCurrentWeekSaved: boolean;
   // Surplus actions
   addSurplusLot: (lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'>) => void;
   importSaleDaySurplus: (dayIndex: number) => number;
@@ -904,7 +999,34 @@ function buildReservationDocPayload(
   if (item.changedNote) payload.changedNote = String(item.changedNote).slice(0, 240);
   if (item.batchId) payload.batchId = String(item.batchId).slice(0, 80);
   if (item.batchLabel) payload.batchLabel = String(item.batchLabel).slice(0, 120);
+  if (item.weekStartDate && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.weekStartDate)) {
+    payload.weekStartDate = item.weekStartDate;
+  }
   return payload;
+}
+
+function buildWeekPlanDocPayload(
+  plan: WeeklyPlanSnapshot,
+  ownerId: string
+): Record<string, unknown> {
+  const dedByDay: Record<string, Record<string, Record<string, number>>> = {};
+  Object.entries(plan.deductionsByDay || {}).forEach(([k, v]) => {
+    dedByDay[String(k)] = v;
+  });
+  return {
+    workspaceOwnerId: ownerId,
+    weekStartDate: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(plan.weekStartDate || '')
+      ? plan.weekStartDate
+      : getCurrentSundayIso(),
+    announcedPrices: plan.announcedPrices || {},
+    specialPriceNote: String(plan.specialPriceNote || '').slice(0, 300),
+    shiftProduction: plan.shiftProduction || {},
+    closedShifts: plan.closedShifts || {},
+    deductionMode: plan.deductionMode === 'shift' ? 'shift' : 'day',
+    deductions: plan.deductions || {},
+    deductionsByDay: dedByDay,
+    deductionsByShift: plan.deductionsByShift || { A: {}, B: {} },
+  };
 }
 
 function buildPendingOrderDocPayload(
@@ -1077,7 +1199,7 @@ function buildWorkspaceDocPayload(s: AppState, ownerId: string): Record<string, 
   Object.entries(s.deductionsByDay || {}).forEach(([k, v]) => {
     dedByDay[String(k)] = v;
   });
-  return {
+  const base: Record<string, unknown> = {
     ownerId,
     name: 'ระบบขายไก่สด',
     weekStartDate: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s.weekStartDate || '')
@@ -1098,6 +1220,10 @@ function buildWorkspaceDocPayload(s: AppState, ownerId: string): Record<string, 
     archivedWeeks: (s.archivedWeeks || []).slice(0, 52),
     customerConfirmState: s.customerConfirmState || INITIAL_STATE.customerConfirmState,
   };
+  if (s.legacyWeekStartDate && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s.legacyWeekStartDate)) {
+    base.legacyWeekStartDate = s.legacyWeekStartDate;
+  }
+  return base;
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -1108,6 +1234,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return null;
     }
   }, []);
+
+  const hadLocalStorageAtBootRef = useRef<boolean>(
+    (() => {
+      try {
+        return !!localStorage.getItem(STORAGE_KEY);
+      } catch {
+        return false;
+      }
+    })()
+  );
+
+  const [allReservations, setAllReservations] = useState<ReservationItem[]>(() => {
+    try {
+      const savedAll = localStorage.getItem(ALL_RES_STORAGE_KEY);
+      if (savedAll) {
+        const parsedAll = JSON.parse(savedAll);
+        if (Array.isArray(parsedAll)) {
+          let cleaned = false;
+          try {
+            cleaned = localStorage.getItem(DEMO_CLEANED_KEY) === '1';
+          } catch {
+            // ignore
+          }
+          return cleaned
+            ? (parsedAll as ReservationItem[])
+            : (parsedAll as ReservationItem[]).filter((r) => !DEMO_RESERVATION_IDS.has(r.id));
+        }
+      }
+      const savedState = localStorage.getItem(STORAGE_KEY);
+      if (savedState) {
+        const parsedState = JSON.parse(savedState) as Partial<AppState>;
+        if (Array.isArray(parsedState.reservations)) {
+          const anchor = parsedState.legacyWeekStartDate || parsedState.weekStartDate || getCurrentSundayIso();
+          return parsedState.reservations
+            .filter((r) => !DEMO_RESERVATION_IDS.has(r.id))
+            .map((r) => ({ ...r, weekStartDate: r.weekStartDate || anchor }));
+        }
+      }
+    } catch {
+      // ignore malformed storage
+    }
+    return [];
+  });
+  const allReservationsRef = useRef<ReservationItem[]>(allReservations);
+  allReservationsRef.current = allReservations;
 
   const [state, setState] = useState<AppState>(() => {
     try {
@@ -1143,10 +1314,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
+        const resolvedLegacyAnchor = parsed.legacyWeekStartDate || resolvedWeekStart;
         const merged: AppState = {
           ...INITIAL_STATE,
           ...parsed,
           weekStartDate: resolvedWeekStart,
+          legacyWeekStartDate: resolvedLegacyAnchor,
           archivedWeeks: parsed.archivedWeeks || [],
           closedShifts: parsed.closedShifts || {},
           deductionsByDay: parsed.deductionsByDay || INITIAL_STATE.deductionsByDay,
@@ -1185,12 +1358,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             // ignore
           }
         }
+
+        const existingWeeklyPlans: Record<string, WeeklyPlanSnapshot> = {
+          ...(parsed.weeklyPlans || {}),
+        };
+        if (!existingWeeklyPlans[resolvedWeekStart]) {
+          existingWeeklyPlans[resolvedWeekStart] = extractWeekPlanFromState(merged, resolvedWeekStart);
+        }
+        merged.weeklyPlans = existingWeeklyPlans;
+
+        const savedAllRaw = localStorage.getItem(ALL_RES_STORAGE_KEY);
+        if (savedAllRaw) {
+          const parsedAll = JSON.parse(savedAllRaw);
+          if (Array.isArray(parsedAll)) {
+            merged.reservations = filterReservationsForWeek(
+              parsedAll as ReservationItem[],
+              resolvedWeekStart,
+              resolvedLegacyAnchor
+            );
+          }
+        }
         return merged;
       }
     } catch {
       // Ignore malformed storage
     }
-    return INITIAL_STATE;
+    return {
+      ...INITIAL_STATE,
+      legacyWeekStartDate: INITIAL_STATE.weekStartDate,
+      weeklyPlans: {},
+    };
   });
 
   const [screen, setScreen] = useState<ScreenId>(initialQueryConfirm ? 'customer-confirm' : 'login');
@@ -1218,6 +1415,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [teamSyncNonce, setTeamSyncNonce] = useState(0);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const cloudKnownWeekIdsRef = useRef<Set<string>>(new Set());
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
@@ -1250,6 +1448,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [state]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(ALL_RES_STORAGE_KEY, JSON.stringify(allReservations));
+    } catch {
+      // ignore
+    }
+  }, [allReservations]);
+
+  const applyReservationsMutation = (
+    updater: (prevAll: ReservationItem[]) => ReservationItem[],
+    extraStatePatch?: (prev: AppState) => Partial<AppState>
+  ) => {
+    const nextAll = updater(allReservationsRef.current);
+    allReservationsRef.current = nextAll;
+    setAllReservations(nextAll);
+    try {
+      localStorage.setItem(ALL_RES_STORAGE_KEY, JSON.stringify(nextAll));
+    } catch {
+      // ignore
+    }
+    setState((prev) => {
+      const extra = extraStatePatch ? extraStatePatch(prev) : {};
+      const nextWeek =
+        typeof extra.weekStartDate === 'string' ? extra.weekStartDate : prev.weekStartDate;
+      const nextAnchor =
+        typeof extra.legacyWeekStartDate === 'string'
+          ? extra.legacyWeekStartDate
+          : prev.legacyWeekStartDate || nextWeek;
+      return {
+        ...prev,
+        ...extra,
+        reservations: filterReservationsForWeek(nextAll, nextWeek, nextAnchor),
+      };
+    });
+  };
+
+  const syncWeekPlanCloud = async (weekId: string, plan: WeeklyPlanSnapshot) => {
+    if (!user || !workspaceId || !workspaceOwnerId) return;
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(weekId)) return;
+    const path = `workspaces/${workspaceId}/weeks/${weekId}`;
+    const ref = doc(db, path);
+    try {
+      if (cloudKnownWeekIdsRef.current.has(weekId)) {
+        const payload = buildWeekPlanDocPayload(plan, workspaceOwnerId);
+        await updateDoc(ref, {
+          announcedPrices: payload.announcedPrices,
+          specialPriceNote: payload.specialPriceNote,
+          shiftProduction: payload.shiftProduction,
+          closedShifts: payload.closedShifts,
+          deductionMode: payload.deductionMode,
+          deductions: payload.deductions,
+          deductionsByDay: payload.deductionsByDay,
+          deductionsByShift: payload.deductionsByShift,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        cloudKnownWeekIdsRef.current.add(weekId);
+        await setDoc(ref, {
+          ...buildWeekPlanDocPayload(plan, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      cloudKnownWeekIdsRef.current.delete(weekId);
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  };
+
   // Firestore Auth + Real-Time Sync Listeners (supports shared team workspace linking)
   useEffect(() => {
     const unsubs: (() => void)[] = [];
@@ -1270,6 +1537,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuthReady(true);
 
       if (!nextUser) {
+        cloudKnownWeekIdsRef.current = new Set();
         setCloudStatus('local');
         setWorkspaceId(null);
         setWorkspaceOwnerId(null);
@@ -1316,9 +1584,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (!snap.exists()) {
           const currentLocal = stateRef.current;
+          const seedAnchor = currentLocal.legacyWeekStartDate || currentLocal.weekStartDate || getCurrentSundayIso();
+          const localWithAnchor: AppState = {
+            ...currentLocal,
+            legacyWeekStartDate: seedAnchor,
+          };
           // Create workspace document FIRST so security rules' get(.../workspaces/wsId) passes for subcollections
           await setDoc(wsRef, {
-            ...buildWorkspaceDocPayload(currentLocal, resolvedOwnerId),
+            ...buildWorkspaceDocPayload(localWithAnchor, resolvedOwnerId),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -1327,10 +1600,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const batch = writeBatch(db);
             let opCount = 0;
 
-            currentLocal.reservations.forEach((res) => {
+            const weekPlansToSeed: Record<string, WeeklyPlanSnapshot> = {
+              ...(localWithAnchor.weeklyPlans || {}),
+              [localWithAnchor.weekStartDate]: extractWeekPlanFromState(
+                localWithAnchor,
+                localWithAnchor.weekStartDate
+              ),
+            };
+            Object.entries(weekPlansToSeed).forEach(([wId, plan]) => {
+              if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wId)) return;
+              if (wId === localWithAnchor.weekStartDate || hasWeekPlanData(plan)) {
+                const wRef = doc(db, 'workspaces', wsId, 'weeks', wId);
+                batch.set(wRef, {
+                  ...buildWeekPlanDocPayload({ ...plan, weekStartDate: wId }, resolvedOwnerId),
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+                cloudKnownWeekIdsRef.current.add(wId);
+                opCount++;
+              }
+            });
+
+            const resSeedList =
+              allReservationsRef.current.length > 0
+                ? allReservationsRef.current
+                : currentLocal.reservations;
+            resSeedList.forEach((res) => {
               const ref = doc(db, 'workspaces', wsId, 'reservations', res.id);
               batch.set(ref, {
-                ...buildReservationDocPayload(res, resolvedOwnerId),
+                ...buildReservationDocPayload(
+                  { ...res, weekStartDate: res.weekStartDate || localWithAnchor.weekStartDate },
+                  resolvedOwnerId
+                ),
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });
@@ -1464,65 +1765,117 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               console.warn('Demo cleanup skipped or partial:', cleanErr);
             }
           }
+
+          // Anchor existing root-level week data into /weeks/{legacyAnchor} once without overwriting newer edits
+          const rawCloudWeek =
+            typeof data.weekStartDate === 'string' &&
+            /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(data.weekStartDate)
+              ? data.weekStartDate
+              : getCurrentSundayIso();
+          const legacyAnchor =
+            typeof data.legacyWeekStartDate === 'string' &&
+            /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(data.legacyWeekStartDate)
+              ? data.legacyWeekStartDate
+              : rawCloudWeek;
+
+          if (!hadLocalStorageAtBootRef.current && rawCloudWeek) {
+            setState((prev) => ({
+              ...prev,
+              weekStartDate: rawCloudWeek,
+              legacyWeekStartDate: legacyAnchor,
+            }));
+          }
+
+          try {
+            if (!data.legacyWeekStartDate) {
+              await updateDoc(wsRef, {
+                legacyWeekStartDate: legacyAnchor,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            const legacyWeekRef = doc(db, 'workspaces', wsId, 'weeks', legacyAnchor);
+            const legacyWeekSnap = await getDoc(legacyWeekRef);
+            if (!legacyWeekSnap.exists()) {
+              const prods = Array.isArray(data.products) ? data.products : DEFAULT_PRODUCTS;
+              const chans = Array.isArray(data.channels) ? data.channels : DEFAULT_CHANNELS;
+              const legacyPlan: WeeklyPlanSnapshot = {
+                weekStartDate: legacyAnchor,
+                announcedPrices: data.announcedPrices || { ...INITIAL_STATE.announcedPrices },
+                specialPriceNote:
+                  typeof data.specialPriceNote === 'string' ? data.specialPriceNote : '',
+                shiftProduction: data.shiftProduction || buildEmptyProduction(prods),
+                closedShifts: data.closedShifts || {},
+                deductionMode: data.deductionMode === 'shift' ? 'shift' : 'day',
+                deductions: data.deductions || buildEmptyProductChannelMap(prods, chans),
+                deductionsByDay: data.deductionsByDay || buildEmptyDeductionsByDay(prods, chans),
+                deductionsByShift: data.deductionsByShift || {
+                  A: buildEmptyProductChannelMap(prods, chans),
+                  B: buildEmptyProductChannelMap(prods, chans),
+                },
+              };
+              await setDoc(legacyWeekRef, {
+                ...buildWeekPlanDocPayload(legacyPlan, resolvedOwnerId),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            cloudKnownWeekIdsRef.current.add(legacyAnchor);
+          } catch (seedWeekErr) {
+            console.warn('Legacy week migration skipped or partial:', seedWeekErr);
+          }
         }
 
         setWorkspaceId(wsId);
         setWorkspaceOwnerId(resolvedOwnerId);
 
-        // 1. Workspace document listener
+        // 1. Workspace global config listener (does not override active viewed week or saved per-week data)
         unsubs.push(
           onSnapshot(
             wsRef,
             (docSnap) => {
               if (!docSnap.exists()) return;
               const d = docSnap.data();
-              const cloudWeekMigrationKey = `siam_poultry_cloud_nextweek_v2_${wsId}`;
-              const preorderDefaultSunday = getCurrentSundayIso();
-              const oldCalendarSunday = getCalendarWeekSundayIso();
-              let cloudWeek = typeof d.weekStartDate === 'string' ? d.weekStartDate : '';
-              let cloudMigrated = false;
-              try {
-                cloudMigrated = localStorage.getItem(cloudWeekMigrationKey) === '1';
-              } catch {
-                // ignore
-              }
-              if (
-                !cloudMigrated &&
-                cloudWeek === oldCalendarSunday &&
-                oldCalendarSunday < preorderDefaultSunday
-              ) {
-                cloudWeek = preorderDefaultSunday;
-                try {
-                  localStorage.setItem(cloudWeekMigrationKey, '1');
-                } catch {
-                  // ignore
-                }
-                void updateDoc(wsRef, {
-                  weekStartDate: preorderDefaultSunday,
-                  updatedAt: serverTimestamp(),
-                }).catch(() => {
-                  // ignore if offline/restricted
-                });
-              }
-              setState((prev) => ({
-                ...prev,
-                pin: typeof d.pin === 'string' ? d.pin : prev.pin,
-                weekStartDate: cloudWeek || prev.weekStartDate,
-                archivedWeeks: Array.isArray(d.archivedWeeks) ? d.archivedWeeks : prev.archivedWeeks,
-                products: Array.isArray(d.products) ? d.products : prev.products,
-                channels: Array.isArray(d.channels) ? d.channels : prev.channels,
-                announcedPrices: d.announcedPrices || prev.announcedPrices,
-                specialPriceNote:
-                  typeof d.specialPriceNote === 'string' ? d.specialPriceNote : prev.specialPriceNote,
-                shiftProduction: d.shiftProduction || prev.shiftProduction,
-                closedShifts: d.closedShifts || {},
-                deductionMode: d.deductionMode === 'shift' ? 'shift' : 'day',
-                deductions: d.deductions || prev.deductions,
-                deductionsByDay: d.deductionsByDay || prev.deductionsByDay,
-                deductionsByShift: d.deductionsByShift || prev.deductionsByShift,
-                discountRules: d.discountRules || prev.discountRules,
-                customerConfirmState: d.customerConfirmState || prev.customerConfirmState,
-              }));
+              const resolvedAnchor =
+                typeof d.legacyWeekStartDate === 'string' &&
+                /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.legacyWeekStartDate)
+                  ? d.legacyWeekStartDate
+                  : typeof d.weekStartDate === 'string' &&
+                      /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.weekStartDate)
+                    ? d.weekStartDate
+                    : '';
+
+              setState((prev) => {
+                const anchor = resolvedAnchor || prev.legacyWeekStartDate || prev.weekStartDate;
+                const activeWeekHasCloudOrLocalPlan = !!prev.weeklyPlans?.[prev.weekStartDate];
+                const shouldFallbackRootToActive =
+                  !activeWeekHasCloudOrLocalPlan && prev.weekStartDate === anchor;
+
+                return {
+                  ...prev,
+                  pin: typeof d.pin === 'string' ? d.pin : prev.pin,
+                  legacyWeekStartDate: anchor,
+                  archivedWeeks: Array.isArray(d.archivedWeeks) ? d.archivedWeeks : prev.archivedWeeks,
+                  products: Array.isArray(d.products) ? d.products : prev.products,
+                  channels: Array.isArray(d.channels) ? d.channels : prev.channels,
+                  discountRules: d.discountRules || prev.discountRules,
+                  customerConfirmState: d.customerConfirmState || prev.customerConfirmState,
+                  ...(shouldFallbackRootToActive
+                    ? {
+                        announcedPrices: d.announcedPrices || prev.announcedPrices,
+                        specialPriceNote:
+                          typeof d.specialPriceNote === 'string'
+                            ? d.specialPriceNote
+                            : prev.specialPriceNote,
+                        shiftProduction: d.shiftProduction || prev.shiftProduction,
+                        closedShifts: d.closedShifts || {},
+                        deductionMode: d.deductionMode === 'shift' ? 'shift' : 'day',
+                        deductions: d.deductions || prev.deductions,
+                        deductionsByDay: d.deductionsByDay || prev.deductionsByDay,
+                        deductionsByShift: d.deductionsByShift || prev.deductionsByShift,
+                      }
+                    : {}),
+                };
+              });
               setActiveTeamLinkHash(
                 typeof d.activeTeamLinkHash === 'string' ? d.activeTeamLinkHash : ''
               );
@@ -1537,6 +1890,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               setAuthError('เชื่อมต่อฐานข้อมูลคลาวด์ไม่สำเร็จ (ตรวจสอบสิทธิ์การเข้าถึง Firebase)');
               handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`);
             }
+          )
+        );
+
+        // 1a. Per-Week Plans subcollection listener (Query Enforcer compliant)
+        const weeksPath = `workspaces/${wsId}/weeks`;
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, weeksPath), where('workspaceOwnerId', '==', resolvedOwnerId)),
+            (snap) => {
+              const nextKnown = new Set<string>();
+              const cloudWeeksMap: Record<string, WeeklyPlanSnapshot> = {};
+              snap.docs.forEach((wDoc) => {
+                const wd = wDoc.data();
+                const wDate =
+                  typeof wd.weekStartDate === 'string' &&
+                  /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(wd.weekStartDate)
+                    ? wd.weekStartDate
+                    : wDoc.id;
+                nextKnown.add(wDoc.id);
+                cloudWeeksMap[wDate] = {
+                  weekStartDate: wDate,
+                  announcedPrices: wd.announcedPrices || { ...INITIAL_STATE.announcedPrices },
+                  specialPriceNote:
+                    typeof wd.specialPriceNote === 'string' ? wd.specialPriceNote : '',
+                  shiftProduction: wd.shiftProduction || buildEmptyProduction(),
+                  closedShifts: wd.closedShifts || {},
+                  deductionMode: wd.deductionMode === 'shift' ? 'shift' : 'day',
+                  deductions: wd.deductions || {},
+                  deductionsByDay: wd.deductionsByDay || {},
+                  deductionsByShift: wd.deductionsByShift || { A: {}, B: {} },
+                };
+              });
+              cloudKnownWeekIdsRef.current = nextKnown;
+              setState((prev) => {
+                const mergedWeeklyPlans: Record<string, WeeklyPlanSnapshot> = {
+                  ...(prev.weeklyPlans || {}),
+                  ...cloudWeeksMap,
+                };
+                const activePlan = cloudWeeksMap[prev.weekStartDate];
+                if (activePlan) {
+                  return {
+                    ...prev,
+                    weeklyPlans: mergedWeeklyPlans,
+                    announcedPrices: activePlan.announcedPrices,
+                    specialPriceNote: activePlan.specialPriceNote,
+                    shiftProduction: activePlan.shiftProduction,
+                    closedShifts: activePlan.closedShifts,
+                    deductionMode: activePlan.deductionMode,
+                    deductions: activePlan.deductions,
+                    deductionsByDay: activePlan.deductionsByDay,
+                    deductionsByShift: activePlan.deductionsByShift,
+                  };
+                }
+                return {
+                  ...prev,
+                  weeklyPlans: mergedWeeklyPlans,
+                };
+              });
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, weeksPath)
           )
         );
 
@@ -1587,12 +2000,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     changedNote: data.changedNote ? String(data.changedNote) : undefined,
                     batchId: data.batchId ? String(data.batchId) : undefined,
                     batchLabel: data.batchLabel ? String(data.batchLabel) : undefined,
+                    weekStartDate:
+                      typeof data.weekStartDate === 'string' &&
+                      /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(data.weekStartDate)
+                        ? data.weekStartDate
+                        : undefined,
                     _ts: data.createdAt?.toMillis?.() || 0,
                   };
                 })
                 .sort((a, b) => b._ts - a._ts)
                 .map(({ _ts: _unused, ...rest }) => rest);
-              setState((prev) => ({ ...prev, reservations: items }));
+
+              allReservationsRef.current = items;
+              setAllReservations(items);
+              try {
+                localStorage.setItem(ALL_RES_STORAGE_KEY, JSON.stringify(items));
+              } catch {
+                // ignore
+              }
+              setState((prev) => ({
+                ...prev,
+                reservations: filterReservationsForWeek(
+                  items,
+                  prev.weekStartDate,
+                  prev.legacyWeekStartDate || prev.weekStartDate
+                ),
+              }));
             },
             (err) => handleFirestoreError(err, OperationType.LIST, resPath)
           )
@@ -1806,7 +2239,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   };
                 })
                 .sort((a, b) => b._ts - a._ts)
-                .slice(0, 60)
+                .slice(0, 120)
                 .map(({ _ts: _unused, ...rest }) => rest);
               setState((prev) => ({ ...prev, auditLogs: logs }));
             },
@@ -2137,8 +2570,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           [product]: cleanKg,
         },
       };
-      void syncWorkspacePatch({ shiftProduction: nextShiftProd });
-      return { ...prev, shiftProduction: nextShiftProd };
+      const nextDraft: AppState = { ...prev, shiftProduction: nextShiftProd };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
+      };
     });
   };
 
@@ -2171,6 +2609,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         A: { ...prev.deductionsByShift.A },
         B: { ...prev.deductionsByShift.B },
       };
+      let productsAdded = false;
 
       const resolveProductKey = (rawName: string): string => {
         const trimmed = rawName.trim().slice(0, 80);
@@ -2181,6 +2620,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const byNorm = nextProducts.find((p) => normalizeProductBaseName(p) === norm);
         if (byNorm) return byNorm;
         if (nextProducts.length < 30) {
+          productsAdded = true;
           nextProducts.push(trimmed);
           nextPrices[trimmed] = nextPrices[trimmed] || 60;
           const emptyChan: Record<string, number> = {};
@@ -2222,18 +2662,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedCount += 1;
       });
 
-      void syncWorkspacePatch({
-        products: nextProducts,
-        announcedPrices: nextPrices,
-        shiftProduction: nextShiftProd,
-        closedShifts: nextClosed,
-        deductions: nextDed,
-        deductionsByDay: nextDedByDay,
-        deductionsByShift: nextDedByShift,
-      });
-      void writeAuditLogCloud(logEntry);
-
-      return {
+      const nextDraft: AppState = {
         ...prev,
         products: nextProducts,
         announcedPrices: nextPrices,
@@ -2243,6 +2672,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deductionsByDay: nextDedByDay,
         deductionsByShift: nextDedByShift,
         auditLogs: [logEntry, ...prev.auditLogs],
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      if (productsAdded) {
+        void syncWorkspacePatch({ products: nextProducts, announcedPrices: nextPrices });
+      }
+      void writeAuditLogCloud(logEntry);
+
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
 
@@ -2264,12 +2704,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...(prev.closedShifts || {}),
         [shiftId]: willClose,
       };
-      void syncWorkspacePatch({ closedShifts: nextClosed });
-      void writeAuditLogCloud(logEntry);
-      return {
+      const nextDraft: AppState = {
         ...prev,
         closedShifts: nextClosed,
         auditLogs: [logEntry, ...prev.auditLogs],
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
     showToast(willClose ? `ปิดกะ ${label} (วันหยุด)` : `เปิดขาย ${label} แล้ว`);
@@ -2291,12 +2736,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         [aId]: shouldClose,
         [bId]: shouldClose,
       };
-      void syncWorkspacePatch({ closedShifts: nextClosed });
-      void writeAuditLogCloud(logEntry);
-      return {
+      const nextDraft: AppState = {
         ...prev,
         closedShifts: nextClosed,
         auditLogs: [logEntry, ...prev.auditLogs],
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
     showToast(shouldClose ? `ปิดวันหยุด: วัน${dayName}` : `เปิดขายปกติ: วัน${dayName}`);
@@ -2321,12 +2771,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         [currAShiftId]: shouldClose,
         [currBShiftId]: shouldClose,
       };
-      void syncWorkspacePatch({ closedShifts: nextClosed });
-      void writeAuditLogCloud(logEntry);
-      return {
+      const nextDraft: AppState = {
         ...prev,
         closedShifts: nextClosed,
         auditLogs: [logEntry, ...prev.auditLogs],
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
     showToast(shouldClose ? `ปิดวันหยุด: วัน${dayName}` : `เปิดวันขาย${dayName}แล้ว`);
@@ -2764,8 +3219,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setDeductMode = (mode: 'day' | 'shift') => {
     setState((prev) => {
-      void syncWorkspacePatch({ deductionMode: mode });
-      return { ...prev, deductionMode: mode };
+      const nextDraft: AppState = { ...prev, deductionMode: mode };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
+      };
     });
   };
 
@@ -2801,16 +3261,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...(prev.deductionsByDay || {}),
           [dayIndex]: { ...currentDayMap, [product]: nextDayProduct },
         };
-        void syncWorkspacePatch({
-          deductionsByShift: nextByShift,
-          deductions: nextDeducts,
-          deductionsByDay: nextDedByDay,
-        });
-        return {
+        const nextDraft: AppState = {
           ...prev,
           deductionsByShift: nextByShift,
           deductions: nextDeducts,
           deductionsByDay: nextDedByDay,
+        };
+        const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+        void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+        return {
+          ...nextDraft,
+          weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
         };
       }
 
@@ -2823,14 +3284,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...(prev.deductionsByDay || {}),
         [dayIndex]: { ...currentDayMap, [product]: nextDayProd },
       };
-      void syncWorkspacePatch({
-        deductions: nextDeducts,
-        deductionsByDay: nextDedByDay,
-      });
-      return {
+      const nextDraft: AppState = {
         ...prev,
         deductions: nextDeducts,
         deductionsByDay: nextDedByDay,
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
   };
@@ -2841,21 +3304,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev.announcedPrices,
         [product]: Math.max(0, Math.round(price || 0)),
       };
+      const nextDraft: AppState = { ...prev, announcedPrices: nextPrices };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
       void syncWorkspacePatch({ announcedPrices: nextPrices });
-      return { ...prev, announcedPrices: nextPrices };
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
+      };
     });
   };
 
   const updateSpecialPriceNote = (note: string) => {
     const cleanNote = note.slice(0, 300);
     setState((prev) => {
-      void syncWorkspacePatch({ specialPriceNote: cleanNote });
-      return { ...prev, specialPriceNote: cleanNote };
+      const nextDraft: AppState = { ...prev, specialPriceNote: cleanNote };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
+      };
     });
   };
 
   const addReservation = (item: Omit<ReservationItem, 'id' | 'createdAt' | 'status'>) => {
     const nowTime = formatNowTime();
+    const activeWeek = stateRef.current.weekStartDate;
     const newItem: ReservationItem = {
       ...item,
       id: makeDocId('res'),
@@ -2863,17 +3338,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paid: !!item.paid,
       paidAt: item.paid ? nowTime : undefined,
       createdAt: nowTime,
+      weekStartDate: item.weekStartDate || activeWeek,
     };
     const logEntry = {
       id: makeDocId('log'),
       time: nowTime,
       message: `${item.customer} จอง ${item.product} ${item.kg} กก. (${item.shiftLabel} @${item.price} บ.)`,
     };
-    setState((prev) => ({
-      ...prev,
-      reservations: [newItem, ...prev.reservations],
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => [newItem, ...prevAll],
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
     if (user && workspaceId && workspaceOwnerId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
       const logPath = `workspaces/${workspaceId}/auditLogs`;
@@ -2910,6 +3385,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cleanItems = items.filter((it) => it.kg > 0);
     if (cleanItems.length === 0) return;
     const nowTime = formatNowTime();
+    const activeWeek = stateRef.current.weekStartDate;
     const newItems: ReservationItem[] = cleanItems.map((it) => ({
       id: makeDocId('res'),
       customer,
@@ -2923,6 +3399,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paid,
       paidAt: paid ? nowTime : undefined,
       createdAt: nowTime,
+      weekStartDate: activeWeek,
     }));
     const summaryDesc = newItems.map((i) => `${i.product} ${i.kg}`).join(' + ');
     const logEntry = {
@@ -2931,11 +3408,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: `${customer} จอง ${summaryDesc} กก. (${shiftLabel})`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: [...newItems, ...prev.reservations],
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => [...newItems, ...prevAll],
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
 
     if (user && workspaceId && workspaceOwnerId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
@@ -2981,6 +3457,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const nowTime = formatNowTime();
+    const activeWeek = stateRef.current.weekStartDate;
     const cleanCustomer = customer.trim() || 'ลูกค้าใหม่';
     const cleanPrice = Math.max(0, Math.round(price || 0));
 
@@ -3000,6 +3477,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         paidAt: paid ? nowTime : undefined,
         ...(note ? { changedNote: note.slice(0, 240) } : {}),
         createdAt: nowTime,
+        weekStartDate: activeWeek,
       };
     });
 
@@ -3016,11 +3494,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: `${cleanCustomer} แบ่งจอง ${product} รวม ${totalKg.toLocaleString()} กก. (${legSummary})`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: [...newItems, ...prev.reservations],
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => [...newItems, ...prevAll],
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
 
     if (user && workspaceId && workspaceOwnerId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
@@ -3061,6 +3538,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const nowTime = formatNowTime();
+    const targetWeek = target.weekStartDate || state.weekStartDate;
     const firstLeg = cleanLegs[0];
     const firstShift = SHIFTS_14.find((s) => s.id === firstLeg.shiftId) || SHIFTS_14[0];
     const oldPickup = formatCustomerPickupLabel(
@@ -3099,6 +3577,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       kg: firstLeg.kg,
       status: 'จอง',
       changedNote: note.slice(0, 240),
+      weekStartDate: targetWeek,
     };
 
     const extraItems: ReservationItem[] = cleanLegs.slice(1).map((leg) => {
@@ -3117,6 +3596,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         paidAt: target.paidAt,
         changedNote: note.slice(0, 240),
         createdAt: nowTime,
+        weekStartDate: targetWeek,
       };
     });
 
@@ -3126,22 +3606,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: `${target.customer} (${target.product}): ${note}`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: [
+    applyReservationsMutation(
+      (prevAll) => [
         ...extraItems,
-        ...prev.reservations.map((r) => (r.id === reservationId ? updatedPrimary : r)),
+        ...prevAll.map((r) => (r.id === reservationId ? updatedPrimary : r)),
       ],
-      customerConfirmState:
-        prev.customerConfirmState.customerName === target.customer
-          ? {
-              ...prev.customerConfirmState,
-              hasUnreadChange: true,
-              changeMessage: note,
-            }
-          : prev.customerConfirmState,
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+      (prev) => ({
+        customerConfirmState:
+          prev.customerConfirmState.customerName === target.customer
+            ? {
+                ...prev.customerConfirmState,
+                hasUnreadChange: true,
+                changeMessage: note,
+              }
+            : prev.customerConfirmState,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      })
+    );
 
     if (user && workspaceId && workspaceOwnerId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
@@ -3210,6 +3691,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         shiftCode: targetShift.shift,
         shiftLabel: nextLabel,
         changedNote: `ตัดจากสต็อก ${targetPickup} (วันเดียวกัน)`.slice(0, 240),
+        weekStartDate: orig.weekStartDate || state.weekStartDate,
       });
     });
 
@@ -3220,11 +3702,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: `ปรับยอดจองวัน${DAYS_FULL[info.dayIndex]} ${toMove.length} รายการ (${movedKg.toLocaleString()} กก.) มาตัดจาก ${targetShift.shortLabel}`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) => replacements.get(r.id) || r),
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => prevAll.map((r) => replacements.get(r.id) || r),
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
 
     if (user && workspaceId && workspaceOwnerId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
@@ -3340,22 +3821,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         paidAt: nextPaidAt,
         status: nextStatus,
         changedNote: note.slice(0, 240),
+        weekStartDate: target.weekStartDate || state.weekStartDate,
       };
 
-      setState((prev) => ({
-        ...prev,
-        reservations: prev.reservations.map((r) => (r.id === id ? updatedItem : r)),
-        customerConfirmState:
-          prev.customerConfirmState.customerName === target.customer ||
-          prev.customerConfirmState.customerName === cleanCustomer
-            ? {
-                ...prev.customerConfirmState,
-                hasUnreadChange: true,
-                changeMessage: note,
-              }
-            : prev.customerConfirmState,
-        auditLogs: [logEntry, ...prev.auditLogs],
-      }));
+      applyReservationsMutation(
+        (prevAll) => prevAll.map((r) => (r.id === id ? updatedItem : r)),
+        (prev) => ({
+          customerConfirmState:
+            prev.customerConfirmState.customerName === target.customer ||
+            prev.customerConfirmState.customerName === cleanCustomer
+              ? {
+                  ...prev.customerConfirmState,
+                  hasUnreadChange: true,
+                  changeMessage: note,
+                }
+              : prev.customerConfirmState,
+          auditLogs: [logEntry, ...prev.auditLogs],
+        })
+      );
 
       if (user && workspaceId && workspaceOwnerId) {
         const resPath = `workspaces/${workspaceId}/reservations`;
@@ -3377,31 +3860,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     }
 
-    setState((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) =>
-        r.id === id
-          ? {
-              ...r,
-              kg: cleanKg,
-              price: cleanPrice,
-              paid: nextPaid,
-              paidAt: nextPaidAt,
-              changedNote: scalarChanged ? note : r.changedNote,
-              status: nextStatus,
-            }
-          : r
-      ),
-      customerConfirmState:
-        prev.customerConfirmState.customerName === target.customer
-          ? {
-              ...prev.customerConfirmState,
-              hasUnreadChange: true,
-              changeMessage: note,
-            }
-          : prev.customerConfirmState,
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) =>
+        prevAll.map((r) =>
+          r.id === id
+            ? {
+                ...r,
+                kg: cleanKg,
+                price: cleanPrice,
+                paid: nextPaid,
+                paidAt: nextPaidAt,
+                changedNote: scalarChanged ? note : r.changedNote,
+                status: nextStatus,
+              }
+            : r
+        ),
+      (prev) => ({
+        customerConfirmState:
+          prev.customerConfirmState.customerName === target.customer
+            ? {
+                ...prev.customerConfirmState,
+                hasUnreadChange: true,
+                changeMessage: note,
+              }
+            : prev.customerConfirmState,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      })
+    );
 
     if (user && workspaceId) {
       const docPath = `workspaces/${workspaceId}/reservations/${id}`;
@@ -3440,13 +3925,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : `ยกเลิกสถานะจ่ายเงิน: ${target.customer} (${target.product})`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) =>
-        r.id === id ? { ...r, paid: nextPaid, paidAt: nextPaidAt || undefined } : r
-      ),
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) =>
+        prevAll.map((r) =>
+          r.id === id ? { ...r, paid: nextPaid, paidAt: nextPaidAt || undefined } : r
+        ),
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
 
     if (user && workspaceId) {
       const docPath = `workspaces/${workspaceId}/reservations/${id}`;
@@ -3576,6 +4061,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }) => {
     const batchId = makeDocId('batch');
     const createdAt = formatNowTime();
+    const activeWeek = stateRef.current.weekStartDate;
     const newItems: ReservationItem[] = [];
     let grandKg = 0;
 
@@ -3597,6 +4083,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           createdAt,
           batchId,
           batchLabel,
+          weekStartDate: activeWeek,
         });
       }
     });
@@ -3609,11 +4096,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: `${customer} สั่งเหมาสัปดาห์ ${product} ${grandKg.toLocaleString()} กก. (กระจายลง ${newItems.length} กะ @${price} บ.)`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: [...newItems, ...prev.reservations],
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => [...newItems, ...prevAll],
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
 
     if (user && workspaceId && workspaceOwnerId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
@@ -3645,11 +4131,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : `${target.customer} คอนเฟิร์ม ${target.product} ${target.kg} กก. (@${target.price} บ.)`;
     const logEntry = { id: makeDocId('log'), time: formatNowTime(), message: logMsg };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) => (r.id === id ? { ...r, status } : r)),
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => prevAll.map((r) => (r.id === id ? { ...r, status } : r)),
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
 
     if (user && workspaceId) {
       const docPath = `workspaces/${workspaceId}/reservations/${id}`;
@@ -3673,13 +4158,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : `${first.customer} คอนเฟิร์มออเดอร์เหมา ${first.product} ${totalKg.toLocaleString()} กก.`;
     const logEntry = { id: makeDocId('log'), time: formatNowTime(), message: logMsg };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) =>
-        r.batchId === batchId ? { ...r, status } : r
-      ),
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => prevAll.map((r) => (r.batchId === batchId ? { ...r, status } : r)),
+      (prev) => ({ auditLogs: [logEntry, ...prev.auditLogs] })
+    );
 
     if (user && workspaceId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
@@ -3904,6 +4386,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!target || target.status !== 'pending' || target.items.length === 0) return false;
 
     const nowTime = formatNowTime();
+    const activeWeek = stateRef.current.weekStartDate;
     const newReservations: ReservationItem[] = [];
 
     if (target.orderType === 'daily') {
@@ -3942,6 +4425,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...(target.paidDeposit ? { paidAt: nowTime } : {}),
           ...(target.note ? { changedNote: `จากคิวรอลงยอด: ${target.note}` } : {}),
           createdAt: nowTime,
+          weekStartDate: activeWeek,
         });
       }
     } else {
@@ -3970,6 +4454,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               createdAt: nowTime,
               batchId,
               batchLabel,
+              weekStartDate: activeWeek,
             });
           }
         });
@@ -3990,16 +4475,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: `ลงยอดเข้าตาราง: ${target.customer} (${target.orderType === 'lump' ? 'สั่งเป็นก้อน' : 'ย่อยรายวัน'}) ${totalKg.toLocaleString()} กก. → ${newReservations.length} รายการจอง`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: [...newReservations, ...prev.reservations],
-      pendingOrders: (prev.pendingOrders || []).map((o) =>
-        o.id === id
-          ? { ...o, status: 'scheduled' as PendingOrderStatus, scheduledAt: nowTime }
-          : o
-      ),
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) => [...newReservations, ...prevAll],
+      (prev) => ({
+        pendingOrders: (prev.pendingOrders || []).map((o) =>
+          o.id === id
+            ? { ...o, status: 'scheduled' as PendingOrderStatus, scheduledAt: nowTime }
+            : o
+        ),
+        auditLogs: [logEntry, ...prev.auditLogs],
+      })
+    );
 
     if (user && workspaceId && workspaceOwnerId) {
       const resPath = `workspaces/${workspaceId}/reservations`;
@@ -4057,12 +4543,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...(nextProd[toShiftId] || {}),
         [product]: (nextProd[toShiftId]?.[product] || 0) + moveKg,
       };
-      void syncWorkspacePatch({ shiftProduction: nextProd });
-      void writeAuditLogCloud(logEntry);
-      return {
+      const nextDraft: AppState = {
         ...prev,
         shiftProduction: nextProd,
         auditLogs: [logEntry, ...prev.auditLogs],
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
     showToast('ย้ายยอดสำเร็จ');
@@ -4185,12 +4676,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...curTo,
         [product]: (curTo[product] || 0) + pulledSoFar,
       };
-      void syncWorkspacePatch({ shiftProduction: nextProd });
-      void writeAuditLogCloud(logEntry);
-      return {
+      const nextDraft: AppState = {
         ...prev,
         shiftProduction: nextProd,
         auditLogs: [logEntry, ...prev.auditLogs],
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      void writeAuditLogCloud(logEntry);
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
 
@@ -4307,6 +4803,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setWeekStartDate = (isoDate: string) => {
     if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(isoDate)) return;
+    if (isoDate === stateRef.current.weekStartDate) return;
     try {
       localStorage.setItem(PREORDER_WEEK_MIGRATED_KEY, '1');
       if (workspaceId) {
@@ -4315,11 +4812,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // ignore
     }
+    const anchorNow = stateRef.current.legacyWeekStartDate || stateRef.current.weekStartDate;
+    const targetPlanSnapshot = stateRef.current.weeklyPlans?.[isoDate];
+    const targetHasRes = filterReservationsForWeek(
+      allReservationsRef.current,
+      isoDate,
+      anchorNow
+    ).length > 0;
+    const targetHasSaved = hasWeekPlanData(targetPlanSnapshot) || targetHasRes;
+
     setState((prev) => {
-      void syncWorkspacePatch({ weekStartDate: isoDate });
-      return { ...prev, weekStartDate: isoDate };
+      const prevSnapshot = extractWeekPlanFromState(prev, prev.weekStartDate);
+      const nextWeeklyPlans = {
+        ...(prev.weeklyPlans || {}),
+        [prev.weekStartDate]: prevSnapshot,
+      };
+      const existingNextPlan = nextWeeklyPlans[isoDate];
+      const resolvedNextPlan =
+        existingNextPlan ||
+        createBlankWeekPlan(isoDate, prev.products, prev.channels, prev.announcedPrices);
+      const anchor = prev.legacyWeekStartDate || prev.weekStartDate;
+      return {
+        ...prev,
+        weekStartDate: isoDate,
+        legacyWeekStartDate: anchor,
+        weeklyPlans: nextWeeklyPlans,
+        announcedPrices: resolvedNextPlan.announcedPrices,
+        specialPriceNote: resolvedNextPlan.specialPriceNote,
+        shiftProduction: resolvedNextPlan.shiftProduction,
+        closedShifts: resolvedNextPlan.closedShifts,
+        deductionMode: resolvedNextPlan.deductionMode,
+        deductions: resolvedNextPlan.deductions,
+        deductionsByDay: resolvedNextPlan.deductionsByDay,
+        deductionsByShift: resolvedNextPlan.deductionsByShift,
+        reservations: filterReservationsForWeek(allReservationsRef.current, isoDate, anchor),
+      };
     });
-    showToast(`เปลี่ยนสัปดาห์ขายเป็น ${formatThaiWeekRange(isoDate)}`);
+    showToast(
+      targetHasSaved
+        ? `เปิดสัปดาห์ ${formatThaiWeekRange(isoDate)} (โหลดข้อมูลที่บันทึกไว้แล้ว)`
+        : `เปิดสัปดาห์ใหม่ ${formatThaiWeekRange(isoDate)} (ตารางว่างพร้อมกรอก)`
+    );
   };
 
   const addSurplusLot = (lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'>) => {
@@ -4522,14 +5055,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       message: `${targetName} กดยืนยันยอดสั่งซื้อผ่านลิงก์แล้ว`,
     };
 
-    setState((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) =>
-        targetIds.has(r.id) ? { ...r, status: 'คอนเฟิร์ม' } : r
-      ),
-      customerConfirmState: nextConfirmState,
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    applyReservationsMutation(
+      (prevAll) =>
+        prevAll.map((r) => (targetIds.has(r.id) ? { ...r, status: 'คอนเฟิร์ม' } : r)),
+      (prev) => ({
+        customerConfirmState: nextConfirmState,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      })
+    );
 
     if (user && workspaceId) {
       const wsRef = doc(db, `workspaces/${workspaceId}`);
@@ -4586,15 +5119,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         A: { ...prev.deductionsByShift.A, [name]: { ...chanMap } },
         B: { ...prev.deductionsByShift.B, [name]: { ...chanMap } },
       };
-      void syncWorkspacePatch({
-        products: nextProducts,
-        announcedPrices: nextPrices,
-        shiftProduction: nextShiftProd,
-        deductions: nextDed,
-        deductionsByDay: nextDeductsByDay,
-        deductionsByShift: nextDedByShift,
-      });
-      return {
+      const nextDraft: AppState = {
         ...prev,
         products: nextProducts,
         announcedPrices: nextPrices,
@@ -4602,6 +5127,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deductions: nextDed,
         deductionsByDay: nextDeductsByDay,
         deductionsByShift: nextDedByShift,
+      };
+      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
+      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
+      void syncWorkspacePatch({
+        products: nextProducts,
+        announcedPrices: nextPrices,
+      });
+      return {
+        ...nextDraft,
+        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
     showToast('เพิ่มสินค้าแล้ว');
@@ -4666,18 +5201,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const parsed = JSON.parse(raw) as AppState;
       if (!parsed.products || !parsed.shiftProduction) return false;
+      const targetWeek = parsed.weekStartDate || getCurrentSundayIso();
+      const targetAnchor = parsed.legacyWeekStartDate || targetWeek;
+      const restoredRes = (parsed.reservations || []).map((r) => ({
+        ...r,
+        weekStartDate: r.weekStartDate || targetWeek,
+      }));
       const merged: AppState = {
         ...INITIAL_STATE,
         ...parsed,
-        weekStartDate: parsed.weekStartDate || getCurrentSundayIso(),
+        weekStartDate: targetWeek,
+        legacyWeekStartDate: targetAnchor,
         archivedWeeks: parsed.archivedWeeks || [],
         closedShifts: parsed.closedShifts || {},
         deductionsByDay: parsed.deductionsByDay || INITIAL_STATE.deductionsByDay,
         pendingOrders: parsed.pendingOrders || [],
+        weeklyPlans: {
+          ...(parsed.weeklyPlans || {}),
+          [targetWeek]: extractWeekPlanFromState(
+            { ...INITIAL_STATE, ...parsed, weekStartDate: targetWeek },
+            targetWeek
+          ),
+        },
+        reservations: restoredRes,
       };
+      allReservationsRef.current = restoredRes;
+      setAllReservations(restoredRes);
+      try {
+        localStorage.setItem(ALL_RES_STORAGE_KEY, JSON.stringify(restoredRes));
+      } catch {
+        // ignore
+      }
       setState(merged);
       if (user && workspaceId && workspaceOwnerId) {
         void syncWorkspacePatch(buildWorkspaceDocPayload(merged, workspaceOwnerId));
+        void syncWeekPlanCloud(targetWeek, merged.weeklyPlans![targetWeek]);
       }
       showToast('กู้คืนข้อมูลสำเร็จ');
       return true;
@@ -4690,11 +5248,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const emptyShiftProd = buildEmptyProduction(state.products);
     const emptyProdCh = buildEmptyProductChannelMap(state.products, state.channels);
     const emptyDedByDay = buildEmptyDeductionsByDay(state.products, state.channels);
+    const resetWeek = getCurrentSundayIso();
 
     const clearedState: AppState = {
       ...INITIAL_STATE,
       pin: state.pin,
-      weekStartDate: getCurrentSundayIso(),
+      weekStartDate: resetWeek,
+      legacyWeekStartDate: resetWeek,
+      weeklyPlans: {},
       products: state.products,
       channels: state.channels,
       announcedPrices: state.announcedPrices,
@@ -4704,13 +5265,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deductions: emptyProdCh,
       deductionsByDay: emptyDedByDay,
       deductionsByShift: { A: emptyProdCh, B: emptyProdCh },
+      reservations: [],
     };
 
-    const resIds = state.reservations.map((r) => r.id);
+    const resIds = allReservationsRef.current.map((r) => r.id);
     const poIds = (state.pendingOrders || []).map((o) => o.id);
     const lotIds = state.surplusLots.map((l) => l.id);
     const bidIds = state.surplusBids.map((b) => b.id);
+    const weekIds = Array.from(cloudKnownWeekIdsRef.current);
 
+    allReservationsRef.current = [];
+    setAllReservations([]);
+    try {
+      localStorage.setItem(ALL_RES_STORAGE_KEY, '[]');
+    } catch {
+      // ignore
+    }
+    cloudKnownWeekIdsRef.current.clear();
     setState(clearedState);
     setSelectedConfirmCustomer('');
 
@@ -4725,6 +5296,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       poIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'pendingOrders', id)));
       lotIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusLots', id)));
       bidIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusBids', id)));
+      weekIds.forEach((wid) => batch.delete(doc(db, 'workspaces', workspaceId, 'weeks', wid)));
       void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspaceId}`));
     }
     showToast('ล้างข้อมูลทั้งหมดเรียบร้อย พร้อมเริ่มใช้งานจริง');
@@ -5006,17 +5578,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const archiveAndStartNextWeek = () => {
+    const oldWeek = state.weekStartDate;
+    const oldPlan = extractWeekPlanFromState(state, oldWeek);
     const summary: ArchivedWeekSummary = {
       id: makeDocId('wk'),
-      weekStartDate: state.weekStartDate,
-      weekRangeLabel: formatThaiWeekRange(state.weekStartDate),
+      weekStartDate: oldWeek,
+      weekRangeLabel: formatThaiWeekRange(oldWeek),
       totalProdKg: totalWeeklyProductionKg,
       totalDeductedKg: totalChannelsDeductedKg,
       totalReservedKg,
       closedAt: formatNowTime(),
     };
-    const nextStart = shiftWeekStartDate(state.weekStartDate, 1);
-    const oldResIds = state.reservations.map((r) => r.id);
+    const nextStart = shiftWeekStartDate(oldWeek, 1);
     const finalizedPoIds = (state.pendingOrders || [])
       .filter((o) => o.status !== 'pending')
       .map((o) => o.id);
@@ -5029,18 +5602,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     const nextArchived = [summary, ...(state.archivedWeeks || [])].slice(0, 52);
 
-    setState((prev) => ({
-      ...prev,
-      weekStartDate: nextStart,
-      archivedWeeks: nextArchived,
-      reservations: [],
-      pendingOrders: remainingPendingOrders,
-      auditLogs: [logEntry, ...prev.auditLogs],
-    }));
+    setState((prev) => {
+      const nextWeeklyPlans = {
+        ...(prev.weeklyPlans || {}),
+        [oldWeek]: oldPlan,
+      };
+      const existingNextPlan = nextWeeklyPlans[nextStart];
+      const resolvedNextPlan =
+        existingNextPlan ||
+        createBlankWeekPlan(nextStart, prev.products, prev.channels, prev.announcedPrices);
+      const anchor = prev.legacyWeekStartDate || oldWeek;
+      return {
+        ...prev,
+        weekStartDate: nextStart,
+        legacyWeekStartDate: anchor,
+        archivedWeeks: nextArchived,
+        weeklyPlans: nextWeeklyPlans,
+        announcedPrices: resolvedNextPlan.announcedPrices,
+        specialPriceNote: resolvedNextPlan.specialPriceNote,
+        shiftProduction: resolvedNextPlan.shiftProduction,
+        closedShifts: resolvedNextPlan.closedShifts,
+        deductionMode: resolvedNextPlan.deductionMode,
+        deductions: resolvedNextPlan.deductions,
+        deductionsByDay: resolvedNextPlan.deductionsByDay,
+        deductionsByShift: resolvedNextPlan.deductionsByShift,
+        reservations: filterReservationsForWeek(allReservationsRef.current, nextStart, anchor),
+        pendingOrders: remainingPendingOrders,
+        auditLogs: [logEntry, ...prev.auditLogs],
+      };
+    });
+
+    if (hasWeekPlanData(oldPlan) || cloudKnownWeekIdsRef.current.has(oldWeek)) {
+      void syncWeekPlanCloud(oldWeek, oldPlan);
+    }
 
     if (user && workspaceId) {
       const wsRef = doc(db, `workspaces/${workspaceId}`);
-      const resPath = `workspaces/${workspaceId}/reservations`;
       const poPath = `workspaces/${workspaceId}/pendingOrders`;
       const logPath = `workspaces/${workspaceId}/auditLogs`;
       const batch = writeBatch(db);
@@ -5048,9 +5645,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         weekStartDate: nextStart,
         archivedWeeks: nextArchived,
         updatedAt: serverTimestamp(),
-      });
-      oldResIds.forEach((id) => {
-        batch.delete(doc(db, resPath, id));
       });
       finalizedPoIds.forEach((id) => {
         batch.delete(doc(db, poPath, id));
@@ -5061,11 +5655,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           createdAt: serverTimestamp(),
         });
       }
-      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, resPath));
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, poPath));
     }
 
-    showToast(`ขึ้นสัปดาห์ใหม่: ${formatThaiWeekRange(nextStart)}`);
+    showToast(`ปิดรอบและขึ้นสัปดาห์ใหม่: ${formatThaiWeekRange(nextStart)} (ย้อนดูรอบเก่าได้เสมอ)`);
   };
+
+  const savedWeekDates = useMemo(() => {
+    const set = new Set<string>();
+    Object.entries(state.weeklyPlans || {}).forEach(([w, plan]) => {
+      if (hasWeekPlanData(plan)) set.add(w);
+    });
+    const anchor = state.legacyWeekStartDate || state.weekStartDate;
+    allReservations.forEach((r) => {
+      set.add(r.weekStartDate || anchor);
+    });
+    return Array.from(set).sort();
+  }, [state.weeklyPlans, state.legacyWeekStartDate, state.weekStartDate, allReservations]);
+
+  const isCurrentWeekSaved = savedWeekDates.includes(state.weekStartDate);
 
   const value: AppContextValue = {
     state,
@@ -5145,6 +5753,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateApprovalStatus,
     setWeekStartDate,
     archiveAndStartNextWeek,
+    savedWeekDates,
+    isCurrentWeekSaved,
     addSurplusLot,
     importSaleDaySurplus,
     addSurplusBid,
