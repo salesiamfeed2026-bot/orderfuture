@@ -572,6 +572,20 @@ export const SystemSettings: React.FC = () => {
             </label>
             <label className="flex flex-col gap-1">
               <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                สภาพ: ปกติ / สินค้าใหม่ (%)
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={state.discountRules.conditionNormalPct ?? 0}
+                onChange={(e) =>
+                  updateDiscountRules({ conditionNormalPct: Number(e.target.value) || 0 })
+                }
+                className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 สภาพ: ดี (%)
               </span>
               <input

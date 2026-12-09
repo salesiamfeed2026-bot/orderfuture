@@ -79,6 +79,14 @@
           "type": "object",
           "description": "Surplus discount percentages by age and condition."
         },
+        "surplusProducts": {
+          "type": "array",
+          "description": "Bounded list of custom daily surplus product names (max 60)."
+        },
+        "surplusPrices": {
+          "type": "object",
+          "description": "Map of daily surplus product name to reference THB/kg price."
+        },
         "archivedWeeks": {
           "type": "array",
           "description": "Bounded history of closed weekly summaries (max 52)."
@@ -340,7 +348,7 @@
         },
         "condition": {
           "type": "string",
-          "enum": ["ดี", "พอใช้", "ควรรีบขาย"]
+          "enum": ["ปกติ", "ดี", "พอใช้", "ควรรีบขาย"]
         },
         "remainingKg": {
           "type": "number"
@@ -389,7 +397,7 @@
         },
         "items": {
           "type": "array",
-          "description": "Bounded list of product offer items (max 20)."
+          "description": "Bounded list of product offer items (max 40)."
         },
         "isBundle": {
           "type": "boolean"

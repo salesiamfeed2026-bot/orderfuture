@@ -592,8 +592,11 @@ const INITIAL_STATE: AppState = {
   approvals: [],
   surplusLots: [],
   surplusBids: [],
+  surplusProducts: [],
+  surplusPrices: {},
   discountRules: {
     agePerDayPct: 4,
+    conditionNormalPct: 0,
     conditionGoodPct: 5,
     conditionFairPct: 10,
     conditionUrgentPct: 15,
@@ -614,11 +617,13 @@ export function normalizeProductBaseName(name: string): string {
 
 export function getRecommendedSurplusPrice(lot: SurplusLot, rules: DiscountRules): number {
   const condPct =
-    lot.condition === 'ดี'
-      ? rules.conditionGoodPct
-      : lot.condition === 'พอใช้'
-        ? rules.conditionFairPct
-        : rules.conditionUrgentPct;
+    lot.condition === 'ปกติ'
+      ? (rules.conditionNormalPct ?? 0)
+      : lot.condition === 'ดี'
+        ? rules.conditionGoodPct
+        : lot.condition === 'พอใช้'
+          ? rules.conditionFairPct
+          : rules.conditionUrgentPct;
   const agePct = lot.ageDays * rules.agePerDayPct;
   const totalDiscountPct = Math.min(45, Math.max(0, condPct + agePct)) / 100;
   return Math.max(1, Math.round(lot.announcedPrice * (1 - totalDiscountPct)));
@@ -930,7 +935,17 @@ interface AppContextValue {
   savedWeekDates: string[];
   isCurrentWeekSaved: boolean;
   // Surplus actions
-  addSurplusLot: (lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'>) => void;
+  addSurplusLot: (
+    lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'> & { announcedPrice?: number }
+  ) => void;
+  updateSurplusLot: (
+    lotId: string,
+    patch: { remainingKg?: number; soldKg?: number; condition?: SurplusCondition }
+  ) => void;
+  deleteSurplusLot: (lotId: string) => void;
+  addSurplusProduct: (name: string, defaultPrice?: number) => boolean;
+  removeSurplusProduct: (name: string) => void;
+  updateSurplusProductPrice: (name: string, price: number) => void;
   importSaleDaySurplus: (dayIndex: number) => number;
   addSurplusBid: (bid: Omit<SurplusBid, 'id'>) => void;
   removeSurplusBid: (id: string) => void;
@@ -1082,7 +1097,7 @@ function buildSurplusBidDocPayload(bid: SurplusBid, ownerId: string): Record<str
   const payload: Record<string, unknown> = {
     workspaceOwnerId: ownerId,
     customer: String(bid.customer || 'ลูกค้า').slice(0, 120),
-    items: (bid.items || []).slice(0, 20).map((it: SurplusBidItem) => ({
+    items: (bid.items || []).slice(0, 40).map((it: SurplusBidItem) => ({
       product: String(it.product || 'อกไก่').slice(0, 80),
       kg: Math.max(0, Number(it.kg) || 0),
       pricePerKg: Math.max(0, Number(it.pricePerKg) || 0),
@@ -1217,6 +1232,16 @@ function buildWorkspaceDocPayload(s: AppState, ownerId: string): Record<string, 
     deductionsByDay: dedByDay,
     deductionsByShift: s.deductionsByShift || { A: {}, B: {} },
     discountRules: s.discountRules || INITIAL_STATE.discountRules,
+    surplusProducts: (s.surplusProducts || [])
+      .map((p) => String(p || '').trim().slice(0, 80))
+      .filter(Boolean)
+      .slice(0, 60),
+    surplusPrices: Object.fromEntries(
+      Object.entries(s.surplusPrices || {}).map(([k, v]) => [
+        String(k).slice(0, 80),
+        Math.max(0, Math.min(10000, Number(v) || 0)),
+      ])
+    ),
     archivedWeeks: (s.archivedWeeks || []).slice(0, 52),
     customerConfirmState: s.customerConfirmState || INITIAL_STATE.customerConfirmState,
   };
@@ -1324,6 +1349,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           closedShifts: parsed.closedShifts || {},
           deductionsByDay: parsed.deductionsByDay || INITIAL_STATE.deductionsByDay,
           pendingOrders: parsed.pendingOrders || [],
+          surplusProducts: Array.isArray(parsed.surplusProducts) ? parsed.surplusProducts : [],
+          surplusPrices: parsed.surplusPrices || {},
         };
 
         if (!alreadyCleanedLocal) {
@@ -1858,6 +1885,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   products: Array.isArray(d.products) ? d.products : prev.products,
                   channels: Array.isArray(d.channels) ? d.channels : prev.channels,
                   discountRules: d.discountRules || prev.discountRules,
+                  surplusProducts: Array.isArray(d.surplusProducts)
+                    ? d.surplusProducts
+                    : prev.surplusProducts || [],
+                  surplusPrices:
+                    d.surplusPrices && typeof d.surplusPrices === 'object'
+                      ? d.surplusPrices
+                      : prev.surplusPrices || {},
                   customerConfirmState: d.customerConfirmState || prev.customerConfirmState,
                   ...(shouldFallbackRootToActive
                     ? {
@@ -2090,7 +2124,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     product: String(data.product || ''),
                     lotCode: String(data.lotCode || ''),
                     ageDays: Number(data.ageDays) || 0,
-                    condition: (data.condition || 'ดี') as SurplusCondition,
+                    condition: (data.condition || 'ปกติ') as SurplusCondition,
                     remainingKg: Number(data.remainingKg) || 0,
                     soldKg: Number(data.soldKg) || 0,
                     announcedPrice: Number(data.announcedPrice) || 0,
@@ -4855,19 +4889,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const addSurplusLot = (lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'>) => {
-    const baseKey = normalizeProductBaseName(lot.product);
-    const announced = state.announcedPrices[baseKey] || state.announcedPrices[lot.product] || 60;
+  const addSurplusLot = (
+    lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'> & { announcedPrice?: number }
+  ) => {
+    const cleanProduct = String(lot.product || '').trim().slice(0, 80) || 'อกไก่';
+    const baseKey = normalizeProductBaseName(cleanProduct);
+    const explicitPrice =
+      typeof lot.announcedPrice === 'number' &&
+      Number.isFinite(lot.announcedPrice) &&
+      lot.announcedPrice > 0
+        ? Math.min(10000, Math.round(lot.announcedPrice))
+        : null;
+    const announced =
+      explicitPrice ??
+      state.surplusPrices?.[cleanProduct] ??
+      state.announcedPrices[cleanProduct] ??
+      state.announcedPrices[baseKey] ??
+      60;
     const nextLot: SurplusLot = {
       ...lot,
+      product: cleanProduct,
       id: makeDocId('lot'),
       soldKg: 0,
       announcedPrice: announced,
     };
+
+    const existingCustom = state.surplusProducts || [];
+    const coreSet = new Set(['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน', ...state.products]);
+    const shouldAddCustom =
+      !coreSet.has(cleanProduct) && !existingCustom.includes(cleanProduct) && existingCustom.length < 60;
+    const nextSurplusProducts = shouldAddCustom
+      ? [...existingCustom, cleanProduct]
+      : existingCustom;
+    const nextSurplusPrices =
+      explicitPrice !== null
+        ? { ...(state.surplusPrices || {}), [cleanProduct]: announced }
+        : state.surplusPrices || {};
+
     setState((prev) => ({
       ...prev,
       surplusLots: [nextLot, ...prev.surplusLots],
+      surplusProducts: nextSurplusProducts,
+      surplusPrices: nextSurplusPrices,
     }));
+    if (shouldAddCustom || explicitPrice !== null) {
+      void syncWorkspacePatch({
+        surplusProducts: nextSurplusProducts,
+        surplusPrices: nextSurplusPrices,
+      });
+    }
     if (user && workspaceId && workspaceOwnerId) {
       const path = `workspaces/${workspaceId}/surplusLots`;
       void setDoc(doc(db, path, nextLot.id), {
@@ -4877,6 +4947,113 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `${path}/${nextLot.id}`));
     }
     showToast('เพิ่มของเหลือแล้ว');
+  };
+
+  const updateSurplusLot = (
+    lotId: string,
+    patch: { remainingKg?: number; soldKg?: number; condition?: SurplusCondition }
+  ) => {
+    const existing = state.surplusLots.find((l) => l.id === lotId);
+    if (!existing) return;
+    const updatedLot: SurplusLot = {
+      ...existing,
+      remainingKg:
+        patch.remainingKg !== undefined
+          ? Math.max(0, Math.min(1000000, Number(patch.remainingKg) || 0))
+          : existing.remainingKg,
+      soldKg:
+        patch.soldKg !== undefined
+          ? Math.max(0, Math.min(1000000, Number(patch.soldKg) || 0))
+          : existing.soldKg,
+      condition: patch.condition ?? existing.condition,
+    };
+    setState((prev) => ({
+      ...prev,
+      surplusLots: prev.surplusLots.map((l) => (l.id === lotId ? updatedLot : l)),
+    }));
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/surplusLots/${lotId}`;
+      void updateDoc(doc(db, docPath), {
+        remainingKg: updatedLot.remainingKg,
+        soldKg: updatedLot.soldKg,
+        condition: updatedLot.condition,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+    }
+    showToast('อัปเดตรายการของเหลือแล้ว');
+  };
+
+  const deleteSurplusLot = (lotId: string) => {
+    setState((prev) => ({
+      ...prev,
+      surplusLots: prev.surplusLots.filter((l) => l.id !== lotId),
+    }));
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/surplusLots/${lotId}`;
+      void deleteDoc(doc(db, docPath)).catch((err) =>
+        handleFirestoreError(err, OperationType.DELETE, docPath)
+      );
+    }
+    showToast('ลบรายการของเหลือแล้ว');
+  };
+
+  const addSurplusProduct = (rawName: string, defaultPrice?: number): boolean => {
+    const name = String(rawName || '').trim().slice(0, 80);
+    if (!name) return false;
+    const existingCustom = state.surplusProducts || [];
+    const baseSet = new Set(['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน', ...state.products, ...existingCustom]);
+    const cleanPrice =
+      typeof defaultPrice === 'number' && Number.isFinite(defaultPrice) && defaultPrice > 0
+        ? Math.min(10000, Math.round(defaultPrice))
+        : null;
+
+    if (baseSet.has(name)) {
+      if (cleanPrice !== null) {
+        updateSurplusProductPrice(name, cleanPrice);
+        return true;
+      }
+      showToast(`มีสินค้า "${name}" ในรายการแล้ว`);
+      return false;
+    }
+    if (existingCustom.length >= 60) {
+      showToast('เพิ่มสินค้าของเหลือเพิ่มได้สูงสุด 60 รายการ');
+      return false;
+    }
+    const nextList = [...existingCustom, name];
+    const nextPrices = {
+      ...(state.surplusPrices || {}),
+      ...(cleanPrice !== null ? { [name]: cleanPrice } : {}),
+    };
+    setState((prev) => ({
+      ...prev,
+      surplusProducts: nextList,
+      surplusPrices: nextPrices,
+    }));
+    void syncWorkspacePatch({ surplusProducts: nextList, surplusPrices: nextPrices });
+    showToast(`เพิ่มสินค้า "${name}" แล้ว`);
+    return true;
+  };
+
+  const removeSurplusProduct = (name: string) => {
+    const nextList = (state.surplusProducts || []).filter((p) => p !== name);
+    setState((prev) => ({
+      ...prev,
+      surplusProducts: nextList,
+    }));
+    void syncWorkspacePatch({ surplusProducts: nextList });
+    showToast(`นำ "${name}" ออกจากรายการเพิ่มแล้ว`);
+  };
+
+  const updateSurplusProductPrice = (name: string, price: number) => {
+    const cleanName = String(name || '').trim().slice(0, 80);
+    if (!cleanName) return;
+    const cleanPrice = Math.max(0, Math.min(10000, Math.round(Number(price) || 0)));
+    setState((prev) => {
+      const nextPrices = { ...(prev.surplusPrices || {}), [cleanName]: cleanPrice };
+      void syncWorkspacePatch({ surplusPrices: nextPrices });
+      return { ...prev, surplusPrices: nextPrices };
+    });
+    showToast(`บันทึกราคาอ้างอิง ${cleanName} (${cleanPrice} บ./กก.)`);
   };
 
   const importSaleDaySurplus = (dayIndex: number): number => {
@@ -4892,7 +5069,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       product: row.product === 'อก' ? 'อกไก่' : row.product === 'โครง' ? 'โครงไก่' : row.product,
       lotCode: `S-${dayTag}-${String(new Date().getDate()).padStart(2, '0')}`,
       ageDays: 0,
-      condition: 'ดี',
+      condition: 'ปกติ',
       remainingKg: row.remainingKg,
       soldKg: 0,
       announcedPrice: state.announcedPrices[row.product] || 60,
@@ -5259,6 +5436,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       products: state.products,
       channels: state.channels,
       announcedPrices: state.announcedPrices,
+      surplusProducts: state.surplusProducts || [],
+      surplusPrices: state.surplusPrices || {},
       discountRules: state.discountRules,
       shiftProduction: emptyShiftProd,
       closedShifts: {},
@@ -5756,6 +5935,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     savedWeekDates,
     isCurrentWeekSaved,
     addSurplusLot,
+    updateSurplusLot,
+    deleteSurplusLot,
+    addSurplusProduct,
+    removeSurplusProduct,
+    updateSurplusProductPrice,
     importSaleDaySurplus,
     addSurplusBid,
     removeSurplusBid,

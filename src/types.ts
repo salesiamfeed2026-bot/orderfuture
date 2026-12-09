@@ -11,7 +11,7 @@ export type PreorderTabId = 'prod' | 'deduct' | 'reserve' | 'audit' | 'docs';
 export type SurplusTabId = 'stock' | 'bids' | 'analyze';
 export type ShiftCode = 'A' | 'B';
 export type ReservationStatus = 'จอง' | 'คอนเฟิร์ม' | 'ยกเลิก';
-export type SurplusCondition = 'ดี' | 'พอใช้' | 'ควรรีบขาย';
+export type SurplusCondition = 'ปกติ' | 'ดี' | 'พอใช้' | 'ควรรีบขาย';
 
 export type WeeklyAllocationStrategy = 'capacity' | 'even-14' | 'even-A' | 'even-B';
 
@@ -140,6 +140,7 @@ export interface SurplusBid {
 
 export interface DiscountRules {
   agePerDayPct: number;
+  conditionNormalPct?: number;
   conditionGoodPct: number;
   conditionFairPct: number;
   conditionUrgentPct: number;
@@ -222,6 +223,8 @@ export interface AppState {
   approvals: ApprovalRequest[];
   surplusLots: SurplusLot[];
   surplusBids: SurplusBid[];
+  surplusProducts?: string[];
+  surplusPrices?: Record<string, number>;
   discountRules: DiscountRules;
   customerConfirmState: {
     customerName: string;

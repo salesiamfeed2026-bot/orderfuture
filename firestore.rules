@@ -91,6 +91,8 @@ service cloud.firestore {
         'deductionsByDay',
         'deductionsByShift',
         'discountRules',
+        'surplusProducts',
+        'surplusPrices',
         'archivedWeeks',
         'customerConfirmState',
         'activeTeamLinkHash',
@@ -114,6 +116,8 @@ service cloud.firestore {
       data.deductionsByDay is map &&
       data.deductionsByShift is map &&
       data.discountRules is map &&
+      (!('surplusProducts' in data) || (data.surplusProducts is list && data.surplusProducts.size() <= 60 && (data.surplusProducts.size() == 0 || (data.surplusProducts[0] is string && data.surplusProducts[0].size() >= 1 && data.surplusProducts[0].size() <= 80)))) &&
+      (!('surplusPrices' in data) || data.surplusPrices is map) &&
       (!('archivedWeeks' in data) || (data.archivedWeeks is list && data.archivedWeeks.size() <= 52)) &&
       (!('customerConfirmState' in data) || data.customerConfirmState is map) &&
       (!('activeTeamLinkHash' in data) || (data.activeTeamLinkHash is string && data.activeTeamLinkHash.size() <= 128 && (data.activeTeamLinkHash == '' || data.activeTeamLinkHash.matches('^[a-f0-9]{64}$')))) &&
@@ -363,7 +367,7 @@ service cloud.firestore {
       data.product is string && data.product.size() >= 1 && data.product.size() <= 80 &&
       data.lotCode is string && data.lotCode.size() >= 1 && data.lotCode.size() <= 40 &&
       data.ageDays is number && data.ageDays >= 0 && data.ageDays <= 60 &&
-      data.condition in ['ดี', 'พอใช้', 'ควรรีบขาย'] &&
+      data.condition in ['ปกติ', 'ดี', 'พอใช้', 'ควรรีบขาย'] &&
       data.remainingKg is number && data.remainingKg >= 0 && data.remainingKg <= 1000000 &&
       data.soldKg is number && data.soldKg >= 0 && data.soldKg <= 1000000 &&
       data.announcedPrice is number && data.announcedPrice >= 0 && data.announcedPrice <= 10000 &&
@@ -392,7 +396,7 @@ service cloud.firestore {
       ]) &&
       isValidId(data.workspaceOwnerId) &&
       data.customer is string && data.customer.size() >= 1 && data.customer.size() <= 120 &&
-      data.items is list && data.items.size() >= 1 && data.items.size() <= 20 && data.items[0] is map &&
+      data.items is list && data.items.size() >= 1 && data.items.size() <= 40 && data.items[0] is map &&
       data.isBundle is bool &&
       (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
       (!('tag' in data) || (data.tag is string && data.tag.size() <= 60)) &&
@@ -600,6 +604,8 @@ service cloud.firestore {
               'deductionsByDay',
               'deductionsByShift',
               'discountRules',
+              'surplusProducts',
+              'surplusPrices',
               'archivedWeeks',
               'customerConfirmState',
               'activeTeamLinkHash',
@@ -623,6 +629,8 @@ service cloud.firestore {
               'deductionsByDay',
               'deductionsByShift',
               'discountRules',
+              'surplusProducts',
+              'surplusPrices',
               'archivedWeeks',
               'customerConfirmState',
               'updatedAt'
