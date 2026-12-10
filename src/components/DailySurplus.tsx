@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   DAYS_FULL,
   DAYS_SHORT,
+  cleanCustomerDisplayName,
   formatThaiDayDate,
   getRecommendedSurplusPrice,
+  normalizeCustomerName,
   normalizeProductBaseName,
   useAppStore,
 } from '../store/useAppStore';
-import type { SurplusBidItem, SurplusCondition, SurplusTabId } from '../types';
+import type { SurplusBid, SurplusBidItem, SurplusCondition, SurplusTabId } from '../types';
 import { getWeekdayColor } from '../utils/weekdayColors';
 
 const CORE_SURPLUS_DEFAULTS = ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
@@ -43,6 +45,8 @@ export const DailySurplus: React.FC = () => {
     updateSurplusProductPrice,
     importSaleDaySurplus,
     addSurplusBid,
+    updateSurplusBid,
+    mergeDuplicateCustomerBids,
     removeSurplusBid,
     executeRecommendedPlan,
     executeSurplusBid,
@@ -115,6 +119,16 @@ export const DailySurplus: React.FC = () => {
   const [bidNote, setBidNote] = useState('');
   const [bidIsBundle, setBidIsBundle] = useState(false);
   const [draftBidItems, setDraftBidItems] = useState<SurplusBidItem[]>([]);
+
+  // Inline edit existing bid state
+  const [editingBidId, setEditingBidId] = useState<string | null>(null);
+  const [editBidCustomer, setEditBidCustomer] = useState('');
+  const [editBidItems, setEditBidItems] = useState<SurplusBidItem[]>([]);
+  const [editBidIsBundle, setEditBidIsBundle] = useState(false);
+  const [editBidNote, setEditBidNote] = useState('');
+  const [editAddProduct, setEditAddProduct] = useState('อกไก่');
+  const [editAddKg, setEditAddKg] = useState('');
+  const [editAddPrice, setEditAddPrice] = useState('');
 
   const availableByProduct = useMemo(
     () =>
@@ -253,6 +267,104 @@ export const DailySurplus: React.FC = () => {
     setBidNote('');
     setBidIsBundle(false);
     setDraftBidItems([]);
+  };
+
+  const existingBidCustomers = useMemo(() => {
+    const seen = new Map<string, string>();
+    state.surplusBids.forEach((b) => {
+      const clean = cleanCustomerDisplayName(b.customer);
+      const norm = normalizeCustomerName(clean);
+      if (norm && !seen.has(norm)) {
+        seen.set(norm, clean);
+      }
+    });
+    return Array.from(seen.values());
+  }, [state.surplusBids]);
+
+  const matchedExistingCustomer = useMemo(() => {
+    const norm = normalizeCustomerName(bidCustomer);
+    if (!norm) return null;
+    const found = state.surplusBids.find((b) => normalizeCustomerName(b.customer) === norm);
+    return found ? cleanCustomerDisplayName(found.customer) || found.customer : null;
+  }, [bidCustomer, state.surplusBids]);
+
+  const startEditBid = (bid: SurplusBid) => {
+    setEditingBidId(bid.id);
+    setEditBidCustomer(cleanCustomerDisplayName(bid.customer) || bid.customer);
+    setEditBidItems(bid.items.map((it) => ({ ...it })));
+    setEditBidIsBundle(Boolean(bid.isBundle));
+    setEditBidNote(bid.note || '');
+    const defaultExtraProd =
+      productOptions.find((p) => !bid.items.some((it) => it.product === p)) ||
+      productOptions[0] ||
+      'อกไก่';
+    setEditAddProduct(defaultExtraProd);
+    setEditAddKg('');
+    setEditAddPrice('');
+  };
+
+  const cancelEditBid = () => {
+    setEditingBidId(null);
+    setEditBidItems([]);
+    setEditAddKg('');
+    setEditAddPrice('');
+  };
+
+  const handleAppendEditItem = () => {
+    const kg = Number(editAddKg) || 0;
+    const price = Number(editAddPrice) || 0;
+    if (kg <= 0 || price <= 0) {
+      showToast('กรุณาระบุจำนวน กก. และราคาที่เสนอ');
+      return;
+    }
+    setEditBidItems((prev) => [
+      ...prev,
+      { product: editAddProduct, kg, pricePerKg: price },
+    ]);
+    setEditAddKg('');
+    setEditAddPrice('');
+  };
+
+  const handleSaveEditBid = () => {
+    if (!editingBidId) return;
+    const cust = cleanCustomerDisplayName(editBidCustomer);
+    if (!cust) {
+      showToast('กรุณาระบุชื่อลูกค้า');
+      return;
+    }
+    const nextItems = [...editBidItems];
+    const pendingKg = Number(editAddKg) || 0;
+    const pendingPrice = Number(editAddPrice) || 0;
+    if (pendingKg > 0 && pendingPrice > 0) {
+      nextItems.push({ product: editAddProduct, kg: pendingKg, pricePerKg: pendingPrice });
+    }
+    const validItems = nextItems
+      .map((it) => ({
+        product: it.product.trim(),
+        kg: Number(it.kg) || 0,
+        pricePerKg: Number(it.pricePerKg) || 0,
+      }))
+      .filter((it) => it.product && it.kg > 0 && it.pricePerKg > 0);
+    if (validItems.length === 0) {
+      showToast('ต้องมีรายการสินค้าที่จำนวนและราคามากกว่า 0 อย่างน้อย 1 รายการ');
+      return;
+    }
+    const ok = updateSurplusBid(editingBidId, {
+      customer: cust,
+      items: validItems,
+      isBundle: editBidIsBundle,
+      note: editBidNote.trim() || undefined,
+    });
+    if (ok) {
+      cancelEditBid();
+    }
+  };
+
+  const openBidEditorFromAnalysis = (bidId: string) => {
+    const target = state.surplusBids.find((b) => b.id === bidId);
+    if (!target) return;
+    startEditBid(target);
+    setSurplusTab('bids');
   };
 
   const handleExecutePlan = () => {
@@ -911,13 +1023,52 @@ export const DailySurplus: React.FC = () => {
 
             <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
               <div className="grid grid-cols-2 gap-gutter-sm">
-                <input
-                  type="text"
-                  value={bidCustomer}
-                  onChange={(e) => setBidCustomer(e.target.value)}
-                  placeholder="ชื่อลูกค้า"
-                  className="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
-                />
+                <div className="col-span-2 flex flex-col gap-1.5">
+                  <input
+                    type="text"
+                    list="surplus-bid-customers"
+                    value={bidCustomer}
+                    onChange={(e) => setBidCustomer(e.target.value)}
+                    placeholder="ชื่อลูกค้า (พิมพ์ชื่อเดิมจะรวมเข้าข้อเสนอเดียวกัน)"
+                    className="w-full min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                  <datalist id="surplus-bid-customers">
+                    {existingBidCustomers.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                  {existingBidCustomers.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        เลือกลูกค้าเดิมเพื่อเพิ่มรายการ/รวมบิล:
+                      </span>
+                      {existingBidCustomers.map((name) => {
+                        const isSelected =
+                          normalizeCustomerName(bidCustomer) === normalizeCustomerName(name);
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            onClick={() => setBidCustomer(name)}
+                            className={`px-2 py-0.5 rounded-sm border font-label text-[11px] transition-colors whitespace-nowrap ${
+                              isSelected
+                                ? 'border-brand-red text-brand-red dark:text-dark-primary bg-light-surface-container dark:bg-dark-surface-container-high'
+                                : 'border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface hover:border-brand-red'
+                            }`}
+                          >
+                            {name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {matchedExistingCustomer && (
+                    <p className="font-label text-[11px] text-success dark:text-success-container">
+                      พบชื่อ &ldquo;{matchedExistingCustomer}&rdquo; อยู่แล้ว — เมื่อบันทึก
+                      ระบบจะรวมเข้าข้อเสนอเดียวกันให้อัตโนมัติ (หรือกดแก้ไขที่การ์ดด้านล่างได้)
+                    </p>
+                  )}
+                </div>
                 <select
                   value={bidProduct}
                   onChange={(e) => setBidProduct(e.target.value)}
@@ -1064,9 +1215,30 @@ export const DailySurplus: React.FC = () => {
               </button>
             </article>
 
+            {optimalSurplusPlan.duplicateCustomerCount > 0 && (
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-warning/60 px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                    พบข้อเสนอชื่อลูกค้าเดียวกันแยกกันอยู่ {optimalSurplusPlan.duplicateCustomerCount} ราย
+                  </p>
+                  <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    ระบบวิเคราะห์รวมชื่อให้แล้วในหน้าควรขายใคร หรือกดรวมเป็นบิลเดียวถาวรได้ที่นี่
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => mergeDuplicateCustomerBids()}
+                  className="min-h-[36px] px-3 rounded-md bg-brand-red text-white font-label text-label-sm hover:opacity-95 whitespace-nowrap shrink-0"
+                >
+                  รวมชื่อซ้ำทั้งหมดเป็นบิลเดียว
+                </button>
+              </div>
+            )}
+
             {/* Recorded Bids */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm">
               {state.surplusBids.map((bid) => {
+                const isEditingBid = editingBidId === bid.id;
                 const totalKg = bid.items.reduce((s, it) => s + it.kg, 0);
                 const totalAmount = Math.round(
                   bid.items.reduce((s, it) => s + it.kg * it.pricePerKg, 0)
@@ -1079,6 +1251,196 @@ export const DailySurplus: React.FC = () => {
                   announcedTotal > 0
                     ? (((totalAmount - announcedTotal) / announcedTotal) * 100).toFixed(1)
                     : '0.0';
+
+                if (isEditingBid) {
+                  const editTotal = Math.round(
+                    editBidItems.reduce((s, it) => s + (Number(it.kg) || 0) * (Number(it.pricePerKg) || 0), 0)
+                  );
+                  const editProdChoices = Array.from(
+                    new Set([...productOptions, ...editBidItems.map((it) => it.product)])
+                  );
+
+                  return (
+                    <article
+                      key={bid.id}
+                      className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-brand-red p-gutter-md flex flex-col gap-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-label text-label-md text-brand-red dark:text-dark-primary">
+                          แก้ไขข้อเสนอ / ราคา
+                        </span>
+                        <span className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                          รวม {editTotal.toLocaleString()} บ.
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <label className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          ชื่อลูกค้า
+                        </label>
+                        <input
+                          type="text"
+                          list="surplus-bid-customers"
+                          value={editBidCustomer}
+                          onChange={(e) => setEditBidCustomer(e.target.value)}
+                          placeholder="ชื่อลูกค้า"
+                          className="min-h-[40px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                        />
+                      </div>
+
+                      <div className="flex flex-col gap-2">
+                        <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          รายการสินค้าและราคาที่เสนอ (แก้ราคา/กก. ได้ทันที)
+                        </span>
+                        {editBidItems.map((it, idx) => (
+                          <div
+                            key={`${bid.id}-edit-${idx}`}
+                            className="grid grid-cols-12 gap-1.5 items-center"
+                          >
+                            <select
+                              aria-label={`สินค้าแถว ${idx + 1}`}
+                              value={it.product}
+                              onChange={(e) =>
+                                setEditBidItems((prev) =>
+                                  prev.map((row, rIdx) =>
+                                    rIdx === idx ? { ...row, product: e.target.value } : row
+                                  )
+                                )
+                              }
+                              className="col-span-5 min-h-[38px] px-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm"
+                            >
+                              {editProdChoices.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              min={1}
+                              aria-label={`จำนวน กก. ${it.product}`}
+                              value={it.kg || ''}
+                              onChange={(e) =>
+                                setEditBidItems((prev) =>
+                                  prev.map((row, rIdx) =>
+                                    rIdx === idx ? { ...row, kg: Number(e.target.value) || 0 } : row
+                                  )
+                                )
+                              }
+                              placeholder="กก."
+                              className="col-span-3 min-h-[38px] px-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right tabular-nums"
+                            />
+                            <input
+                              type="number"
+                              min={1}
+                              aria-label={`ราคา บ./กก. ${it.product}`}
+                              value={it.pricePerKg || ''}
+                              onChange={(e) =>
+                                setEditBidItems((prev) =>
+                                  prev.map((row, rIdx) =>
+                                    rIdx === idx
+                                      ? { ...row, pricePerKg: Number(e.target.value) || 0 }
+                                      : row
+                                  )
+                                )
+                              }
+                              placeholder="บ./กก."
+                              className="col-span-3 min-h-[38px] px-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-brand-red/60 font-mono text-mono-sm text-right tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              disabled={editBidItems.length <= 1}
+                              onClick={() =>
+                                setEditBidItems((prev) => prev.filter((_, rIdx) => rIdx !== idx))
+                              }
+                              aria-label={`ลบรายการ ${it.product}`}
+                              className="col-span-1 h-[38px] rounded-sm flex items-center justify-center text-light-on-surface-variant hover:text-light-error disabled:opacity-30"
+                            >
+                              <span className="material-symbols-outlined text-[16px]">close</span>
+                            </button>
+                          </div>
+                        ))}
+
+                        {/* Quick append extra item into existing bid */}
+                        <div className="pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant grid grid-cols-12 gap-1.5 items-center">
+                          <select
+                            aria-label="เพิ่มสินค้าในบิลนี้"
+                            value={editAddProduct}
+                            onChange={(e) => setEditAddProduct(e.target.value)}
+                            className="col-span-5 min-h-[36px] px-2 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm"
+                          >
+                            {editProdChoices.map((p) => (
+                              <option key={p} value={p}>
+                                {p}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            value={editAddKg}
+                            onChange={(e) => setEditAddKg(e.target.value)}
+                            placeholder="+ กก."
+                            className="col-span-3 min-h-[36px] px-2 rounded-sm bg-white dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right tabular-nums"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            value={editAddPrice}
+                            onChange={(e) => setEditAddPrice(e.target.value)}
+                            placeholder="+ บ./กก."
+                            className="col-span-2 min-h-[36px] px-2 rounded-sm bg-white dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAppendEditItem}
+                            className="col-span-2 min-h-[36px] px-1.5 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-brand-red dark:text-dark-primary whitespace-nowrap"
+                          >
+                            + เพิ่ม
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-2">
+                        <input
+                          type="text"
+                          value={editBidNote}
+                          onChange={(e) => setEditBidNote(e.target.value)}
+                          placeholder="โน้ตต่อรอง (ถ้ามี)"
+                          className="min-h-[38px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm"
+                        />
+                        <label className="flex items-center gap-2 cursor-pointer select-none min-h-[32px]">
+                          <input
+                            type="checkbox"
+                            checked={editBidIsBundle}
+                            onChange={(e) => setEditBidIsBundle(e.target.checked)}
+                            className="w-4 h-4 rounded-sm text-brand-red focus:ring-brand-red border-light-outline"
+                          />
+                          <span className="font-label text-label-sm">
+                            บังคับรับทั้งชุด (ไม่แยกขายรายตัว)
+                          </span>
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                        <button
+                          type="button"
+                          onClick={cancelEditBid}
+                          className="min-h-[38px] px-3 rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-brand-red whitespace-nowrap"
+                        >
+                          ยกเลิก
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveEditBid}
+                          className="min-h-[38px] px-4 rounded-md bg-brand-red text-white font-label text-label-sm hover:opacity-95 whitespace-nowrap"
+                        >
+                          บันทึกการแก้ไข
+                        </button>
+                      </div>
+                    </article>
+                  );
+                }
 
                 return (
                   <article
@@ -1103,10 +1465,22 @@ export const DailySurplus: React.FC = () => {
                           รวม {totalKg.toLocaleString()} กก. · เฉลี่ยจากราคาปกติ {diffPct}%
                         </p>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="font-mono text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface whitespace-nowrap">
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="font-mono text-mono-md tabular-nums text-light-on-surface dark:text-dark-on-surface whitespace-nowrap mr-1">
                           {totalAmount.toLocaleString()} บ.
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => startEditBid(bid)}
+                          aria-label={`แก้ไขข้อเสนอ ${bid.customer}`}
+                          title="แก้ไขราคา / รายการ / ชื่อลูกค้า"
+                          className="min-h-[32px] px-2 rounded-md border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center gap-1 font-label text-[11px] text-light-on-surface dark:text-dark-on-surface whitespace-nowrap transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            edit
+                          </span>
+                          <span>แก้ไข</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => removeSurplusBid(bid.id)}
@@ -1133,6 +1507,12 @@ export const DailySurplus: React.FC = () => {
                         </div>
                       ))}
                     </div>
+
+                    {bid.note && (
+                      <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        โน้ต: {bid.note}
+                      </p>
+                    )}
 
                     {bid.items.length > 1 && (
                       <div className="flex items-center justify-end pt-1">
@@ -1161,10 +1541,30 @@ export const DailySurplus: React.FC = () => {
                   แผนปล่อยของเหลือวันนี้ (&ldquo;ควรขายใคร&rdquo;)
                 </h2>
                 <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  จัดลำดับขายออกภายในวันนี้ให้ได้เงินสดสูงสุดและค้างสต็อกน้อยที่สุด
+                  จัดลำดับขายออกภายในวันนี้ให้ได้เงินสดสูงสุดและค้างสต็อกน้อยที่สุด (ชื่อลูกค้าเดียวกันรวมวิเคราะห์ให้อัตโนมัติ)
                 </p>
               </div>
             </div>
+
+            {optimalSurplusPlan.duplicateCustomerCount > 0 && (
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-warning/60 px-gutter-md py-gutter-sm flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                    ตรวจพบลูกค้าชื่อเดียวกันแยกบันทึกอยู่ {optimalSurplusPlan.duplicateCustomerCount} ราย — AI รวมวิเคราะห์ให้เป็นรายเดียวกันแล้ว
+                  </p>
+                  <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    กดรวมบิลเพื่อยุบการ์ดซ้ำในแท็บข้อเสนอลูกค้าให้เหลือบิลเดียว
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => mergeDuplicateCustomerBids()}
+                  className="min-h-[36px] px-3 rounded-md bg-brand-red text-white font-label text-label-sm hover:opacity-95 whitespace-nowrap shrink-0"
+                >
+                  รวมบิลชื่อซ้ำเข้าด้วยกัน
+                </button>
+              </div>
+            )}
 
             {/* 4-Column Same-Day Clearance KPI Strip */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-sm">
@@ -1305,7 +1705,7 @@ export const DailySurplus: React.FC = () => {
                                         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant';
 
                                   return (
-                                    <tr key={`${pc.product}-${offer.bidId}`}>
+                                    <tr key={`${pc.product}-${offer.bidIds.join('_')}`}>
                                       <td className="py-2 pr-3 font-medium text-light-on-surface dark:text-dark-on-surface">
                                         {offer.customer}
                                         {offer.isBundle && (
@@ -1342,10 +1742,17 @@ export const DailySurplus: React.FC = () => {
                                       </td>
                                       <td className="py-2 text-right">
                                         <div className="inline-flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => openBidEditorFromAnalysis(offer.bidId)}
+                                            className="min-h-[28px] px-2 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap"
+                                          >
+                                            แก้ราคา
+                                          </button>
                                           {!offer.allocatedKg && offer.isBundle && pc.stockKg > 0 && (
                                             <button
                                               type="button"
-                                              onClick={() => toggleSurplusBidBundle(offer.bidId)}
+                                              onClick={() => toggleSurplusBidBundle(offer.bidIds)}
                                               className="min-h-[28px] px-2 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-light-on-surface dark:text-dark-on-surface whitespace-nowrap"
                                             >
                                               ปลดล็อกเป็นแยกขาย
@@ -1355,7 +1762,7 @@ export const DailySurplus: React.FC = () => {
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                sellProductToBid(offer.bidId, pc.product)
+                                                sellProductToBid(offer.bidIds, pc.product)
                                               }
                                               className="min-h-[28px] px-2.5 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-brand-red dark:text-dark-primary whitespace-nowrap"
                                             >
@@ -1452,7 +1859,7 @@ export const DailySurplus: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-title text-title-md">ภาพรวมข้อเสนอรายลูกค้า</h3>
                   <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                    {state.surplusBids.length} ข้อเสนอ
+                    {optimalSurplusPlan.bidEvaluations.length} ราย ({state.surplusBids.length} บิล)
                   </span>
                 </div>
 
@@ -1493,13 +1900,18 @@ export const DailySurplus: React.FC = () => {
                         .join(' + ');
 
                       return (
-                        <div key={bid.id} className="py-3 flex flex-col gap-1.5">
+                        <div key={ev.bidIds.join('_')} className="py-3 flex flex-col gap-1.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-baseline gap-2">
                                 <span className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
                                   {bid.customer}
                                 </span>
+                                {ev.bidIds.length > 1 && (
+                                  <span className="font-label text-[11px] text-light-primary dark:text-dark-primary">
+                                    (รวม {ev.bidIds.length} บิล)
+                                  </span>
+                                )}
                                 <span
                                   className={`font-label text-label-sm ${
                                     bid.isBundle
@@ -1529,10 +1941,17 @@ export const DailySurplus: React.FC = () => {
                                 {diffNum.toFixed(1)}%
                               </div>
                               <div className="mt-1 flex flex-wrap justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openBidEditorFromAnalysis(bid.id)}
+                                  className="px-2 min-h-[28px] rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap"
+                                >
+                                  แก้ไขราคา
+                                </button>
                                 {bid.items.length > 1 && (
                                   <button
                                     type="button"
-                                    onClick={() => toggleSurplusBidBundle(bid.id)}
+                                    onClick={() => toggleSurplusBidBundle(ev.bidIds)}
                                     className="px-2 min-h-[28px] rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap"
                                   >
                                     {bid.isBundle ? 'ปลดล็อกแยกขาย' : 'ตั้งเป็นรับทั้งชุด'}
@@ -1541,7 +1960,7 @@ export const DailySurplus: React.FC = () => {
                                 {ev.statusLabel !== 'สต็อกไม่พอ' && (
                                   <button
                                     type="button"
-                                    onClick={() => executeSurplusBid(bid.id)}
+                                    onClick={() => executeSurplusBid(ev.bidIds)}
                                     className="px-2.5 min-h-[28px] rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-brand-red dark:text-dark-primary whitespace-nowrap"
                                   >
                                     ขายทั้งบิลนี้เลย

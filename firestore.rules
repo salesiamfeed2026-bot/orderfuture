@@ -867,7 +867,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           canAccessWorkspace(workspaceId) && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['items', 'isBundle', 'note', 'tag', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['customer', 'items', 'isBundle', 'note', 'tag', 'updatedAt'])
           );
 
         allow delete: if isValidId(workspaceId) && isValidId(bidId) && canAccessWorkspace(workspaceId);

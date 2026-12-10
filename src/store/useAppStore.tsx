@@ -629,8 +629,41 @@ export function getRecommendedSurplusPrice(lot: SurplusLot, rules: DiscountRules
   return Math.max(1, Math.round(lot.announcedPrice * (1 - totalDiscountPct)));
 }
 
+export function normalizeCustomerName(name: string): string {
+  return String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export function cleanCustomerDisplayName(name: string): string {
+  return String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function mergeSurplusBidItems(items: SurplusBidItem[]): SurplusBidItem[] {
+  const merged: SurplusBidItem[] = [];
+  items.forEach((raw) => {
+    const product = String(raw.product || '').trim().slice(0, 80);
+    const kg = Math.max(0, Math.round((Number(raw.kg) || 0) * 100) / 100);
+    const pricePerKg = Math.max(0, Math.round((Number(raw.pricePerKg) || 0) * 100) / 100);
+    if (!product || kg <= 0 || pricePerKg <= 0) return;
+    const existing = merged.find(
+      (m) => m.product === product && Math.abs(m.pricePerKg - pricePerKg) < 0.01
+    );
+    if (existing) {
+      existing.kg = Math.round((existing.kg + kg) * 100) / 100;
+    } else if (merged.length < 40) {
+      merged.push({ product, kg, pricePerKg });
+    }
+  });
+  return merged;
+}
+
 export interface SurplusProductOfferRow {
   bidId: string;
+  bidIds: string[];
   customer: string;
   kg: number;
   pricePerKg: number;
@@ -663,6 +696,7 @@ export interface SurplusPlannedSaleLeg {
 
 export interface SurplusBidEvaluation {
   bid: SurplusBid;
+  bidIds: string[];
   accepted: boolean;
   statusLabel: 'แนะนำขาย' | 'สต็อกไม่พอ' | 'ชนกับข้อเสนอที่คุ้มกว่า';
   reasonDetail: string;
@@ -688,6 +722,7 @@ export interface SurplusPlanResult {
   soldTodayKg: number;
   unsoldKg: number;
   clearancePct: number;
+  duplicateCustomerCount: number;
   selectedBids: SurplusBid[];
   plannedSaleLegs: SurplusPlannedSaleLeg[];
   productComparisons: SurplusProductComparison[];
@@ -872,17 +907,38 @@ export function computeOptimalSurplusPlan(
     .map((leg) => bids.find((b) => b.id === leg.bidId))
     .filter((b): b is SurplusBid => Boolean(b));
 
-  const steps = plannedSaleLegs.map((leg, idx) => {
-    const descParts = leg.items.map((it) => `${it.product} ${it.kg.toLocaleString()} (@${it.pricePerKg})`);
+  const groupedStepsMap = new Map<
+    string,
+    { customer: string; items: SurplusBidItem[]; totalBaht: number; totalKg: number }
+  >();
+  plannedSaleLegs.forEach((leg) => {
+    const custKey = normalizeCustomerName(leg.customer) || leg.bidId;
+    const existing = groupedStepsMap.get(custKey);
+    if (existing) {
+      existing.items = mergeSurplusBidItems([...existing.items, ...leg.items]);
+      existing.totalBaht += leg.totalBaht;
+      existing.totalKg += leg.totalKg;
+    } else {
+      groupedStepsMap.set(custKey, {
+        customer: cleanCustomerDisplayName(leg.customer) || leg.customer,
+        items: mergeSurplusBidItems(leg.items),
+        totalBaht: leg.totalBaht,
+        totalKg: leg.totalKg,
+      });
+    }
+  });
+
+  const steps = Array.from(groupedStepsMap.values()).map((grp, idx) => {
+    const descParts = grp.items.map((it) => `${it.product} ${it.kg.toLocaleString()} (@${it.pricePerKg})`);
     return {
-      label: `${idx + 1}. ขายให้ ${leg.customer.split(' ')[0]} (${descParts.join(' + ')})`,
-      amount: leg.totalBaht,
-      kg: leg.totalKg,
-      customer: leg.customer,
+      label: `${idx + 1}. ขายให้ ${grp.customer.split(' ')[0]} (${descParts.join(' + ')})`,
+      amount: grp.totalBaht,
+      kg: grp.totalKg,
+      customer: grp.customer,
     };
   });
 
-  // Per-product comparison: "ตัวไหนควรขายให้ใคร ได้ราคาดีกว่ากัน"
+  // Per-product comparison: "ตัวไหนควรขายให้ใคร ได้ราคาดีกว่ากัน" (grouped by normalized customer name)
   const allProducts = new Set<string>(Object.keys(availableMap));
   bids.forEach((b) =>
     b.items.forEach((it) => {
@@ -894,48 +950,75 @@ export function computeOptimalSurplusPlan(
   const productComparisons: SurplusProductComparison[] = Array.from(allProducts)
     .map((prod) => {
       const stockKg = availableMap[prod] || 0;
-      const rawOffers: {
-        bidId: string;
-        customer: string;
-        kg: number;
-        pricePerKg: number;
-        isBundle: boolean;
-      }[] = [];
+      const byCustomerMap = new Map<
+        string,
+        {
+          bidIds: string[];
+          customer: string;
+          kg: number;
+          totalBaht: number;
+          allocatedKg: number;
+          allocatedBaht: number;
+          allBundle: boolean;
+        }
+      >();
 
       bids.forEach((b) => {
         const matchingItems = b.items.filter(
           (it) => it.product.trim() === prod && it.kg > 0 && it.pricePerKg > 0
         );
         if (matchingItems.length === 0) return;
+        const custKey = normalizeCustomerName(b.customer) || b.id;
         const sumKg = matchingItems.reduce((s, it) => s + it.kg, 0);
+        const sumBaht = matchingItems.reduce((s, it) => s + it.kg * it.pricePerKg, 0);
+        const allocKgForBid = allocByBidAndProduct.get(`${b.id}::${prod}`) || 0;
+        const avgBidPrice = sumKg > 0 ? sumBaht / sumKg : matchingItems[0].pricePerKg;
+        const allocBahtForBid = allocKgForBid * avgBidPrice;
+
+        const cur = byCustomerMap.get(custKey);
+        if (cur) {
+          cur.bidIds.push(b.id);
+          cur.kg += sumKg;
+          cur.totalBaht += sumBaht;
+          cur.allocatedKg += allocKgForBid;
+          cur.allocatedBaht += allocBahtForBid;
+          cur.allBundle = cur.allBundle && b.isBundle;
+        } else {
+          byCustomerMap.set(custKey, {
+            bidIds: [b.id],
+            customer: cleanCustomerDisplayName(b.customer) || b.customer,
+            kg: sumKg,
+            totalBaht: sumBaht,
+            allocatedKg: allocKgForBid,
+            allocatedBaht: allocBahtForBid,
+            allBundle: b.isBundle,
+          });
+        }
+      });
+
+      const rawOffers = Array.from(byCustomerMap.values()).map((c) => {
         const weightedPrice =
-          sumKg > 0
-            ? Math.round(
-                (matchingItems.reduce((s, it) => s + it.kg * it.pricePerKg, 0) / sumKg) * 10
-              ) / 10
-            : matchingItems[0].pricePerKg;
-        rawOffers.push({
-          bidId: b.id,
-          customer: b.customer,
-          kg: sumKg,
+          c.kg > 0 ? Math.round((c.totalBaht / c.kg) * 10) / 10 : 0;
+        return {
+          bidId: c.bidIds[0],
+          bidIds: c.bidIds,
+          customer: c.customer,
+          kg: Math.round(c.kg * 100) / 100,
           pricePerKg: weightedPrice,
-          isBundle: b.isBundle,
-        });
+          isBundle: c.allBundle,
+          allocatedKg: Math.round(c.allocatedKg * 100) / 100,
+          allocatedBaht: Math.round(c.allocatedBaht),
+        };
       });
 
       rawOffers.sort((a, b) => b.pricePerKg - a.pricePerKg || b.kg - a.kg);
       const bestPricePerKg = rawOffers.length > 0 ? rawOffers[0].pricePerKg : 0;
 
-      const offers: SurplusProductOfferRow[] = rawOffers.map((o) => {
-        const allocKg = allocByBidAndProduct.get(`${o.bidId}::${prod}`) || 0;
-        return {
-          ...o,
-          allocatedKg: allocKg,
-          allocatedBaht: Math.round(allocKg * o.pricePerKg),
-          diffVsBestBahtPerKg: Math.round((o.pricePerKg - bestPricePerKg) * 10) / 10,
-          isHighestPrice: bestPricePerKg > 0 && o.pricePerKg === bestPricePerKg,
-        };
-      });
+      const offers: SurplusProductOfferRow[] = rawOffers.map((o) => ({
+        ...o,
+        diffVsBestBahtPerKg: Math.round((o.pricePerKg - bestPricePerKg) * 10) / 10,
+        isHighestPrice: bestPricePerKg > 0 && o.pricePerKg === bestPricePerKg,
+      }));
 
       const allocatedKg = offers.reduce((s, o) => s + o.allocatedKg, 0);
       const remainingKg = Math.max(0, stockKg - allocatedKg);
@@ -947,7 +1030,9 @@ export function computeOptimalSurplusPlan(
         summaryNote = 'ยังไม่มีลูกค้าเสนอราคาสินค้านี้';
       } else if (winners.length > 0) {
         const topWinner = winners[0];
-        const runnerUp = offers.find((o) => o.bidId !== topWinner.bidId);
+        const runnerUp = offers.find(
+          (o) => normalizeCustomerName(o.customer) !== normalizeCustomerName(topWinner.customer)
+        );
         const winnerStr = winners
           .map(
             (w) =>
@@ -987,48 +1072,93 @@ export function computeOptimalSurplusPlan(
       return b.stockKg - a.stockKg;
     });
 
-  // Evaluate every recorded bid individually
-  const bidEvaluations: SurplusBidEvaluation[] = bids.map((bid) => {
-    const leg = legByBidId.get(bid.id);
-    if (leg) {
-      const requestedKg = bid.items.reduce((s, it) => s + it.kg, 0);
-      const isPartialItems = leg.items.length < bid.items.length || leg.totalKg < requestedKg;
+  // Group bids by normalized customer name so same-name bids combine automatically in AI analysis
+  const bidsByCustomer = new Map<string, SurplusBid[]>();
+  bids.forEach((b) => {
+    const key = normalizeCustomerName(b.customer) || b.id;
+    const list = bidsByCustomer.get(key) || [];
+    list.push(b);
+    bidsByCustomer.set(key, list);
+  });
+
+  let duplicateCustomerCount = 0;
+  bidsByCustomer.forEach((list) => {
+    if (list.length > 1) duplicateCustomerCount += 1;
+  });
+
+  const bidEvaluations: SurplusBidEvaluation[] = Array.from(bidsByCustomer.values()).map((group) => {
+    const first = group[0];
+    const bidIds = group.map((b) => b.id);
+    const combinedItems = mergeSurplusBidItems(group.flatMap((b) => b.items));
+    const combinedNote = Array.from(
+      new Set(group.map((b) => (b.note || '').trim()).filter(Boolean))
+    ).join(' / ');
+    const anyBundle = group.some((b) => b.isBundle);
+    const allBundle = group.every((b) => b.isBundle);
+    const combinedBid: SurplusBid = {
+      id: first.id,
+      customer: cleanCustomerDisplayName(first.customer) || first.customer,
+      items: combinedItems.length > 0 ? combinedItems : first.items,
+      isBundle: allBundle,
+      note: combinedNote || undefined,
+      tag: first.tag,
+    };
+
+    const acceptedLegs = group
+      .map((b) => legByBidId.get(b.id))
+      .filter((l): l is SurplusPlannedSaleLeg => Boolean(l));
+
+    if (acceptedLegs.length > 0) {
+      const fulfilledItems = mergeSurplusBidItems(acceptedLegs.flatMap((l) => l.items));
+      const fulfilledKg = acceptedLegs.reduce((s, l) => s + l.totalKg, 0);
+      const fulfilledBaht = acceptedLegs.reduce((s, l) => s + l.totalBaht, 0);
+      const requestedKg = combinedBid.items.reduce((s, it) => s + it.kg, 0);
+      const isPartialItems =
+        fulfilledItems.length < combinedBid.items.length || fulfilledKg < requestedKg;
       return {
-        bid,
+        bid: combinedBid,
+        bidIds,
         accepted: true,
         statusLabel: 'แนะนำขาย',
         reasonDetail: isPartialItems
-          ? `เลือกเฉพาะตัวที่ให้ราคาดีกว่า/มีสต็อก (${leg.items.map((it) => `${it.product} ${it.kg.toLocaleString()}`).join(', ')})`
+          ? `เลือกเฉพาะตัวที่ให้ราคาดีกว่า/มีสต็อก (${fulfilledItems
+              .map((it) => `${it.product} ${it.kg.toLocaleString()}`)
+              .join(', ')})`
           : 'ให้ยอดขายรวมวันนี้สูงสุด',
-        fulfilledItems: leg.items,
-        fulfilledKg: leg.totalKg,
-        fulfilledBaht: leg.totalBaht,
+        fulfilledItems,
+        fulfilledKg,
+        fulfilledBaht,
         shortDetails: [],
       };
     }
 
     const shortDetails: string[] = [];
     let anyCanFulfill = false;
-    for (const item of bid.items) {
+    for (const item of combinedBid.items) {
       const p = item.product.trim();
       const avail = availableMap[p] || 0;
       if (avail <= 0) {
         shortDetails.push(`ไม่มีสต็อก ${p}`);
       } else if (avail < item.kg) {
-        shortDetails.push(`${p} ขาด ${(item.kg - avail).toLocaleString()} กก. (มี ${avail.toLocaleString()})`);
+        shortDetails.push(
+          `${p} ขาด ${(item.kg - avail).toLocaleString()} กก. (มี ${avail.toLocaleString()})`
+        );
       }
       if (avail > 0 && item.kg > 0 && item.pricePerKg > 0) {
         anyCanFulfill = true;
       }
     }
 
-    const totalKg = bid.items.reduce((s, it) => s + it.kg, 0);
-    const totalBaht = Math.round(bid.items.reduce((s, it) => s + it.kg * it.pricePerKg, 0));
+    const totalKg = combinedBid.items.reduce((s, it) => s + it.kg, 0);
+    const totalBaht = Math.round(
+      combinedBid.items.reduce((s, it) => s + it.kg * it.pricePerKg, 0)
+    );
 
-    const isStockShort = bid.isBundle ? shortDetails.length > 0 : !anyCanFulfill;
+    const isStockShort = anyBundle ? shortDetails.length > 0 : !anyCanFulfill;
     if (isStockShort) {
       return {
-        bid,
+        bid: combinedBid,
+        bidIds,
         accepted: false,
         statusLabel: 'สต็อกไม่พอ',
         reasonDetail: shortDetails.slice(0, 2).join(', ') || 'สต็อกไม่พอสำหรับรายการนี้',
@@ -1040,10 +1170,11 @@ export function computeOptimalSurplusPlan(
     }
 
     return {
-      bid,
+      bid: combinedBid,
+      bidIds,
       accepted: false,
       statusLabel: 'ชนกับข้อเสนอที่คุ้มกว่า',
-      reasonDetail: bid.isBundle
+      reasonDetail: anyBundle
         ? 'ติดเงื่อนไข "รับทั้งชุด" จึงชนกับรายอื่นที่คุ้มกว่า (กดปลดล็อกเป็นแยกขายรายตัวได้)'
         : 'มีลูกค้ารายอื่นเสนอราคาต่อ กก. สูงกว่า',
       fulfilledItems: [],
@@ -1097,6 +1228,7 @@ export function computeOptimalSurplusPlan(
     soldTodayKg,
     unsoldKg,
     clearancePct,
+    duplicateCustomerCount,
     selectedBids,
     plannedSaleLegs,
     productComparisons,
@@ -1301,11 +1433,16 @@ interface AppContextValue {
   updateSurplusProductPrice: (name: string, price: number) => void;
   importSaleDaySurplus: (dayIndex: number) => number;
   addSurplusBid: (bid: Omit<SurplusBid, 'id'>) => void;
+  updateSurplusBid: (
+    id: string,
+    patch: { customer: string; items: SurplusBidItem[]; isBundle: boolean; note?: string }
+  ) => boolean;
+  mergeDuplicateCustomerBids: () => number;
   removeSurplusBid: (id: string) => void;
-  toggleSurplusBidBundle: (id: string) => void;
+  toggleSurplusBidBundle: (idOrIds: string | string[]) => void;
   executeRecommendedPlan: () => void;
-  executeSurplusBid: (bidId: string) => boolean;
-  sellProductToBid: (bidId: string, product: string) => boolean;
+  executeSurplusBid: (bidIdOrIds: string | string[]) => boolean;
+  sellProductToBid: (bidIdOrIds: string | string[], product: string) => boolean;
   // Confirm actions
   confirmCustomerOrder: (customerName?: string, reservationIds?: string[]) => void;
   // Settings actions
@@ -5462,10 +5599,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addSurplusBid = (bid: Omit<SurplusBid, 'id'>) => {
+    const cleanCust = (cleanCustomerDisplayName(bid.customer) || 'ลูกค้าใหม่').slice(0, 120);
+    const normCust = normalizeCustomerName(cleanCust);
+    const incomingItems = mergeSurplusBidItems(bid.items || []);
+    if (incomingItems.length === 0) {
+      showToast('กรุณาระบุรายการสินค้าและราคาที่ถูกต้อง');
+      return;
+    }
+
+    const existingSameMode = state.surplusBids.find(
+      (b) => normalizeCustomerName(b.customer) === normCust && !!b.isBundle === !!bid.isBundle
+    );
+
+    if (existingSameMode) {
+      const mergedItems = mergeSurplusBidItems([...existingSameMode.items, ...incomingItems]);
+      const mergedNote = Array.from(
+        new Set(
+          [existingSameMode.note || '', bid.note || '']
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      )
+        .join(' / ')
+        .slice(0, 240);
+      const nextTag = existingSameMode.isBundle ? 'ต้องรับทั้งชุด' : '';
+      const updatedBid: SurplusBid = {
+        ...existingSameMode,
+        customer: cleanCust,
+        items: mergedItems,
+        note: mergedNote || undefined,
+        tag: nextTag || undefined,
+      };
+      setState((prev) => ({
+        ...prev,
+        surplusBids: prev.surplusBids.map((b) =>
+          b.id === existingSameMode.id ? updatedBid : b
+        ),
+      }));
+      if (user && workspaceId) {
+        const docPath = `workspaces/${workspaceId}/surplusBids/${existingSameMode.id}`;
+        void updateDoc(doc(db, docPath), {
+          customer: cleanCust,
+          items: mergedItems.slice(0, 40).map((it) => ({
+            product: String(it.product).slice(0, 80),
+            kg: Math.max(0, Number(it.kg) || 0),
+            pricePerKg: Math.max(0, Number(it.pricePerKg) || 0),
+          })),
+          isBundle: !!existingSameMode.isBundle,
+          note: mergedNote,
+          tag: nextTag,
+          updatedAt: serverTimestamp(),
+        }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      }
+      showToast(`รวมสินค้าเข้าข้อเสนอของ "${cleanCust}" แล้ว`);
+      return;
+    }
+
     const nextBid: SurplusBid = {
       ...bid,
+      customer: cleanCust,
+      items: incomingItems,
       id: makeDocId('bid'),
-      tag: bid.isBundle ? 'ต้องรับทั้งชุด' : bid.tag,
+      note: bid.note ? bid.note.trim().slice(0, 240) : undefined,
+      tag: bid.isBundle ? 'ต้องรับทั้งชุด' : bid.tag ? bid.tag.trim().slice(0, 60) : undefined,
     };
     setState((prev) => ({
       ...prev,
@@ -5480,6 +5676,138 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `${path}/${nextBid.id}`));
     }
     showToast('คำนวณแผนใหม่แล้ว');
+  };
+
+  const updateSurplusBid = (
+    id: string,
+    patch: { customer: string; items: SurplusBidItem[]; isBundle: boolean; note?: string }
+  ): boolean => {
+    const target = state.surplusBids.find((b) => b.id === id);
+    if (!target) return false;
+    const cleanCust = (cleanCustomerDisplayName(patch.customer) || target.customer).slice(0, 120);
+    const cleanedItems = mergeSurplusBidItems(patch.items);
+    if (cleanedItems.length === 0) {
+      showToast('ต้องมีรายการสินค้าอย่างน้อย 1 รายการที่ถูกต้อง');
+      return false;
+    }
+    const cleanNote = (patch.note || '').trim().slice(0, 240);
+    const nextIsBundle = !!patch.isBundle;
+    const nextTag = nextIsBundle ? 'ต้องรับทั้งชุด' : '';
+
+    setState((prev) => ({
+      ...prev,
+      surplusBids: prev.surplusBids.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              customer: cleanCust,
+              items: cleanedItems,
+              isBundle: nextIsBundle,
+              note: cleanNote || undefined,
+              tag: nextTag || undefined,
+            }
+          : b
+      ),
+    }));
+
+    if (user && workspaceId) {
+      const docPath = `workspaces/${workspaceId}/surplusBids/${id}`;
+      void updateDoc(doc(db, docPath), {
+        customer: cleanCust,
+        items: cleanedItems.slice(0, 40).map((it) => ({
+          product: String(it.product).slice(0, 80),
+          kg: Math.max(0, Number(it.kg) || 0),
+          pricePerKg: Math.max(0, Number(it.pricePerKg) || 0),
+        })),
+        isBundle: nextIsBundle,
+        note: cleanNote,
+        tag: nextTag,
+        updatedAt: serverTimestamp(),
+      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+    }
+    showToast(`อัปเดตข้อเสนอของ "${cleanCust}" แล้ว`);
+    return true;
+  };
+
+  const mergeDuplicateCustomerBids = (): number => {
+    const byCustomer = new Map<string, SurplusBid[]>();
+    state.surplusBids.forEach((b) => {
+      const key = normalizeCustomerName(b.customer) || b.id;
+      const list = byCustomer.get(key) || [];
+      list.push(b);
+      byCustomer.set(key, list);
+    });
+
+    let mergedGroups = 0;
+    const nextBids: SurplusBid[] = [];
+    const updatedPrimary: SurplusBid[] = [];
+    const deletedIds: string[] = [];
+
+    byCustomer.forEach((group) => {
+      if (group.length <= 1) {
+        nextBids.push(group[0]);
+        return;
+      }
+      mergedGroups += 1;
+      const primary = group[0];
+      const cleanCust = (cleanCustomerDisplayName(primary.customer) || primary.customer).slice(0, 120);
+      const mergedItems = mergeSurplusBidItems(group.flatMap((b) => b.items));
+      const nextIsBundle = group.every((b) => b.isBundle);
+      const mergedNote = Array.from(
+        new Set(group.map((b) => (b.note || '').trim()).filter(Boolean))
+      )
+        .join(' / ')
+        .slice(0, 240);
+      const nextTag = nextIsBundle ? 'ต้องรับทั้งชุด' : '';
+
+      const consolidated: SurplusBid = {
+        ...primary,
+        customer: cleanCust,
+        items: mergedItems.length > 0 ? mergedItems : primary.items,
+        isBundle: nextIsBundle,
+        note: mergedNote || undefined,
+        tag: nextTag || undefined,
+      };
+      nextBids.push(consolidated);
+      updatedPrimary.push(consolidated);
+      group.slice(1).forEach((dup) => deletedIds.push(dup.id));
+    });
+
+    if (mergedGroups === 0) {
+      showToast('ไม่พบลูกค้าชื่อซ้ำกัน');
+      return 0;
+    }
+
+    setState((prev) => ({
+      ...prev,
+      surplusBids: nextBids,
+    }));
+
+    if (user && workspaceId) {
+      const bidsPath = `workspaces/${workspaceId}/surplusBids`;
+      const batch = writeBatch(db);
+      updatedPrimary.forEach((b) => {
+        batch.update(doc(db, bidsPath, b.id), {
+          customer: b.customer,
+          items: b.items.slice(0, 40).map((it) => ({
+            product: String(it.product).slice(0, 80),
+            kg: Math.max(0, Number(it.kg) || 0),
+            pricePerKg: Math.max(0, Number(it.pricePerKg) || 0),
+          })),
+          isBundle: b.isBundle,
+          note: b.note || '',
+          tag: b.tag || '',
+          updatedAt: serverTimestamp(),
+        });
+      });
+      deletedIds.forEach((delId) => {
+        batch.delete(doc(db, bidsPath, delId));
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, bidsPath));
+    }
+
+    showToast(`รวมข้อเสนอชื่อซ้ำ ${mergedGroups} รายเข้าด้วยกันแล้ว`);
+    return mergedGroups;
   };
 
   const removeSurplusBid = (id: string) => {
@@ -5618,45 +5946,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`ปิดการขายวันนี้ ${plan.cashToday.toLocaleString()} บ. แล้ว!`);
   };
 
-  const toggleSurplusBidBundle = (bidId: string) => {
-    const target = state.surplusBids.find((b) => b.id === bidId);
-    if (!target) return;
-    const nextIsBundle = !target.isBundle;
+  const toggleSurplusBidBundle = (idOrIds: string | string[]) => {
+    const idList = Array.isArray(idOrIds) ? idOrIds : [idOrIds];
+    const targetIds = new Set(idList);
+    const targets = state.surplusBids.filter((b) => targetIds.has(b.id));
+    if (targets.length === 0) return;
+
+    const currentlyAllBundle = targets.every((b) => b.isBundle);
+    const nextIsBundle = !currentlyAllBundle;
     const nextTag = nextIsBundle ? 'ต้องรับทั้งชุด' : '';
+
     setState((prev) => ({
       ...prev,
       surplusBids: prev.surplusBids.map((b) =>
-        b.id === bidId ? { ...b, isBundle: nextIsBundle, tag: nextTag || undefined } : b
+        targetIds.has(b.id) ? { ...b, isBundle: nextIsBundle, tag: nextTag || undefined } : b
       ),
     }));
     if (user && workspaceId) {
-      const docPath = `workspaces/${workspaceId}/surplusBids/${bidId}`;
-      void updateDoc(doc(db, docPath), {
-        isBundle: nextIsBundle,
-        tag: nextTag,
-        updatedAt: serverTimestamp(),
-      }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, docPath));
+      const bidsPath = `workspaces/${workspaceId}/surplusBids`;
+      const batch = writeBatch(db);
+      targets.forEach((t) => {
+        batch.update(doc(db, bidsPath, t.id), {
+          isBundle: nextIsBundle,
+          tag: nextTag,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.UPDATE, bidsPath));
     }
     showToast(
       nextIsBundle
-        ? `ตั้ง ${target.customer} เป็น "รับทั้งชุด (ไม่แยก)" แล้ว`
-        : `ปลดล็อก ${target.customer} เป็น "แยกขายรายตัวได้" แล้ว`
+        ? `ตั้ง ${targets[0].customer} เป็น "รับทั้งชุด (ไม่แยก)" แล้ว`
+        : `ปลดล็อก ${targets[0].customer} เป็น "แยกขายรายตัวได้" แล้ว`
     );
   };
 
-  const sellProductToBid = (bidId: string, product: string): boolean => {
-    const bid = state.surplusBids.find((b) => b.id === bidId);
-    if (!bid) return false;
+  const sellProductToBid = (bidIdOrIds: string | string[], product: string): boolean => {
+    const idList = Array.isArray(bidIdOrIds) ? bidIdOrIds : [bidIdOrIds];
+    const targetIds = new Set(idList);
+    const matchingBids = state.surplusBids.filter((b) => targetIds.has(b.id));
+    if (matchingBids.length === 0) return false;
     const pName = product.trim();
-    const matchingItems = bid.items.filter((it) => it.product.trim() === pName && it.kg > 0);
-    if (matchingItems.length === 0) return false;
+
+    const matchingItemsWithBid: { bidId: string; item: SurplusBidItem }[] = [];
+    matchingBids.forEach((b) => {
+      b.items.forEach((it) => {
+        if (it.product.trim() === pName && it.kg > 0) {
+          matchingItemsWithBid.push({ bidId: b.id, item: it });
+        }
+      });
+    });
+    if (matchingItemsWithBid.length === 0) return false;
 
     const nextLots = state.surplusLots.map((lot) => ({ ...lot }));
     const changedLotIds = new Set<string>();
     let soldKg = 0;
     let cashTotal = 0;
 
-    matchingItems.forEach((item) => {
+    matchingItemsWithBid.forEach(({ item }) => {
       let toDeduct = item.kg;
       for (const lot of nextLots) {
         if (lot.product.trim() === pName && lot.remainingKg > 0 && toDeduct > 0) {
@@ -5676,23 +6023,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
 
-    const remainingItems = bid.items.filter((it) => it.product.trim() !== pName);
-    const shouldDeleteBid = remainingItems.length === 0;
+    const deletedBidIds = new Set<string>();
+    const updatedBids = new Map<string, SurplusBidItem[]>();
+    matchingBids.forEach((b) => {
+      const remainingItems = b.items.filter((it) => it.product.trim() !== pName);
+      if (remainingItems.length === 0) {
+        deletedBidIds.add(b.id);
+      } else {
+        updatedBids.set(b.id, remainingItems);
+      }
+    });
+
     const roundedCash = Math.round(cashTotal);
+    const customerLabel = matchingBids[0].customer;
     const logEntry = {
       id: makeDocId('log'),
       time: formatNowTime(),
-      message: `ขาย ${pName} ${soldKg.toLocaleString()} กก. ให้ ${bid.customer} (${roundedCash.toLocaleString()} บ.)`,
+      message: `ขาย ${pName} ${soldKg.toLocaleString()} กก. ให้ ${customerLabel} (${roundedCash.toLocaleString()} บ.)`,
     };
 
     setState((prev) => ({
       ...prev,
       surplusLots: nextLots,
-      surplusBids: shouldDeleteBid
-        ? prev.surplusBids.filter((b) => b.id !== bidId)
-        : prev.surplusBids.map((b) =>
-            b.id === bidId ? { ...b, items: remainingItems, isBundle: false } : b
-          ),
+      surplusBids: prev.surplusBids
+        .filter((b) => !deletedBidIds.has(b.id))
+        .map((b) => {
+          const rem = updatedBids.get(b.id);
+          return rem ? { ...b, items: rem, isBundle: false } : b;
+        }),
       auditLogs: [logEntry, ...prev.auditLogs],
     }));
 
@@ -5711,9 +6069,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         }
       });
-      if (shouldDeleteBid) {
+      deletedBidIds.forEach((bidId) => {
         batch.delete(doc(db, bidsPath, bidId));
-      } else {
+      });
+      updatedBids.forEach((remainingItems, bidId) => {
         batch.update(doc(db, bidsPath, bidId), {
           items: remainingItems.slice(0, 40).map((it) => ({
             product: String(it.product).slice(0, 80),
@@ -5723,7 +6082,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           isBundle: false,
           updatedAt: serverTimestamp(),
         });
-      }
+      });
       if (workspaceOwnerId) {
         batch.set(doc(db, logPath, logEntry.id), {
           ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
@@ -5733,13 +6092,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, lotsPath));
     }
 
-    showToast(`ขาย ${pName} ${soldKg.toLocaleString()} กก. ให้ ${bid.customer} แล้ว!`);
+    showToast(`ขาย ${pName} ${soldKg.toLocaleString()} กก. ให้ ${customerLabel} แล้ว!`);
     return true;
   };
 
-  const executeSurplusBid = (bidId: string): boolean => {
-    const bid = state.surplusBids.find((b) => b.id === bidId);
-    if (!bid) return false;
+  const executeSurplusBid = (bidIdOrIds: string | string[]): boolean => {
+    const idList = Array.isArray(bidIdOrIds) ? bidIdOrIds : [bidIdOrIds];
+    const targetIds = new Set(idList);
+    const matchingBids = state.surplusBids.filter((b) => targetIds.has(b.id));
+    if (matchingBids.length === 0) return false;
 
     const availableMap: Record<string, number> = {};
     state.surplusLots.forEach((l) => {
@@ -5749,11 +6110,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     });
 
-    if (bid.isBundle) {
-      for (const item of bid.items) {
-        if ((availableMap[item.product.trim()] || 0) < item.kg) {
-          showToast(`สต็อก ${item.product} ไม่พอสำหรับรับทั้งชุด`);
-          return false;
+    for (const b of matchingBids) {
+      if (b.isBundle) {
+        for (const item of b.items) {
+          if ((availableMap[item.product.trim()] || 0) < item.kg) {
+            showToast(`สต็อก ${item.product} ไม่พอสำหรับรับทั้งชุด`);
+            return false;
+          }
         }
       }
     }
@@ -5763,20 +6126,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let soldKg = 0;
     let cashTotal = 0;
 
-    bid.items.forEach((item) => {
-      let toDeduct = item.kg;
-      const pName = item.product.trim();
-      for (const lot of nextLots) {
-        if (lot.product.trim() === pName && lot.remainingKg > 0 && toDeduct > 0) {
-          const take = Math.min(lot.remainingKg, toDeduct);
-          lot.remainingKg -= take;
-          lot.soldKg += take;
-          toDeduct -= take;
-          soldKg += take;
-          cashTotal += take * item.pricePerKg;
-          changedLotIds.add(lot.id);
+    matchingBids.forEach((bid) => {
+      bid.items.forEach((item) => {
+        let toDeduct = item.kg;
+        const pName = item.product.trim();
+        for (const lot of nextLots) {
+          if (lot.product.trim() === pName && lot.remainingKg > 0 && toDeduct > 0) {
+            const take = Math.min(lot.remainingKg, toDeduct);
+            lot.remainingKg -= take;
+            lot.soldKg += take;
+            toDeduct -= take;
+            soldKg += take;
+            cashTotal += take * item.pricePerKg;
+            changedLotIds.add(lot.id);
+          }
         }
-      }
+      });
     });
 
     if (soldKg <= 0) {
@@ -5785,16 +6150,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const roundedCash = Math.round(cashTotal);
+    const customerLabel = matchingBids[0].customer;
     const logEntry = {
       id: makeDocId('log'),
       time: formatNowTime(),
-      message: `ปิดการขายของเหลือให้ ${bid.customer} (${soldKg.toLocaleString()} กก. · ${roundedCash.toLocaleString()} บ.)`,
+      message: `ปิดการขายของเหลือให้ ${customerLabel} (${soldKg.toLocaleString()} กก. · ${roundedCash.toLocaleString()} บ.)`,
     };
 
     setState((prev) => ({
       ...prev,
       surplusLots: nextLots,
-      surplusBids: prev.surplusBids.filter((b) => b.id !== bidId),
+      surplusBids: prev.surplusBids.filter((b) => !targetIds.has(b.id)),
       auditLogs: [logEntry, ...prev.auditLogs],
     }));
 
@@ -5813,7 +6179,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         }
       });
-      batch.delete(doc(db, bidsPath, bidId));
+      matchingBids.forEach((b) => {
+        batch.delete(doc(db, bidsPath, b.id));
+      });
       if (workspaceOwnerId) {
         batch.set(doc(db, logPath, logEntry.id), {
           ...buildAuditLogDocPayload(logEntry, workspaceOwnerId),
@@ -5823,7 +6191,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, lotsPath));
     }
 
-    showToast(`ปิดการขายให้ ${bid.customer} (${roundedCash.toLocaleString()} บ.) แล้ว!`);
+    showToast(`ปิดการขายให้ ${customerLabel} (${roundedCash.toLocaleString()} บ.) แล้ว!`);
     return true;
   };
 
@@ -6559,6 +6927,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateSurplusProductPrice,
     importSaleDaySurplus,
     addSurplusBid,
+    updateSurplusBid,
+    mergeDuplicateCustomerBids,
     removeSurplusBid,
     toggleSurplusBidBundle,
     executeRecommendedPlan,
