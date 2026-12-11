@@ -37,6 +37,7 @@ export interface ReservationItem {
   product: string;
   kg: number;
   price: number;
+  useAnnouncedPrice?: boolean;
   status: ReservationStatus;
   paid?: boolean;
   paidAt?: string;
@@ -166,6 +167,7 @@ export interface PendingOrderItem {
   product: string;
   kg: number;
   price: number;
+  useAnnouncedPrice?: boolean;
 }
 
 export interface PendingOrder {

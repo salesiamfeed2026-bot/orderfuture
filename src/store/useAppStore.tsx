@@ -1343,13 +1343,14 @@ interface AppContextValue {
     shiftId: string;
     shiftLabel: string;
     shiftCode: ShiftCode;
-    items: { product: string; kg: number; price: number }[];
+    items: { product: string; kg: number; price: number; useAnnouncedPrice?: boolean }[];
     paid?: boolean;
   }) => void;
   addMultiShiftReservation: (params: {
     customer: string;
     product: string;
     price: number;
+    useAnnouncedPrice?: boolean;
     paid?: boolean;
     legs: { shiftId: string; kg: number }[];
     note?: string;
@@ -1369,6 +1370,7 @@ interface AppContextValue {
       product?: string;
       shiftId?: string;
       paid?: boolean;
+      useAnnouncedPrice?: boolean;
     }
   ) => boolean;
   toggleReservationPaid: (id: string) => void;
@@ -1381,6 +1383,7 @@ interface AppContextValue {
     customer: string;
     product: string;
     price: number;
+    useAnnouncedPrice?: boolean;
     allocations: Record<string, number>;
     batchLabel: string;
   }) => void;
@@ -1497,11 +1500,14 @@ function buildReservationDocPayload(
     shiftCode: item.shiftCode === 'B' ? 'B' : 'A',
     product: String(item.product || 'อก').slice(0, 80),
     kg: Math.max(0, Math.min(1000000, Number(item.kg) || 0)),
-    price: Math.max(0, Math.min(10000, Number(item.price) || 0)),
+    price: item.useAnnouncedPrice ? 0 : Math.max(0, Math.min(10000, Number(item.price) || 0)),
     status: item.status || 'จอง',
     paid: !!item.paid,
     createdAtLabel: String(item.createdAt || formatNowTime()).slice(0, 40),
   };
+  if (typeof item.useAnnouncedPrice === 'boolean') {
+    payload.useAnnouncedPrice = item.useAnnouncedPrice;
+  }
   if (item.shiftId) payload.shiftId = String(item.shiftId).slice(0, 16);
   if (item.paidAt) payload.paidAt = String(item.paidAt).slice(0, 40);
   if (item.changedNote) payload.changedNote = String(item.changedNote).slice(0, 240);
@@ -1545,8 +1551,11 @@ function buildPendingOrderDocPayload(
     const obj: Record<string, unknown> = {
       product: String(it.product || 'อก').slice(0, 80),
       kg: Math.max(0, Math.min(1000000, Number(it.kg) || 0)),
-      price: Math.max(0, Math.min(10000, Number(it.price) || 0)),
+      price: it.useAnnouncedPrice ? 0 : Math.max(0, Math.min(10000, Number(it.price) || 0)),
     };
+    if (typeof it.useAnnouncedPrice === 'boolean') {
+      obj.useAnnouncedPrice = it.useAnnouncedPrice;
+    }
     if (typeof it.dayIndex === 'number' && !Number.isNaN(it.dayIndex)) {
       obj.dayIndex = ((Math.round(it.dayIndex) % 7) + 7) % 7;
     }
@@ -2519,7 +2528,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     shiftCode: (data.shiftCode === 'B' ? 'B' : 'A') as ShiftCode,
                     product: String(data.product || ''),
                     kg: Number(data.kg) || 0,
-                    price: Number(data.price) || 0,
+                    price: data.useAnnouncedPrice === true ? 0 : Number(data.price) || 0,
+                    ...(typeof data.useAnnouncedPrice === 'boolean'
+                      ? { useAnnouncedPrice: data.useAnnouncedPrice }
+                      : {}),
                     status: (data.status || 'จอง') as ReservationStatus,
                     paid: !!data.paid,
                     paidAt: data.paidAt ? String(data.paidAt) : undefined,
@@ -2584,7 +2596,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                           : undefined,
                       product: String(it.product || ''),
                       kg: Number(it.kg) || 0,
-                      price: Number(it.price) || 0,
+                      price: it.useAnnouncedPrice === true ? 0 : Number(it.price) || 0,
+                      ...(typeof it.useAnnouncedPrice === 'boolean'
+                        ? { useAnnouncedPrice: it.useAnnouncedPrice }
+                        : {}),
                     })),
                     note: data.note ? String(data.note) : undefined,
                     status: (data.status === 'scheduled' || data.status === 'cancelled'
@@ -3623,7 +3638,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const dayMatchingRes = activeCalendarDayRes.filter(
           (r) => normalizeProductBaseName(r.product) === baseProd
         );
-        const reservedBaht = Math.round(dayMatchingRes.reduce((s, r) => s + r.kg * r.price, 0));
+        const reservedBaht = Math.round(
+          dayMatchingRes.reduce((s, r) => s + (r.useAnnouncedPrice ? 0 : r.kg * r.price), 0)
+        );
         const combinedCumSigned = cumRemainingA + cumRemainingB;
 
         return {
@@ -3657,10 +3674,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const tonightBShiftStock = buildShiftStockSummary(currBShift, isCurrBClosed, tonightBRows);
 
       const totalReservedBaht = Math.round(
-        activeCalendarDayRes.reduce((s, r) => s + r.kg * r.price, 0)
+        activeCalendarDayRes.reduce((s, r) => s + (r.useAnnouncedPrice ? 0 : r.kg * r.price), 0)
       );
       const paidReservedBaht = Math.round(
-        activeCalendarDayRes.filter((r) => !!r.paid).reduce((s, r) => s + r.kg * r.price, 0)
+        activeCalendarDayRes
+          .filter((r) => !!r.paid)
+          .reduce((s, r) => s + (r.useAnnouncedPrice ? 0 : r.kg * r.price), 0)
       );
       const unpaidReservedBaht = Math.max(0, totalReservedBaht - paidReservedBaht);
 
@@ -3858,8 +3877,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addReservation = (item: Omit<ReservationItem, 'id' | 'createdAt' | 'status'>) => {
     const nowTime = formatNowTime();
     const activeWeek = stateRef.current.weekStartDate;
+    const isAnnounced = !!item.useAnnouncedPrice;
+    const cleanPrice = isAnnounced ? 0 : Math.max(0, Math.round(item.price || 0));
     const newItem: ReservationItem = {
       ...item,
+      price: cleanPrice,
+      ...(isAnnounced ? { useAnnouncedPrice: true } : { useAnnouncedPrice: false }),
       id: makeDocId('res'),
       status: 'จอง',
       paid: !!item.paid,
@@ -3867,10 +3890,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdAt: nowTime,
       weekStartDate: item.weekStartDate || activeWeek,
     };
+    const priceDesc = isAnnounced ? 'ราคาตามประกาศ' : `@${cleanPrice} บ.`;
     const logEntry = {
       id: makeDocId('log'),
       time: nowTime,
-      message: `${item.customer} จอง ${item.product} ${item.kg} กก. (${item.shiftLabel} @${item.price} บ.)`,
+      message: `${item.customer} จอง ${item.product} ${item.kg} กก. (${item.shiftLabel} ${priceDesc})`,
     };
     applyReservationsMutation(
       (prevAll) => [newItem, ...prevAll],
@@ -3906,7 +3930,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     shiftId: string;
     shiftLabel: string;
     shiftCode: ShiftCode;
-    items: { product: string; kg: number; price: number }[];
+    items: { product: string; kg: number; price: number; useAnnouncedPrice?: boolean }[];
     paid?: boolean;
   }) => {
     const cleanItems = items.filter((it) => it.kg > 0);
@@ -3921,7 +3945,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       shiftCode,
       product: it.product,
       kg: Math.round(it.kg),
-      price: Math.round(it.price),
+      price: it.useAnnouncedPrice ? 0 : Math.max(0, Math.round(it.price || 0)),
+      useAnnouncedPrice: !!it.useAnnouncedPrice,
       status: 'จอง',
       paid,
       paidAt: paid ? nowTime : undefined,
@@ -3964,6 +3989,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customer,
     product,
     price,
+    useAnnouncedPrice = false,
     paid = false,
     legs,
     note,
@@ -3971,6 +3997,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customer: string;
     product: string;
     price: number;
+    useAnnouncedPrice?: boolean;
     paid?: boolean;
     legs: { shiftId: string; kg: number }[];
     note?: string;
@@ -3986,7 +4013,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nowTime = formatNowTime();
     const activeWeek = stateRef.current.weekStartDate;
     const cleanCustomer = customer.trim() || 'ลูกค้าใหม่';
-    const cleanPrice = Math.max(0, Math.round(price || 0));
+    const cleanPrice = useAnnouncedPrice ? 0 : Math.max(0, Math.round(price || 0));
 
     const newItems: ReservationItem[] = cleanLegs.map((leg) => {
       const shiftDef = SHIFTS_14.find((s) => s.id === leg.shiftId) || SHIFTS_14[0];
@@ -3999,6 +4026,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         product,
         kg: leg.kg,
         price: cleanPrice,
+        useAnnouncedPrice: !!useAnnouncedPrice,
         status: 'จอง',
         paid,
         paidAt: paid ? nowTime : undefined,
@@ -4118,6 +4146,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         product: target.product,
         kg: leg.kg,
         price: target.price,
+        ...(typeof target.useAnnouncedPrice === 'boolean'
+          ? { useAnnouncedPrice: target.useAnnouncedPrice }
+          : {}),
         status: 'จอง',
         paid: target.paid,
         paidAt: target.paidAt,
@@ -4268,12 +4299,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       product?: string;
       shiftId?: string;
       paid?: boolean;
+      useAnnouncedPrice?: boolean;
     }
   ): boolean => {
     const cleanKg = Math.max(1, Math.round(kg || 0));
-    const cleanPrice = Math.max(0, Math.round(price || 0));
     const target = state.reservations.find((r) => r.id === id);
     if (!target) return false;
+    const nextUseAnnounced =
+      opts?.useAnnouncedPrice !== undefined ? opts.useAnnouncedPrice : !!target.useAnnouncedPrice;
+    const cleanPrice = nextUseAnnounced ? 0 : Math.max(0, Math.round(price || 0));
 
     const cleanCustomer =
       opts?.customer !== undefined && opts.customer.trim()
@@ -4302,9 +4336,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       targetShiftDef.id !== (target.shiftId || '') ||
       targetShiftDef.shift !== target.shiftCode;
 
+    const useAnnouncedChanged = nextUseAnnounced !== !!target.useAnnouncedPrice;
+
     const scalarChanged =
       cleanKg !== target.kg ||
       cleanPrice !== target.price ||
+      useAnnouncedChanged ||
       nextStatus !== target.status;
 
     const paidChanged = nextPaid !== !!target.paid;
@@ -4321,10 +4358,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       targetShiftDef.shortLabel,
       state.weekStartDate
     );
+    const oldPriceLabel = target.useAnnouncedPrice ? 'ราคาตามประกาศ' : `@${target.price} บ.`;
+    const newPriceLabel = nextUseAnnounced ? 'ราคาตามประกาศ' : `@${cleanPrice} บ.`;
 
     const note = structuralChanged
-      ? `แก้ไขรายการ: ${cleanCustomer} • ${cleanProduct} (${oldPickupLabel} ${target.kg} กก. → ${newPickupLabel} ${cleanKg} กก. @${cleanPrice} บ.)`
-      : `แก้ไข${cleanProduct} จาก ${target.kg} กก. (@${target.price} บ.) → ${cleanKg} กก. (@${cleanPrice} บ.)`;
+      ? `แก้ไขรายการ: ${cleanCustomer} • ${cleanProduct} (${oldPickupLabel} ${target.kg} กก. → ${newPickupLabel} ${cleanKg} กก. ${newPriceLabel})`
+      : `แก้ไข${cleanProduct} จาก ${target.kg} กก. (${oldPriceLabel}) → ${cleanKg} กก. (${newPriceLabel})`;
 
     const logEntry = {
       id: makeDocId('log'),
@@ -4344,6 +4383,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         shiftLabel: targetShiftDef.shortLabel,
         kg: cleanKg,
         price: cleanPrice,
+        useAnnouncedPrice: nextUseAnnounced,
         paid: nextPaid,
         paidAt: nextPaidAt,
         status: nextStatus,
@@ -4395,6 +4435,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ...r,
                 kg: cleanKg,
                 price: cleanPrice,
+                useAnnouncedPrice: nextUseAnnounced,
                 paid: nextPaid,
                 paidAt: nextPaidAt,
                 changedNote: scalarChanged ? note : r.changedNote,
@@ -4421,6 +4462,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void updateDoc(doc(db, docPath), {
           kg: cleanKg,
           price: cleanPrice,
+          useAnnouncedPrice: nextUseAnnounced,
           changedNote: note.slice(0, 240),
           status: nextStatus,
           updatedAt: serverTimestamp(),
@@ -4577,18 +4619,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customer,
     product,
     price,
+    useAnnouncedPrice = false,
     allocations,
     batchLabel,
   }: {
     customer: string;
     product: string;
     price: number;
+    useAnnouncedPrice?: boolean;
     allocations: Record<string, number>;
     batchLabel: string;
   }) => {
     const batchId = makeDocId('batch');
     const createdAt = formatNowTime();
     const activeWeek = stateRef.current.weekStartDate;
+    const cleanPrice = useAnnouncedPrice ? 0 : Math.max(0, Math.round(price || 0));
     const newItems: ReservationItem[] = [];
     let grandKg = 0;
 
@@ -4604,7 +4649,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           shiftCode: shiftDef.shift,
           product,
           kg,
-          price,
+          price: cleanPrice,
+          useAnnouncedPrice: !!useAnnouncedPrice,
           status: 'จอง',
           paid: false,
           createdAt,
@@ -4617,10 +4663,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (newItems.length === 0) return;
 
+    const priceDesc = useAnnouncedPrice ? 'ราคาตามประกาศ' : `@${cleanPrice} บ.`;
     const logEntry = {
       id: makeDocId('log'),
       time: createdAt,
-      message: `${customer} สั่งเหมาสัปดาห์ ${product} ${grandKg.toLocaleString()} กก. (กระจายลง ${newItems.length} กะ @${price} บ.)`,
+      message: `${customer} สั่งเหมาสัปดาห์ ${product} ${grandKg.toLocaleString()} กก. (กระจายลง ${newItems.length} กะ ${priceDesc})`,
     };
 
     applyReservationsMutation(
@@ -4652,10 +4699,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setReservationStatus = (id: string, status: ReservationStatus) => {
     const target = state.reservations.find((r) => r.id === id);
     if (!target || target.status === status) return;
+    const priceDesc = target.useAnnouncedPrice ? 'ราคาตามประกาศ' : `@${target.price} บ.`;
     const logMsg =
       status === 'ยกเลิก'
         ? `ยกเลิกจอง ${target.customer} คืนยอด ${target.product} ${target.kg} กก.`
-        : `${target.customer} คอนเฟิร์ม ${target.product} ${target.kg} กก. (@${target.price} บ.)`;
+        : `${target.customer} คอนเฟิร์ม ${target.product} ${target.kg} กก. (${priceDesc})`;
     const logEntry = { id: makeDocId('log'), time: formatNowTime(), message: logMsg };
 
     applyReservationsMutation(
@@ -4730,7 +4778,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .map((it) => ({
         product: it.product,
         kg: Math.max(0, Math.round(Number(it.kg) || 0)),
-        price: Math.max(0, Number(it.price) || state.announcedPrices[it.product] || 60),
+        price: it.useAnnouncedPrice ? 0 : Math.max(0, Number(it.price) || 0),
+        useAnnouncedPrice: !!it.useAnnouncedPrice,
         ...(typeof it.dayIndex === 'number'
           ? { dayIndex: ((Math.round(it.dayIndex) % 7) + 7) % 7 }
           : {}),
@@ -4946,7 +4995,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           shiftCode: shiftDef.shift,
           product: it.product,
           kg: it.kg,
-          price: it.price,
+          price: it.useAnnouncedPrice ? 0 : it.price,
+          useAnnouncedPrice: !!it.useAnnouncedPrice,
           status: 'จอง',
           paid: target.paidDeposit,
           ...(target.paidDeposit ? { paidAt: nowTime } : {}),
@@ -4974,7 +5024,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               shiftCode: shiftDef.shift,
               product: it.product,
               kg,
-              price: it.price,
+              price: it.useAnnouncedPrice ? 0 : it.price,
+              useAnnouncedPrice: !!it.useAnnouncedPrice,
               status: 'จอง',
               paid: target.paidDeposit,
               ...(target.paidDeposit ? { paidAt: nowTime } : {}),
@@ -6557,7 +6608,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const scored = pendingList.map((order) => {
       const totalKg = order.items.reduce((s, it) => s + (Number(it.kg) || 0), 0);
       const totalBaht = Math.round(
-        order.items.reduce((s, it) => s + (Number(it.kg) || 0) * (Number(it.price) || 0), 0)
+        order.items.reduce(
+          (s, it) => s + (it.useAnnouncedPrice ? 0 : (Number(it.kg) || 0) * (Number(it.price) || 0)),
+          0
+        )
       );
 
       let score = 0;

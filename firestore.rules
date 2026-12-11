@@ -266,6 +266,7 @@ service cloud.firestore {
         'product',
         'kg',
         'price',
+        'useAnnouncedPrice',
         'status',
         'paid',
         'paidAt',
@@ -285,6 +286,7 @@ service cloud.firestore {
       data.product is string && data.product.size() >= 1 && data.product.size() <= 80 &&
       data.kg is number && data.kg >= 0 && data.kg <= 1000000 &&
       data.price is number && data.price >= 0 && data.price <= 10000 &&
+      (!('useAnnouncedPrice' in data) || data.useAnnouncedPrice is bool) &&
       data.status in ['จอง', 'คอนเฟิร์ม', 'ยกเลิก'] &&
       data.paid is bool &&
       (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 40)) &&
@@ -770,7 +772,7 @@ service cloud.firestore {
               existing().status != 'ยกเลิก' && (
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['paid', 'paidAt', 'updatedAt']) ||
-                incoming().diff(existing()).affectedKeys().hasOnly(['kg', 'price', 'changedNote', 'status', 'updatedAt'])
+                incoming().diff(existing()).affectedKeys().hasOnly(['kg', 'price', 'useAnnouncedPrice', 'changedNote', 'status', 'updatedAt'])
               )
             )
           );

@@ -10,6 +10,7 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import type { ReservationItem, ShiftCode } from '../types';
+import { isItemAnnouncedPrice } from '../utils/customerExcelSummary';
 import { getWeekdayColor } from '../utils/weekdayColors';
 
 interface ReservationEditModalProps {
@@ -44,10 +45,12 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
   const [shiftCode, setShiftCode] = useState<ShiftCode>('A');
   const [kgInput, setKgInput] = useState('');
   const [priceInput, setPriceInput] = useState('');
+  const [useAnnouncedPrice, setUseAnnouncedPrice] = useState(false);
   const [paid, setPaid] = useState(false);
 
   useEffect(() => {
     if (!reservation) return;
+    const isAnnounced = isItemAnnouncedPrice(reservation);
     setCustomer(reservation.customer);
     setProduct(
       state.products.includes(reservation.product)
@@ -57,7 +60,8 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
     setDayIndex(initialShift.dayIndex);
     setShiftCode(initialShift.shift);
     setKgInput(String(reservation.kg));
-    setPriceInput(String(reservation.price));
+    setUseAnnouncedPrice(isAnnounced);
+    setPriceInput(isAnnounced ? '' : String(reservation.price));
     setPaid(!!reservation.paid);
   }, [reservation, initialShift, state.products]);
 
@@ -106,7 +110,7 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
     60;
 
   const cleanKg = Math.max(0, Math.round(Number(kgInput) || 0));
-  const cleanPrice = Math.max(0, Math.round(Number(priceInput) || 0));
+  const cleanPrice = useAnnouncedPrice ? 0 : Math.max(0, Math.round(Number(priceInput) || 0));
   const lineTotal = cleanKg * cleanPrice;
   const projectedRemaining = activeSlotInfo.availableKg - cleanKg;
 
@@ -120,11 +124,16 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
       showToast('รอบที่เลือกปิดวันหยุดอยู่ กรุณาเลือกรอบที่เปิดขาย');
       return;
     }
+    if (!useAnnouncedPrice && cleanPrice <= 0) {
+      showToast('กรุณาระบุราคา (บ./กก.) หรือเลือกใช้ราคาตามประกาศ');
+      return;
+    }
     const ok = updateReservationDetails(reservation.id, cleanKg, cleanPrice, {
       customer: customer.trim() || reservation.customer,
       product,
       shiftId: targetShiftId,
       paid,
+      useAnnouncedPrice,
     });
     if (ok) {
       onClose();
@@ -326,18 +335,33 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setPriceInput(String(announcedPrice))}
-                  className="font-label text-[11px] text-brand-red dark:text-dark-primary underline"
+                  onClick={() => {
+                    if (useAnnouncedPrice) {
+                      setUseAnnouncedPrice(false);
+                      setPriceInput(String(announcedPrice || 60));
+                    } else {
+                      setUseAnnouncedPrice(true);
+                      setPriceInput('');
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded-sm font-label text-[11px] transition-colors ${
+                    useAnnouncedPrice
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary'
+                  }`}
                 >
-                  ราคาประกาศ ({announcedPrice})
+                  {useAnnouncedPrice ? '✓ ราคาตามประกาศ' : 'ใช้ราคาตามประกาศ'}
                 </button>
               </div>
               <input
                 type="number"
                 min={0}
-                required
-                value={priceInput}
-                onChange={(e) => setPriceInput(e.target.value)}
+                value={useAnnouncedPrice ? '' : priceInput}
+                onChange={(e) => {
+                  setUseAnnouncedPrice(false);
+                  setPriceInput(e.target.value);
+                }}
+                placeholder="ราคาตามประกาศ (พิมพ์ใส่ราคา)"
                 className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md text-right tabular-nums"
               />
             </div>
@@ -346,10 +370,21 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
           {/* Total + Projected Balance Strip */}
           <div className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[12px] tabular-nums">
             <span>
-              ยอดเงินใหม่:{' '}
-              <strong className="text-brand-red dark:text-dark-primary">
-                {lineTotal.toLocaleString()} บาท
-              </strong>
+              {useAnnouncedPrice ? (
+                <>
+                  ราคา:{' '}
+                  <strong className="text-emerald-700 dark:text-emerald-400">
+                    ราคาตามประกาศ (ขึ้นตามวันรับ)
+                  </strong>
+                </>
+              ) : (
+                <>
+                  ยอดเงินใหม่:{' '}
+                  <strong className="text-brand-red dark:text-dark-primary">
+                    {lineTotal.toLocaleString()} บาท
+                  </strong>
+                </>
+              )}
             </span>
             <span
               className={

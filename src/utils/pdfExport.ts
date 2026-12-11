@@ -1,5 +1,6 @@
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
+import type { CustomerExcelSummaryData } from './customerExcelSummary';
 import { getWeekdayColor } from './weekdayColors';
 
 function sanitizeFileName(name: string): string {
@@ -195,26 +196,6 @@ async function exportBlocksToPdf(
   pdf.save(finalName);
 }
 
-export interface CustomerSummaryPdfProductRow {
-  product: string;
-  totalKg: number;
-  totalBaht: number;
-  prices: number[];
-}
-
-export interface CustomerSummaryPdfDailyRow {
-  saleDayIndex?: number;
-  pickupDateLabel: string;
-  pickupWindowLabel: string;
-  product: string;
-  kg: number;
-  price: number;
-  total: number;
-  status: string;
-  paid: boolean;
-  originNote?: string;
-}
-
 function escapeHtml(text: string): string {
   return String(text || '')
     .replace(/&/g, '&amp;')
@@ -250,174 +231,192 @@ function createBlockEl(html: string, widthPx: number): HTMLElement {
 }
 
 /**
- * Build a crisp, page-break-safe light-theme A4 summary sheet for a customer and download as .pdf.
+ * Build a crisp Excel-style A4 summary sheet for a customer grouped by pickup shift.
  */
 export async function exportCustomerSummaryPdf(params: {
-  customerName: string;
-  weekRangeLabel: string;
-  weeklyProducts: CustomerSummaryPdfProductRow[];
-  dailyRows: CustomerSummaryPdfDailyRow[];
-  totalKg: number;
-  grandTotal: number;
+  excelSummary: CustomerExcelSummaryData;
   hasShiftBUnpaid: boolean;
   allPaid: boolean;
   confirmedLabel: string;
 }): Promise<void> {
-  const {
-    customerName,
-    weekRangeLabel,
-    weeklyProducts,
-    dailyRows,
-    totalKg,
-    grandTotal,
-    hasShiftBUnpaid,
-    allPaid,
-    confirmedLabel,
-  } = params;
+  const { excelSummary, hasShiftBUnpaid, allPaid, confirmedLabel } = params;
+  const { customerName, weekRangeLabel, shiftTables, totalKg, totalFixedBaht, hasAnnouncedPrice, hasFixedPrice } =
+    excelSummary;
 
   const widthPx = 794;
   const host = createOffscreenHost(widthPx);
   const blocks: HTMLElement[] = [];
 
-  const productRowsHtml =
-    weeklyProducts.length > 0
-      ? weeklyProducts
-          .map((p, idx) => {
-            const priceLabel =
-              p.prices.length === 1
-                ? `${p.prices[0]} บ./กก.`
-                : `${Math.min(...p.prices)}–${Math.max(...p.prices)} บ./กก.`;
-            return `
-              <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
-                <td style="border:1px solid #cbd5e1;padding:8px 12px;font-weight:700;color:#0f172a;">${escapeHtml(p.product)}</td>
-                <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:center;color:#475569;">${escapeHtml(priceLabel)}</td>
-                <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:right;font-weight:600;color:#0f172a;">${p.totalKg.toLocaleString()} กก.</td>
-                <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:right;font-weight:700;color:#b91c1c;">${p.totalBaht.toLocaleString()} บ.</td>
-              </tr>
-            `;
-          })
-          .join('')
-      : `<tr><td colspan="4" style="border:1px solid #cbd5e1;padding:12px;text-align:center;color:#64748b;">ยังไม่มีรายการจอง</td></tr>`;
+  // Block 1: Clean Customer Masthead
+  const totalSummaryText = hasAnnouncedPrice
+    ? hasFixedPrice
+      ? `${totalKg.toLocaleString()} กก. · ${totalFixedBaht.toLocaleString()} บ. + ส่วนราคาตามประกาศ`
+      : `${totalKg.toLocaleString()} กก. · ตามราคาประกาศ`
+    : `${totalKg.toLocaleString()} กก. · ${totalFixedBaht.toLocaleString()} บาท`;
 
-  // Block 1: Clean Executive Header + Product Summary Table
-  const headerAndOverviewBlock = createBlockEl(
+  const headerBlock = createBlockEl(
     `
-    <div style="border-top:4px solid #C91E24;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;border-radius:6px;padding:18px 20px;background:#ffffff;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:14px;border-bottom:1px solid #e2e8f0;">
+    <div style="border-top:4px solid #C91E24;border-left:1px solid #cbd5e1;border-right:1px solid #cbd5e1;border-bottom:1px solid #cbd5e1;border-radius:6px;padding:16px 20px;background:#ffffff;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;">
         <div>
-          <div style="font-size:11.5px;color:#64748b;font-weight:600;">SIAM FEED &amp; FOOD · ใบสรุปคำสั่งซื้อไก่สดล่วงหน้า</div>
-          <div style="font-size:22px;font-weight:700;color:#0f172a;margin-top:3px;">ลูกค้า: ${escapeHtml(customerName)}</div>
+          <div style="font-size:11.5px;color:#64748b;font-weight:600;">SIAM FEED &amp; FOOD · ตารางสรุปยอดรับสินค้าลูกค้า</div>
+          <div style="font-size:23px;font-weight:700;color:#0f172a;margin-top:3px;">ลูกค้า: ${escapeHtml(customerName)}</div>
         </div>
         <div style="text-align:right;">
-          <div style="font-size:11.5px;color:#64748b;">รอบสัปดาห์ขาย</div>
-          <div style="font-size:15px;font-weight:700;color:#0f172a;margin-top:2px;">${escapeHtml(weekRangeLabel)}</div>
-          <div style="font-size:11.5px;color:#0f172a;margin-top:2px;">สถานะ: <strong>${escapeHtml(confirmedLabel)}</strong></div>
+          <div style="font-size:15px;font-weight:700;color:#0f172a;">รอบ ${escapeHtml(weekRangeLabel)}</div>
+          <div style="font-size:12px;color:#334155;margin-top:3px;">สถานะ: <strong>${escapeHtml(confirmedLabel)}</strong></div>
+          <div style="font-size:13px;font-weight:700;color:#b91c1c;margin-top:3px;">รวมทั้งสัปดาห์ ${escapeHtml(totalSummaryText)}</div>
         </div>
-      </div>
-
-      <div style="margin-top:14px;">
-        <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">
-          1. สรุปยอดรวมทั้งสัปดาห์ (แยกตามสินค้า)
-        </div>
-        <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-          <thead>
-            <tr style="background:#1e293b;color:#ffffff;">
-              <th style="border:1px solid #334155;padding:8px 12px;text-align:left;">สินค้า / ชิ้นส่วน</th>
-              <th style="border:1px solid #334155;padding:8px 12px;text-align:center;">ราคา (บ./กก.)</th>
-              <th style="border:1px solid #334155;padding:8px 12px;text-align:right;">น้ำหนักรวม</th>
-              <th style="border:1px solid #334155;padding:8px 12px;text-align:right;">ยอดเงินรวม</th>
-            </tr>
-          </thead>
-          <tbody>${productRowsHtml}</tbody>
-        </table>
       </div>
     </div>
     `,
     widthPx
   );
-  blocks.push(headerAndOverviewBlock);
+  blocks.push(headerBlock);
 
-  // Block 2+: Daily Schedule Tables in clean chunks of 14 rows (never slicing mid-row)
-  const chunkSize = 14;
-  const rowChunks: CustomerSummaryPdfDailyRow[][] =
-    dailyRows.length > 0
-      ? Array.from({ length: Math.ceil(dailyRows.length / chunkSize) }, (_, i) =>
-          dailyRows.slice(i * chunkSize, (i + 1) * chunkSize)
-        )
-      : [[]];
-
-  rowChunks.forEach((chunk, chunkIdx) => {
-    const startIndex = chunkIdx * chunkSize;
-    const chunkRowsHtml =
-      chunk.length > 0
-        ? chunk
-            .map((r, idx) => {
-              const rowNum = startIndex + idx + 1;
-              const wc =
-                typeof r.saleDayIndex === 'number' ? getWeekdayColor(r.saleDayIndex) : null;
-              const dateStyle = wc
-                ? `border:1px solid #cbd5e1;padding:7px 9px;font-weight:700;background:${wc.pdfBgHex};color:${wc.pdfTextHex};white-space:nowrap;`
-                : `border:1px solid #cbd5e1;padding:7px 9px;font-weight:600;white-space:nowrap;`;
-              const originHtml = r.originNote
-                ? `<div style="font-size:10px;color:#047857;margin-top:2px;font-weight:500;">${escapeHtml(r.originNote)}</div>`
-                : '';
-              return `
-                <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
-                  <td style="border:1px solid #cbd5e1;padding:7px 8px;text-align:center;color:#64748b;">${rowNum}</td>
-                  <td style="${dateStyle}">${escapeHtml(r.pickupDateLabel)}</td>
-                  <td style="border:1px solid #cbd5e1;padding:7px 9px;white-space:nowrap;">${escapeHtml(r.pickupWindowLabel)}</td>
-                  <td style="border:1px solid #cbd5e1;padding:7px 9px;font-weight:600;">${escapeHtml(r.product)}${originHtml}</td>
-                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:right;font-weight:600;">${r.kg.toLocaleString()}</td>
-                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:right;">${r.price}</td>
-                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:right;font-weight:700;">${r.total.toLocaleString()}</td>
-                  <td style="border:1px solid #cbd5e1;padding:7px 9px;text-align:center;font-size:11px;white-space:nowrap;">${escapeHtml(r.status)} · ${r.paid ? 'ชำระแล้ว' : 'รอชำระ'}</td>
-                </tr>
-              `;
-            })
-            .join('')
-        : `<tr><td colspan="8" style="border:1px solid #cbd5e1;padding:12px;text-align:center;color:#64748b;">ยังไม่มีกำหนดการรับสินค้า</td></tr>`;
-
-    const titleText =
-      chunkIdx === 0
-        ? `2. ตารางวันและเวลารับสินค้า (${dailyRows.length} รายการ)`
-        : `2. ตารางวันและเวลารับสินค้า (ต่อ · รายการที่ ${startIndex + 1}–${startIndex + chunk.length})`;
-
-    const tableBlock = createBlockEl(
-      `
-      <div>
-        <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">
-          ${titleText}
-        </div>
-        <table style="width:100%;border-collapse:collapse;font-size:12px;">
-          <thead>
-            <tr style="background:#1e293b;color:#ffffff;">
-              <th style="border:1px solid #334155;padding:7px 8px;text-align:center;width:32px;">#</th>
-              <th style="border:1px solid #334155;padding:7px 9px;text-align:left;">วันที่รับ</th>
-              <th style="border:1px solid #334155;padding:7px 9px;text-align:left;">ช่วงเวลารับของ</th>
-              <th style="border:1px solid #334155;padding:7px 9px;text-align:left;">สินค้า</th>
-              <th style="border:1px solid #334155;padding:7px 9px;text-align:right;">กก.</th>
-              <th style="border:1px solid #334155;padding:7px 9px;text-align:right;">ราคา</th>
-              <th style="border:1px solid #334155;padding:7px 9px;text-align:right;">รวม (บ.)</th>
-              <th style="border:1px solid #334155;padding:7px 9px;text-align:center;">สถานะ</th>
-            </tr>
-          </thead>
-          <tbody>${chunkRowsHtml}</tbody>
-        </table>
-      </div>
-      `,
-      widthPx
+  // Block 2+: One clean Excel-style table per active shift (A / B)
+  if (shiftTables.length === 0) {
+    blocks.push(
+      createBlockEl(
+        `<div style="border:1px solid #cbd5e1;border-radius:6px;padding:24px;text-align:center;color:#64748b;font-size:13px;">ยังไม่มีรายการจองสินค้าในสัปดาห์นี้</div>`,
+        widthPx
+      )
     );
-    blocks.push(tableBlock);
-  });
+  } else {
+    shiftTables.forEach((table) => {
+      const isShiftA = table.shiftCode === 'A';
+      const shiftBannerBg = isShiftA ? '#FEF08A' : '#E9D5FF';
+      const shiftBannerText = isShiftA ? '#713F12' : '#4C1D95';
+      const shiftBannerLabel = isShiftA ? 'กะ A (เช้า 06:00–15:40)' : 'กะ B (ค่ำ 20:00–04:00)';
+      const colSpanCount = table.productColumns.length;
+      const singleProductName = colSpanCount === 1 ? table.productColumns[0].product : '';
 
-  // Final Block: Grand Total & Payment Notice
+      const priceHeadersHtml = table.productColumns
+        .map(
+          (col) => `
+          <th style="border:1px solid #334155;padding:7px 10px;text-align:center;background:#ffffff;color:#0f172a;font-size:12.5px;font-weight:700;line-height:1.3;">
+            ${escapeHtml(col.priceText)}
+          </th>`
+        )
+        .join('');
+
+      const customerProductHeadersHtml = table.productColumns
+        .map((col) => {
+          const label =
+            colSpanCount === 1
+              ? customerName
+              : `${customerName} (${col.product})`;
+          return `
+            <th style="border:1px solid #334155;padding:7px 10px;text-align:center;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:700;">
+              ${escapeHtml(label)}
+            </th>`;
+        })
+        .join('');
+
+      const dayRowsHtml = table.days
+        .map((d, rowIdx) => {
+          const wc = getWeekdayColor(d.dayIndex);
+          const productCellLeft =
+            rowIdx === 0
+              ? singleProductName
+                ? escapeHtml(singleProductName)
+                : escapeHtml(table.productColumns.map((c) => c.product).join(', '))
+              : '';
+
+          const qtyCellsHtml = table.productColumns
+            .map((col) => {
+              const cell = d.cellsByProduct[col.product];
+              const valText = cell && cell.kg > 0 ? cell.kg.toLocaleString() : '';
+              return `
+                <td style="border:1px solid #64748b;padding:7px 10px;text-align:right;background:${wc.pdfSoftBgHex};color:${wc.pdfSoftTextHex};font-weight:700;font-size:13px;">
+                  ${valText}
+                </td>`;
+            })
+            .join('');
+
+          return `
+            <tr>
+              <td style="border:1px solid #64748b;padding:7px 10px;text-align:center;background:#ffffff;color:#0f172a;font-size:12.5px;white-space:nowrap;">
+                ${escapeHtml(d.dateNumeric)}
+              </td>
+              <td style="border:1px solid #64748b;padding:7px 10px;text-align:center;background:#ffffff;color:#0f172a;font-size:13px;font-weight:700;">
+                ${productCellLeft}
+              </td>
+              <td style="border:1px solid #64748b;padding:7px 10px;text-align:center;background:${wc.pdfBgHex};color:${wc.pdfTextHex};font-size:12.5px;font-weight:700;white-space:nowrap;">
+                ${escapeHtml(d.dayFullName)}
+              </td>
+              ${qtyCellsHtml}
+            </tr>
+          `;
+        })
+        .join('');
+
+      const totalCellsHtml = table.productColumns
+        .map(
+          (col) => `
+          <td style="border:1px solid #334155;padding:8px 10px;text-align:right;background:#f8fafc;color:#b91c1c;font-size:14px;font-weight:700;">
+            ${col.totalKg.toLocaleString()} กก.
+          </td>`
+        )
+        .join('');
+
+      const shiftTableBlock = createBlockEl(
+        `
+        <div style="border:1px solid #cbd5e1;border-radius:6px;padding:14px 16px;background:#ffffff;">
+          <table style="width:100%;border-collapse:collapse;font-size:13px;">
+            <thead>
+              <tr>
+                <th rowspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:center;background:#f8fafc;color:#0f172a;width:110px;font-weight:700;">
+                  วันที่
+                </th>
+                <th rowspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:center;background:#f8fafc;color:#0f172a;width:130px;font-weight:700;">
+                  <div>${escapeHtml(table.shiftShortTitle)}</div>
+                  <div style="font-size:10.5px;font-weight:500;color:#475569;margin-top:2px;">(${escapeHtml(table.shiftTimeRange)})</div>
+                </th>
+                <th rowspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:center;background:#f8fafc;color:#0f172a;width:96px;font-weight:700;">
+                  วัน
+                </th>
+                <th colspan="${colSpanCount}" style="border:1px solid #334155;padding:7px 10px;text-align:center;background:${shiftBannerBg};color:${shiftBannerText};font-size:13px;font-weight:700;">
+                  ${escapeHtml(shiftBannerLabel)}
+                </th>
+              </tr>
+              <tr>${priceHeadersHtml}</tr>
+              <tr>${customerProductHeadersHtml}</tr>
+            </thead>
+            <tbody>
+              ${dayRowsHtml}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:right;background:#f8fafc;color:#0f172a;font-weight:700;">
+                  รวม ${escapeHtml(table.shiftShortTitle)} (${table.totalKg.toLocaleString()} กก.)
+                </td>
+                ${totalCellsHtml}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        `,
+        widthPx
+      );
+      blocks.push(shiftTableBlock);
+    });
+  }
+
+  // Final Block: Payment Summary + Notice
   const noticeHtml = hasShiftBUnpaid
     ? `<div style="margin-top:10px;background:#fffbeb;border:1px solid #f59e0b;color:#92400e;padding:10px 14px;border-radius:6px;font-size:12.5px;font-weight:600;text-align:center;">
          รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า
        </div>`
     : `<div style="margin-top:10px;background:#f0fdf4;border:1px solid #86efac;color:#166534;padding:10px 14px;border-radius:6px;font-size:12.5px;font-weight:600;text-align:center;">
-         ${allPaid ? '✓ รับชำระเงินครบเรียบร้อยแล้ว ขอบคุณที่ใช้บริการ' : 'กรุณาตรวจสอบรายการรับสินค้าและแจ้งยืนยันยอด'}
+         ${allPaid ? '✓ รับชำระเงินครบเรียบร้อยแล้ว ขอบคุณที่ใช้บริการ' : 'กรุณาตรวจสอบตารางรับสินค้าและแจ้งยืนยันยอด'}
        </div>`;
+
+  const footerRightText = hasAnnouncedPrice
+    ? hasFixedPrice
+      ? `${totalFixedBaht.toLocaleString()} บ. + ตามราคาประกาศ`
+      : 'ราคาตามประกาศวันรับสินค้า'
+    : `${totalFixedBaht.toLocaleString()} บาท`;
 
   const footerBlock = createBlockEl(
     `
@@ -426,8 +425,8 @@ export async function exportCustomerSummaryPdf(params: {
         <div style="font-size:14px;font-weight:700;color:#0f172a;">
           ยอดรวมสุทธิทั้งสัปดาห์ (${totalKg.toLocaleString()} กก.)
         </div>
-        <div style="font-size:22px;font-weight:700;color:#C91E24;">
-          ${grandTotal.toLocaleString()} บาท
+        <div style="font-size:19px;font-weight:700;color:#C91E24;">
+          ${escapeHtml(footerRightText)}
         </div>
       </div>
       ${noticeHtml}

@@ -268,6 +268,10 @@
         "price": {
           "type": "number"
         },
+        "useAnnouncedPrice": {
+          "type": "boolean",
+          "description": "True when customer uses the floating announced price (displayed as text ราคาตามประกาศ) rather than a fixed custom price."
+        },
         "status": {
           "type": "string",
           "enum": ["จอง", "คอนเฟิร์ม", "ยกเลิก"]
@@ -634,7 +638,7 @@
         },
         "items": {
           "type": "array",
-          "description": "Bounded list of requested products/days (1..30)."
+          "description": "Bounded list of requested products/days (1..30), each with product, kg, price, optional useAnnouncedPrice, dayIndex, shiftCode."
         },
         "note": {
           "type": "string",

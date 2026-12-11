@@ -49,6 +49,13 @@ import {
   buildProductionSummaryReportData,
 } from '../utils/productionSummaryBuilder';
 import { buildShiftMoveRecommendation, type ShiftStockSlot } from '../utils/shiftAdvisor';
+import {
+  buildCustomerExcelSummary,
+  buildCustomerLineSummaryText,
+  formatItemPriceText,
+  getItemFixedBaht,
+  isItemAnnouncedPrice,
+} from '../utils/customerExcelSummary';
 import { getWeekdayColor } from '../utils/weekdayColors';
 
 export const PreorderHub: React.FC = () => {
@@ -141,15 +148,18 @@ export const PreorderHub: React.FC = () => {
   const [resProduct, setResProduct] = useState(state.products[0] || 'อก');
   const [resKg, setResKg] = useState('');
   const [resUseAnnouncedPrice, setResUseAnnouncedPrice] = useState(true);
-  const [resPrice, setResPrice] = useState(String(state.announcedPrices[state.products[0] || 'อก'] || 68));
+  const [resPrice, setResPrice] = useState('');
   const [resPaid, setResPaid] = useState(false);
-  const [draftItems, setDraftItems] = useState<{ product: string; kg: number; price: number }[]>([]);
+  const [draftItems, setDraftItems] = useState<
+    { product: string; kg: number; price: number; useAnnouncedPrice?: boolean }[]
+  >([]);
   const [resFilter, setResFilter] = useState<'all' | 'saleday' | 'กะ B' | 'กะ A' | 'unpaid-b'>('all');
   const [editingResId, setEditingResId] = useState<string | null>(null);
   const [modalEditResId, setModalEditResId] = useState<string | null>(null);
   const [movingResId, setMovingResId] = useState<string | null>(null);
   const [editKg, setEditKg] = useState('');
   const [editPrice, setEditPrice] = useState('');
+  const [editUseAnnouncedPrice, setEditUseAnnouncedPrice] = useState(false);
   const [isDownloadingDocsPdf, setIsDownloadingDocsPdf] = useState(false);
   const [isDownloadingProdPdf, setIsDownloadingProdPdf] = useState(false);
 
@@ -181,7 +191,7 @@ export const PreorderHub: React.FC = () => {
   const [poQty, setPoQty] = useState('');
   const [poLumpUnit, setPoLumpUnit] = useState<'kg' | 'ton'>('ton');
   const [poUseAnnouncedPrice, setPoUseAnnouncedPrice] = useState(true);
-  const [poPrice, setPoPrice] = useState(String(state.announcedPrices[state.products[0] || 'อก'] || 68));
+  const [poPrice, setPoPrice] = useState('');
   const [poItems, setPoItems] = useState<PendingOrderItem[]>([]);
 
   // Tab 4 state
@@ -411,15 +421,13 @@ export const PreorderHub: React.FC = () => {
     }
   };
 
-  const currentResAnnounced = state.announcedPrices[resProduct] || state.announcedPrices[normalizeProductBaseName(resProduct)] || 60;
   const effectiveResPriceValue = resUseAnnouncedPrice
-    ? currentResAnnounced
-    : Number(resPrice) || currentResAnnounced;
+    ? 0
+    : Math.max(0, Number(resPrice) || 0);
 
-  const currentPoAnnounced = state.announcedPrices[poProduct] || state.announcedPrices[normalizeProductBaseName(poProduct)] || 60;
   const effectivePoPriceValue = poUseAnnouncedPrice
-    ? currentPoAnnounced
-    : Number(poPrice) || currentPoAnnounced;
+    ? 0
+    : Math.max(0, Number(poPrice) || 0);
 
   const weeklyDeficitItems = useMemo(() => {
     const items: {
@@ -615,8 +623,15 @@ export const PreorderHub: React.FC = () => {
       showToast('กรุณาระบุน้ำหนัก (กก.) ก่อนเพิ่มลงบิล');
       return;
     }
+    if (!resUseAnnouncedPrice && effectiveResPriceValue <= 0) {
+      showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+      return;
+    }
     const price = effectiveResPriceValue;
-    setDraftItems((prev) => [...prev, { product: resProduct, kg, price }]);
+    setDraftItems((prev) => [
+      ...prev,
+      { product: resProduct, kg, price, useAnnouncedPrice: resUseAnnouncedPrice },
+    ]);
     setResKg('');
     showToast(`เพิ่ม ${resProduct} ${kg} กก. ลงบิลแล้ว`);
   };
@@ -631,9 +646,21 @@ export const PreorderHub: React.FC = () => {
     const currentPrice = effectiveResPriceValue;
 
     if (draftItems.length > 0) {
+      if (currentKg > 0 && !resUseAnnouncedPrice && currentPrice <= 0) {
+        showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+        return;
+      }
       const itemsToSave =
         currentKg > 0
-          ? [...draftItems, { product: resProduct, kg: currentKg, price: currentPrice }]
+          ? [
+              ...draftItems,
+              {
+                product: resProduct,
+                kg: currentKg,
+                price: currentPrice,
+                useAnnouncedPrice: resUseAnnouncedPrice,
+              },
+            ]
           : draftItems;
       addMultiItemReservations({
         customer,
@@ -650,6 +677,10 @@ export const PreorderHub: React.FC = () => {
       return;
     }
 
+    if (!resUseAnnouncedPrice && currentPrice <= 0) {
+      showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+      return;
+    }
     const kg = currentKg > 0 ? currentKg : 50;
     addReservation({
       customer,
@@ -659,6 +690,7 @@ export const PreorderHub: React.FC = () => {
       product: resProduct,
       kg,
       price: currentPrice,
+      useAnnouncedPrice: resUseAnnouncedPrice,
       paid: resPaid,
     });
     setResCustomer('');
@@ -669,6 +701,10 @@ export const PreorderHub: React.FC = () => {
   const handleSaveWeeklyBulk = () => {
     const customer = resCustomer.trim() || 'ลูกค้าเหมาสัปดาห์';
     const price = effectiveResPriceValue;
+    if (!resUseAnnouncedPrice && price <= 0) {
+      showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+      return;
+    }
     if (allocatedSumKg <= 0) {
       showToast('กรุณาระบุยอดสั่งซื้อ');
       return;
@@ -685,6 +721,7 @@ export const PreorderHub: React.FC = () => {
       customer,
       product: resProduct,
       price,
+      useAnnouncedPrice: resUseAnnouncedPrice,
       allocations: activeAllocations,
       batchLabel: `${bulkUnit === 'ton' ? `${(allocatedSumKg / 1000).toFixed(1)} ตัน` : `${allocatedSumKg.toLocaleString()} กก.`} • ${strategyName}`,
     });
@@ -706,11 +743,22 @@ export const PreorderHub: React.FC = () => {
       showToast('กรุณาระบุจำนวนสินค้าก่อนเพิ่ม');
       return;
     }
+    if (!poUseAnnouncedPrice && effectivePoPriceValue <= 0) {
+      showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+      return;
+    }
     const price = effectivePoPriceValue;
     const item: PendingOrderItem =
       poOrderType === 'daily'
-        ? { product: poProduct, kg, price, dayIndex: poDayIndex, shiftCode: poShiftCode }
-        : { product: poProduct, kg, price };
+        ? {
+            product: poProduct,
+            kg,
+            price,
+            useAnnouncedPrice: poUseAnnouncedPrice,
+            dayIndex: poDayIndex,
+            shiftCode: poShiftCode,
+          }
+        : { product: poProduct, kg, price, useAnnouncedPrice: poUseAnnouncedPrice };
     setPoItems((prev) => [...prev, item]);
     setPoQty('');
   };
@@ -722,11 +770,22 @@ export const PreorderHub: React.FC = () => {
         ? Math.round(rawNum * 1000)
         : Math.round(rawNum);
     const price = effectivePoPriceValue;
+    if (inlineKg > 0 && !poUseAnnouncedPrice && price <= 0) {
+      showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+      return;
+    }
     const extraItem: PendingOrderItem | null =
       inlineKg > 0
         ? poOrderType === 'daily'
-          ? { product: poProduct, kg: inlineKg, price, dayIndex: poDayIndex, shiftCode: poShiftCode }
-          : { product: poProduct, kg: inlineKg, price }
+          ? {
+              product: poProduct,
+              kg: inlineKg,
+              price,
+              useAnnouncedPrice: poUseAnnouncedPrice,
+              dayIndex: poDayIndex,
+              shiftCode: poShiftCode,
+            }
+          : { product: poProduct, kg: inlineKg, price, useAnnouncedPrice: poUseAnnouncedPrice }
         : null;
 
     const finalItems = extraItem ? [...poItems, extraItem] : poItems;
@@ -759,7 +818,13 @@ export const PreorderHub: React.FC = () => {
     const primaryItem = target.items[0];
     setResCustomer(target.customer);
     setResProduct(primaryItem.product);
-    setResPrice(String(primaryItem.price));
+    if (isItemAnnouncedPrice(primaryItem)) {
+      setResUseAnnouncedPrice(true);
+      setResPrice('');
+    } else {
+      setResUseAnnouncedPrice(false);
+      setResPrice(String(primaryItem.price));
+    }
     if (primaryItem.kg >= 1000 && primaryItem.kg % 100 === 0) {
       setBulkUnit('ton');
       setBulkQtyInput(String(primaryItem.kg / 1000));
@@ -840,88 +905,28 @@ export const PreorderHub: React.FC = () => {
     [state.reservations, activeDocsCustomer]
   );
 
-  const activeDocsWeeklySummary = useMemo(() => {
-    const map = new Map<
-      string,
-      { product: string; totalKg: number; totalBaht: number; priceSet: Set<number> }
-    >();
-    activeDocsItems.forEach((r) => {
-      const base = normalizeProductBaseName(r.product);
-      const prev = map.get(base);
-      const baht = Math.round(r.kg * r.price);
-      if (prev) {
-        prev.totalKg += r.kg;
-        prev.totalBaht += baht;
-        prev.priceSet.add(r.price);
-      } else {
-        map.set(base, {
-          product: r.product,
-          totalKg: r.kg,
-          totalBaht: baht,
-          priceSet: new Set([r.price]),
-        });
-      }
-    });
-    return Array.from(map.values()).map((v) => ({
-      product: v.product,
-      totalKg: v.totalKg,
-      totalBaht: v.totalBaht,
-      prices: Array.from(v.priceSet),
-    }));
-  }, [activeDocsItems]);
-
-  const activeDocsDailyRows = useMemo(() => {
-    const dayOrderArr = SALE_DAY_ORDER as readonly number[];
-    return [...activeDocsItems].sort((a, b) => {
-      const shiftA = SHIFTS_14.find((s) => s.id === a.shiftId);
-      const shiftB = SHIFTS_14.find((s) => s.id === b.shiftId);
-      const dayA = shiftA?.saleDayIndex ?? 1;
-      const dayB = shiftB?.saleDayIndex ?? 1;
-      const orderA = dayOrderArr.indexOf(dayA);
-      const orderB = dayOrderArr.indexOf(dayB);
-      if (orderA !== orderB) return orderA - orderB;
-      const codeOrderA = a.shiftCode === 'A' ? 0 : 1;
-      const codeOrderB = b.shiftCode === 'A' ? 0 : 1;
-      if (codeOrderA !== codeOrderB) return codeOrderA - codeOrderB;
-      return a.product.localeCompare(b.product, 'th');
-    });
-  }, [activeDocsItems]);
+  const activeDocsExcelSummary = useMemo(
+    () =>
+      buildCustomerExcelSummary(
+        activeDocsCustomer,
+        activeDocsItems,
+        state.weekStartDate
+      ),
+    [activeDocsCustomer, activeDocsItems, state.weekStartDate]
+  );
 
   const handleDownloadDocsCustomerPdf = async () => {
     if (!activeDocsCustomer || isDownloadingDocsPdf) return;
     setIsDownloadingDocsPdf(true);
     try {
-      const totalKg = activeDocsItems.reduce((s, r) => s + r.kg, 0);
-      const grandTotal = Math.round(activeDocsItems.reduce((s, r) => s + r.kg * r.price, 0));
       const hasShiftBUnpaid = activeDocsItems.some(
         (r) => r.shiftCode === 'A' && !r.shiftLabel?.includes('รอรับค่ำ') && !r.paid
       );
       const allPaid = activeDocsItems.length > 0 && activeDocsItems.every((r) => !!r.paid);
       const pendingCount = activeDocsItems.filter((r) => r.status === 'จอง').length;
-      const dailyRows = activeDocsDailyRows.map((r) => {
-        const shiftDef = SHIFTS_14.find((s) => s.id === r.shiftId);
-        const dayIdx = shiftDef?.saleDayIndex ?? 1;
-        const win = getCustomerPickupWindow(r.shiftCode, r.shiftLabel);
-        return {
-          saleDayIndex: dayIdx,
-          pickupDateLabel: formatSaleDayDate(state.weekStartDate, dayIdx),
-          pickupWindowLabel: `${win.periodLabel} (${win.timeRange})`,
-          product: r.product,
-          kg: r.kg,
-          price: r.price,
-          total: Math.round(r.kg * r.price),
-          status: r.status,
-          paid: !!r.paid,
-        };
-      });
 
       await exportCustomerSummaryPdf({
-        customerName: activeDocsCustomer,
-        weekRangeLabel: formatThaiWeekRange(state.weekStartDate),
-        weeklyProducts: activeDocsWeeklySummary,
-        dailyRows,
-        totalKg,
-        grandTotal,
+        excelSummary: activeDocsExcelSummary,
         hasShiftBUnpaid,
         allPaid,
         confirmedLabel:
@@ -938,51 +943,14 @@ export const PreorderHub: React.FC = () => {
   };
 
   const handleCopySummaryText = async () => {
-    const totalKg = activeDocsItems.reduce((s, r) => s + r.kg, 0);
-    const totalBaht = Math.round(activeDocsItems.reduce((s, r) => s + r.kg * r.price, 0));
     const hasShiftBUnpaid = activeDocsItems.some(
       (r) => r.shiftCode === 'A' && !r.shiftLabel?.includes('รอรับค่ำ') && !r.paid
     );
-
-    const productSummaryLines =
-      activeDocsWeeklySummary.length > 0
-        ? activeDocsWeeklySummary.map(
-            (p) =>
-              `• ${p.product}: รวม ${p.totalKg.toLocaleString()} กก. (${p.totalBaht.toLocaleString()} บ.)`
-          )
-        : ['• ยังไม่มีรายการจองคงค้าง'];
-
-    const itemLines =
-      activeDocsDailyRows.length > 0
-        ? activeDocsDailyRows.map((r) => {
-            const pickupText = formatCustomerPickupLabel(
-              r.shiftId,
-              r.shiftCode,
-              r.shiftLabel,
-              state.weekStartDate
-            );
-            return `• ${pickupText} — ${r.product} ${r.kg.toLocaleString()} กก. x ${r.price} บ. = ${Math.round(
-              r.kg * r.price
-            ).toLocaleString()} บ.`;
-          })
-        : ['• ยังไม่มีกำหนดการรับสินค้า'];
-
-    const summaryText = [
-      `📋 สรุปยอดสั่งซื้อไก่สด (รอบ ${formatThaiWeekRange(state.weekStartDate)})`,
-      `ลูกค้า: ${activeDocsCustomer}`,
-      '',
-      '📦 สรุปยอดรวมทั้งสัปดาห์ (ตามสินค้า):',
-      ...productSummaryLines,
-      '',
-      `🗓️ ตารางวันและเวลารับของ (${activeDocsDailyRows.length} รอบ):`,
-      ...itemLines,
-      '',
-      `💰 รวมทั้งหมด: ${totalKg.toLocaleString()} กก. | ยอดชำระ ${totalBaht.toLocaleString()} บ.`,
-      ...(hasShiftBUnpaid
-        ? ['⚠️ รอบรับเช้า (06:00–15:40) กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า']
-        : []),
-      `🔗 กดยืนยันยอดนี้: ${window.location.origin}?confirm=${encodeURIComponent(activeDocsCustomer)}`,
-    ].join('\n');
+    const summaryText = buildCustomerLineSummaryText({
+      summary: activeDocsExcelSummary,
+      hasShiftBUnpaid,
+      confirmUrl: `${window.location.origin}?confirm=${encodeURIComponent(activeDocsCustomer)}`,
+    });
 
     try {
       await navigator.clipboard.writeText(summaryText);
@@ -2369,11 +2337,7 @@ export const PreorderHub: React.FC = () => {
                               <select
                                 value={poProduct}
                                 onChange={(e) => {
-                                  const p = e.target.value;
-                                  setPoProduct(p);
-                                  if (poUseAnnouncedPrice) {
-                                    setPoPrice(String(state.announcedPrices[p] || 60));
-                                  }
+                                  setPoProduct(e.target.value);
                                 }}
                                 className="col-span-2 sm:col-span-1 min-h-[42px] px-2.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
                               >
@@ -2411,21 +2375,21 @@ export const PreorderHub: React.FC = () => {
                                 <input
                                   type="number"
                                   min={0}
-                                  disabled={poUseAnnouncedPrice}
-                                  value={poUseAnnouncedPrice ? String(currentPoAnnounced) : poPrice}
+                                  step="any"
+                                  value={poUseAnnouncedPrice ? '' : poPrice}
                                   onChange={(e) => {
                                     setPoUseAnnouncedPrice(false);
                                     setPoPrice(e.target.value);
                                   }}
-                                  placeholder={`ประกาศ ${currentPoAnnounced} บ.`}
-                                  className="min-h-[42px] px-2.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums disabled:opacity-75"
+                                  placeholder="ราคาตามประกาศ (พิมพ์ใส่ราคาได้)"
+                                  className="min-h-[42px] px-2.5 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => {
                                     const next = !poUseAnnouncedPrice;
                                     setPoUseAnnouncedPrice(next);
-                                    if (next) setPoPrice(String(currentPoAnnounced));
+                                    if (next) setPoPrice('');
                                   }}
                                   className={`px-2 py-0.5 rounded-sm font-label text-[11px] text-left transition-colors ${
                                     poUseAnnouncedPrice
@@ -2434,8 +2398,8 @@ export const PreorderHub: React.FC = () => {
                                   }`}
                                 >
                                   {poUseAnnouncedPrice
-                                    ? `✓ ราคาตามประกาศ (${currentPoAnnounced} บ.)`
-                                    : `ใช้ราคาประกาศ (${currentPoAnnounced} บ.)`}
+                                    ? '✓ ราคาตามประกาศ (ข้อความ)'
+                                    : 'ใช้ราคาตามประกาศ (ข้อความ)'}
                                 </button>
                               </div>
                               <button
@@ -2465,7 +2429,7 @@ export const PreorderHub: React.FC = () => {
                                           '',
                                           state.weekStartDate
                                         )} • `}
-                                      {it.product} {it.kg.toLocaleString()} กก. (@{it.price} บ.)
+                                      {it.product} {it.kg.toLocaleString()} กก. ({formatItemPriceText(it, 'short')})
                                     </span>
                                     <button
                                       type="button"
@@ -2593,7 +2557,11 @@ export const PreorderHub: React.FC = () => {
                                         <p className="font-mono text-body-md tabular-nums mt-0.5">
                                           รวม {entry.totalKg.toLocaleString()} กก. (
                                           {(entry.totalKg / 1000).toFixed(2)} ตัน) •{' '}
-                                          {entry.totalBaht.toLocaleString()} บ.
+                                          {order.items.some(isItemAnnouncedPrice)
+                                            ? entry.totalBaht > 0
+                                              ? `${entry.totalBaht.toLocaleString()} บ. + ราคาตามประกาศ`
+                                              : 'ราคาตามประกาศ'
+                                            : `${entry.totalBaht.toLocaleString()} บ.`}
                                         </p>
                                       </div>
                                     </div>
@@ -2673,7 +2641,7 @@ export const PreorderHub: React.FC = () => {
                                             )}
                                           </span>
                                           <span>
-                                            {it.kg.toLocaleString()} กก. x {it.price} บ.
+                                            {it.kg.toLocaleString()} กก. · {formatItemPriceText(it, 'full')}
                                           </span>
                                         </div>
                                       );
@@ -2806,15 +2774,6 @@ export const PreorderHub: React.FC = () => {
                 selectedProduct={resProduct}
                 onSelectProduct={(prod) => {
                   setResProduct(prod);
-                  if (resUseAnnouncedPrice) {
-                    setResPrice(
-                      String(
-                        state.announcedPrices[prod] ||
-                          state.announcedPrices[normalizeProductBaseName(prod)] ||
-                          60
-                      )
-                    );
-                  }
                 }}
                 selectedDayIndex={selectedSaleDay}
                 selectedShiftCode={effectiveResShiftCode}
@@ -2823,15 +2782,6 @@ export const PreorderHub: React.FC = () => {
                   setResShiftCode(sCode);
                   setUserPinnedShiftKey(`${dayIdx}-${sCode}`);
                   setResProduct(prod);
-                  if (resUseAnnouncedPrice) {
-                    setResPrice(
-                      String(
-                        state.announcedPrices[prod] ||
-                          state.announcedPrices[normalizeProductBaseName(prod)] ||
-                          60
-                      )
-                    );
-                  }
                 }}
                 onClickReservation={(res) => {
                   setModalEditResId(res.id);
@@ -3015,11 +2965,7 @@ export const PreorderHub: React.FC = () => {
                     <select
                       value={resProduct}
                       onChange={(e) => {
-                        const p = e.target.value;
-                        setResProduct(p);
-                        if (resUseAnnouncedPrice) {
-                          setResPrice(String(state.announcedPrices[p] || 60));
-                        }
+                        setResProduct(e.target.value);
                       }}
                       className="col-span-2 min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
                     >
@@ -3054,21 +3000,21 @@ export const PreorderHub: React.FC = () => {
                       <input
                         type="number"
                         min={0}
-                        disabled={resUseAnnouncedPrice}
-                        value={resUseAnnouncedPrice ? String(currentResAnnounced) : resPrice}
+                        step="any"
+                        value={resUseAnnouncedPrice ? '' : resPrice}
                         onChange={(e) => {
                           setResUseAnnouncedPrice(false);
                           setResPrice(e.target.value);
                         }}
-                        placeholder={`ประกาศ ${currentResAnnounced} บ.`}
-                        className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums disabled:opacity-75"
+                        placeholder="ราคาตามประกาศ (พิมพ์ใส่ราคาได้)"
+                        className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
                       />
                       <button
                         type="button"
                         onClick={() => {
                           const next = !resUseAnnouncedPrice;
                           setResUseAnnouncedPrice(next);
-                          if (next) setResPrice(String(currentResAnnounced));
+                          if (next) setResPrice('');
                         }}
                         className={`px-2 py-0.5 rounded-sm font-label text-[11px] text-left transition-colors ${
                           resUseAnnouncedPrice
@@ -3077,8 +3023,8 @@ export const PreorderHub: React.FC = () => {
                         }`}
                       >
                         {resUseAnnouncedPrice
-                          ? `✓ ใช้ราคาตามประกาศ (${currentResAnnounced} บ.)`
-                          : `ใช้ราคาตามประกาศ (${currentResAnnounced} บ.)`}
+                          ? '✓ ราคาตามประกาศ (ข้อความ)'
+                          : 'ใช้ราคาตามประกาศ (ข้อความ)'}
                       </button>
                     </div>
                   </div>
@@ -3190,10 +3136,15 @@ export const PreorderHub: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  if (!resUseAnnouncedPrice && effectiveResPriceValue <= 0) {
+                                    showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+                                    return;
+                                  }
                                   addMultiShiftReservation({
                                     customer: resCustomer.trim() || 'ลูกค้าใหม่',
                                     product: resProduct,
                                     price: effectiveResPriceValue,
+                                    useAnnouncedPrice: resUseAnnouncedPrice,
                                     paid: resPaid,
                                     legs: newBookingMoveAdvice.sameDaySplitLegs!,
                                     note: `แบ่งรับ กะ A + กะ B (${newBookingMoveAdvice.sameDaySplitLegs!.map((l) => `${l.pickupLabel} ${l.kg}`).join(' + ')} กก.)`,
@@ -3242,10 +3193,15 @@ export const PreorderHub: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  if (!resUseAnnouncedPrice && effectiveResPriceValue <= 0) {
+                                    showToast('กรุณาระบุราคาลูกค้า หรือกดเลือก "ราคาตามประกาศ"');
+                                    return;
+                                  }
                                   addMultiShiftReservation({
                                     customer: resCustomer.trim() || 'ลูกค้าใหม่',
                                     product: resProduct,
                                     price: effectiveResPriceValue,
+                                    useAnnouncedPrice: resUseAnnouncedPrice,
                                     paid: resPaid,
                                     legs: newBookingMoveAdvice.multiShiftSplitLegs,
                                     note: `แบ่งส่งข้ามรอบตามสต็อกจริง (${newBookingMoveAdvice.multiShiftSplitLegs.map((l) => `${l.pickupLabel} ${l.kg}`).join(' + ')} กก.)`,
@@ -3312,10 +3268,14 @@ export const PreorderHub: React.FC = () => {
                           className="flex items-center justify-between gap-2 text-body-md font-mono tabular-nums bg-light-surface-container-lowest dark:bg-dark-surface-container-low px-2.5 py-1 rounded-sm"
                         >
                           <span className="font-body truncate">
-                            {idx + 1}. {it.product} ({it.kg} กก. x {it.price} บ.)
+                            {idx + 1}. {it.product} ({it.kg.toLocaleString()} กก. · {formatItemPriceText(it, 'full')})
                           </span>
                           <div className="flex items-center gap-2 shrink-0">
-                            <span>{(it.kg * it.price).toLocaleString()} บ.</span>
+                            <span>
+                              {isItemAnnouncedPrice(it)
+                                ? 'ราคาตามประกาศ'
+                                : `${getItemFixedBaht(it).toLocaleString()} บ.`}
+                            </span>
                             <button
                               type="button"
                               aria-label="ลบรายการ"
@@ -3369,11 +3329,7 @@ export const PreorderHub: React.FC = () => {
                     <select
                       value={resProduct}
                       onChange={(e) => {
-                        const p = e.target.value;
-                        setResProduct(p);
-                        if (resUseAnnouncedPrice) {
-                          setResPrice(String(state.announcedPrices[p] || 60));
-                        }
+                        setResProduct(e.target.value);
                         setCustomAllocations(null);
                       }}
                       className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
@@ -3388,21 +3344,21 @@ export const PreorderHub: React.FC = () => {
                       <input
                         type="number"
                         min={0}
-                        disabled={resUseAnnouncedPrice}
-                        value={resUseAnnouncedPrice ? String(currentResAnnounced) : resPrice}
+                        step="any"
+                        value={resUseAnnouncedPrice ? '' : resPrice}
                         onChange={(e) => {
                           setResUseAnnouncedPrice(false);
                           setResPrice(e.target.value);
                         }}
-                        placeholder={`ประกาศ ${currentResAnnounced} บ.`}
-                        className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums disabled:opacity-75"
+                        placeholder="ราคาตามประกาศ (พิมพ์ใส่ราคาได้)"
+                        className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-md tabular-nums"
                       />
                       <button
                         type="button"
                         onClick={() => {
                           const next = !resUseAnnouncedPrice;
                           setResUseAnnouncedPrice(next);
-                          if (next) setResPrice(String(currentResAnnounced));
+                          if (next) setResPrice('');
                         }}
                         className={`px-2 py-0.5 rounded-sm font-label text-[11px] text-left transition-colors ${
                           resUseAnnouncedPrice
@@ -3411,8 +3367,8 @@ export const PreorderHub: React.FC = () => {
                         }`}
                       >
                         {resUseAnnouncedPrice
-                          ? `✓ ราคาตามประกาศ (${currentResAnnounced} บ.)`
-                          : `ใช้ราคาตามประกาศ (${currentResAnnounced} บ.)`}
+                          ? '✓ ราคาตามประกาศ (ข้อความ)'
+                          : 'ใช้ราคาตามประกาศ (ข้อความ)'}
                       </button>
                     </div>
 
@@ -3707,7 +3663,7 @@ export const PreorderHub: React.FC = () => {
                               </span>
                             </div>
                             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                              {item.product} รวม {totalBatchKg.toLocaleString()} กก. ({(totalBatchKg / 1000).toFixed(2)} ตัน) @ {item.price} บ.
+                              {item.product} รวม {totalBatchKg.toLocaleString()} กก. ({(totalBatchKg / 1000).toFixed(2)} ตัน) · {formatItemPriceText(item, 'full')}
                             </p>
                           </div>
                           <span
@@ -3834,8 +3790,9 @@ export const PreorderHub: React.FC = () => {
                               item.shiftLabel,
                               state.weekStartDate
                             )}{' '}
-                            • {item.product} {item.kg.toLocaleString()} กก. @ {item.price} บ. (
-                            {(item.kg * item.price).toLocaleString()} บ.)
+                            • {item.product} {item.kg.toLocaleString()} กก. · {formatItemPriceText(item, 'full')}
+                            {!isItemAnnouncedPrice(item) &&
+                              ` (${getItemFixedBaht(item).toLocaleString()} บ.)`}
                           </p>
                           {item.changedNote && (
                             <p className="font-label text-label-sm text-warning dark:text-warning-container mt-0.5">
@@ -3866,37 +3823,46 @@ export const PreorderHub: React.FC = () => {
                             <span>ราคา:</span>
                             <input
                               type="number"
-                              min={1}
-                              value={editPrice}
-                              onChange={(e) => setEditPrice(e.target.value)}
-                              className="w-20 min-h-[36px] px-2 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-mono tabular-nums text-right"
+                              min={0}
+                              step="any"
+                              value={editUseAnnouncedPrice ? '' : editPrice}
+                              placeholder="ตามประกาศ"
+                              onChange={(e) => {
+                                setEditUseAnnouncedPrice(false);
+                                setEditPrice(e.target.value);
+                              }}
+                              className="w-28 min-h-[36px] px-2 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-mono tabular-nums text-right"
                             />
                           </label>
                           <button
                             type="button"
                             onClick={() => {
-                              const p =
-                                state.announcedPrices[item.product] ||
-                                state.announcedPrices[normalizeProductBaseName(item.product)] ||
-                                60;
-                              setEditPrice(String(p));
+                              const next = !editUseAnnouncedPrice;
+                              setEditUseAnnouncedPrice(next);
+                              if (next) setEditPrice('');
                             }}
-                            className="px-2 min-h-[32px] rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-light-primary dark:text-dark-primary"
+                            className={`px-2 min-h-[32px] rounded-sm font-label text-[11px] ${
+                              editUseAnnouncedPrice
+                                ? 'bg-success-container text-on-success-container'
+                                : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary'
+                            }`}
                           >
-                            ราคาประกาศ (
-                            {state.announcedPrices[item.product] ||
-                              state.announcedPrices[normalizeProductBaseName(item.product)] ||
-                              60}{' '}
-                            บ.)
+                            {editUseAnnouncedPrice ? '✓ ราคาตามประกาศ' : 'ใช้ราคาตามประกาศ'}
                           </button>
                           <div className="flex items-center gap-1.5 ml-auto">
                             <button
                               type="button"
                               onClick={() => {
+                                const parsedPrice = Number(editPrice) || 0;
+                                if (!editUseAnnouncedPrice && parsedPrice <= 0) {
+                                  showToast('กรุณาใส่ราคา หรือกด "ราคาตามประกาศ"');
+                                  return;
+                                }
                                 updateReservationDetails(
                                   item.id,
                                   Number(editKg) || item.kg,
-                                  Number(editPrice) || item.price
+                                  editUseAnnouncedPrice ? 0 : parsedPrice,
+                                  { useAnnouncedPrice: editUseAnnouncedPrice }
                                 );
                                 setEditingResId(null);
                               }}
@@ -4567,12 +4533,13 @@ export const PreorderHub: React.FC = () => {
             <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-title text-title-md">สรุปส่งลูกค้า (4 รูปแบบ)</h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums">
-                  {activeDocsItems.reduce((s, r) => s + r.kg, 0).toLocaleString()} กก. •{' '}
-                  {activeDocsItems
-                    .reduce((s, r) => s + r.kg * r.price, 0)
-                    .toLocaleString()}{' '}
-                  บ.
+                <span className="font-mono text-label-sm font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0 tabular-nums">
+                  {activeDocsExcelSummary.totalKg.toLocaleString()} กก. ·{' '}
+                  {activeDocsExcelSummary.hasAnnouncedPrice
+                    ? activeDocsExcelSummary.hasFixedPrice
+                      ? `${activeDocsExcelSummary.totalFixedBaht.toLocaleString()} บ. + ราคาตามประกาศ`
+                      : 'ราคาตามประกาศ'
+                    : `${activeDocsExcelSummary.totalFixedBaht.toLocaleString()} บ.`}
                 </span>
               </div>
 
@@ -4604,25 +4571,27 @@ export const PreorderHub: React.FC = () => {
               </div>
 
               {/* Dynamic Live Preview of Customer Weekly + Daily Schedule */}
-              {activeDocsCustomer && activeDocsItems.length > 0 && (
-                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-2.5 flex flex-col gap-1.5">
+              {activeDocsCustomer && activeDocsExcelSummary.shiftTables.length > 0 && (
+                <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-2.5 flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="font-label text-label-sm font-semibold">
-                      สรุปรวมสัปดาห์นี้ ({activeDocsDailyRows.length} รอบรับของ)
+                      สรุปตารางกะที่รับ ({activeDocsExcelSummary.shiftTables.length} กะ · {activeDocsItems.length} รายการ)
                     </span>
                     <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                       อัปเดตอัตโนมัติจากยอดจอง
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {activeDocsWeeklySummary.map((p) => (
-                      <span
-                        key={p.product}
-                        className="px-2 py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] tabular-nums"
-                      >
-                        {p.product}: {p.totalKg.toLocaleString()} กก. ({p.totalBaht.toLocaleString()} บ.)
-                      </span>
-                    ))}
+                    {activeDocsExcelSummary.shiftTables.flatMap((table) =>
+                      table.productColumns.map((col) => (
+                        <span
+                          key={`${table.shiftCode}-${col.product}`}
+                          className="px-2 py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-mono text-[11px] tabular-nums"
+                        >
+                          กะ {table.shiftCode} · {col.product}: {col.totalKg.toLocaleString()} กก. ({col.priceText})
+                        </span>
+                      ))
+                    )}
                   </div>
                 </div>
               )}

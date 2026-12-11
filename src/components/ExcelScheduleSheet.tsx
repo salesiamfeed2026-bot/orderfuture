@@ -10,6 +10,7 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import type { ReservationItem, ShiftCode } from '../types';
+import { isItemAnnouncedPrice } from '../utils/customerExcelSummary';
 import { getWeekdayColor } from '../utils/weekdayColors';
 import { SignedNumberInput } from './SignedNumberInput';
 
@@ -111,6 +112,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
     const customerOrder: string[] = [];
     const customerBookingsByDay: Record<number, Record<string, ReservationItem[]>> = {};
     const customerPricesMap: Record<string, Set<number>> = {};
+    const customerHasAnnouncedMap: Record<string, boolean> = {};
     const customerWeeklyTotal: Record<string, number> = {};
 
     const rowsData = SALE_DAY_ORDER.map((dIdx) => {
@@ -160,7 +162,11 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
         if (!customerBookingsByDay[dIdx][cName]) customerBookingsByDay[dIdx][cName] = [];
         customerBookingsByDay[dIdx][cName].push(b);
         if (!customerPricesMap[cName]) customerPricesMap[cName] = new Set<number>();
-        customerPricesMap[cName].add(b.price);
+        if (isItemAnnouncedPrice(b)) {
+          customerHasAnnouncedMap[cName] = true;
+        } else {
+          customerPricesMap[cName].add(b.price);
+        }
         customerWeeklyTotal[cName] = (customerWeeklyTotal[cName] || 0) + b.kg;
       });
 
@@ -190,17 +196,22 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
 
     const customerCols: CustomerColumnMeta[] = customerOrder.map((cName) => {
       const prices = Array.from(customerPricesMap[cName] || []);
+      const hasAnnounced = !!customerHasAnnouncedMap[cName];
       const singlePrice = prices.length === 1 ? prices[0] : null;
       const isSpecialPrice =
         singlePrice !== null ? singlePrice !== announcedPrice : prices.length > 1;
       const priceHeaderText =
-        singlePrice !== null
-          ? singlePrice === announcedPrice
-            ? `ตามราคาประกาศ ${singlePrice}`
-            : `ราคาพิเศษ ${singlePrice}`
-          : prices.length > 1
-            ? `หลายราคา ${Math.min(...prices)}–${Math.max(...prices)}`
-            : `ประกาศ ${announcedPrice}`;
+        hasAnnounced && prices.length === 0
+          ? 'ตามราคาประกาศ'
+          : hasAnnounced && prices.length > 0
+            ? `ตามประกาศ / ${prices.join(', ')} บ.`
+            : singlePrice !== null
+              ? singlePrice === announcedPrice
+                ? `ตามราคาประกาศ ${singlePrice}`
+                : `ราคาพิเศษ ${singlePrice}`
+              : prices.length > 1
+                ? `หลายราคา ${Math.min(...prices)}–${Math.max(...prices)}`
+                : 'ตามราคาประกาศ';
       return {
         customerName: cName,
         priceHeaderText,
@@ -291,7 +302,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
               <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-[10px] font-label">
                 {customerCols.length === 0 ? (
                   <th className="py-1 px-2 border-r border-light-outline-variant dark:border-dark-outline-variant text-center text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    ตามราคาประกาศ {announcedPrice}
+                    ตามราคาประกาศ
                   </th>
                 ) : (
                   customerCols.map((col) => (
