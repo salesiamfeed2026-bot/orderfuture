@@ -251,7 +251,16 @@ export const PreorderHub: React.FC = () => {
   const activeProdShift = selectedShift === 'A' ? saleDayInfo.currAShift : saleDayInfo.currBShift;
   const activeShiftId = activeProdShift.id;
   const isActiveShiftClosed = !!state.closedShifts?.[activeShiftId];
-  const isCalendarDayFullyClosed = saleDayInfo.isCurrAClosed && saleDayInfo.isCurrBClosed;
+  const isSelectedDayHoliday =
+    selectedSaleDay === 0
+      ? saleDayInfo.isCurrAClosed
+      : saleDayInfo.isPrevBClosed && saleDayInfo.isCurrAClosed;
+  const prevNightNetKg =
+    selectedSaleDay > 0 ? saleDayInfo.prevBShiftStock.totalNetSupplyKg : 0;
+  const currMorningNetKg = saleDayInfo.currAShiftStock.totalNetSupplyKg;
+  const morningReadyPairKg = saleDayInfo.isCurrAClosed
+    ? 0
+    : prevNightNetKg + currMorningNetKg;
   const currentShiftMap = state.shiftProduction[activeShiftId] || {};
   const rawShiftTotal = state.products.reduce((s, p) => s + (currentShiftMap[p] || 0), 0);
   const currentShiftTotal = isActiveShiftClosed ? 0 : rawShiftTotal;
@@ -1514,7 +1523,7 @@ export const PreorderHub: React.FC = () => {
             )}
 
             {/* Calendar Day Pills with Real Thai Dates (อา.–ส.) */}
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1.5">
               <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 เลือกวันเพื่อกรอกยอดผลิต (กะ A เช้า 06:00–15:40 • กะ B ค่ำ 20:00–04:00)
               </span>
@@ -1524,8 +1533,13 @@ export const PreorderHub: React.FC = () => {
                   const dateText = formatSaleDayNumMonth(state.weekStartDate, idx);
                   const info = getSaleDayInfo(idx);
                   const allClosed = info.isCurrAClosed && info.isCurrBClosed;
-                  const partialClosed = info.isCurrAClosed !== info.isCurrBClosed;
+                  const isHolidayDay =
+                    idx === 0 ? info.isCurrAClosed : info.isPrevBClosed && info.isCurrAClosed;
+                  const isTomorrowHolidayClosed =
+                    idx < 6 && !!state.closedShifts?.[`${idx + 1}-A`] && info.isCurrBClosed;
+                  const partialClosed = !isHolidayDay && info.isCurrAClosed !== info.isCurrBClosed;
                   const dayColor = getWeekdayColor(idx);
+                  const dimClosed = isHolidayDay || allClosed;
                   return (
                     <button
                       key={idx}
@@ -1534,23 +1548,39 @@ export const PreorderHub: React.FC = () => {
                       className={`min-h-[54px] px-0.5 py-1 rounded-md border font-label text-label-sm flex flex-col items-center justify-center transition-colors duration-state-change ${
                         selectedSaleDay === idx
                           ? dayColor.pickerActiveClass
-                          : `${dayColor.pickerIdleClass} ${allClosed ? 'opacity-55' : ''}`
+                          : `${dayColor.pickerIdleClass} ${dimClosed ? 'opacity-55' : ''}`
                       }`}
                     >
-                      <span className={`leading-tight ${allClosed ? 'line-through' : ''}`}>{label}</span>
+                      <span className={`leading-tight ${dimClosed ? 'line-through' : ''}`}>{label}</span>
                       <span className="text-[9px] leading-tight opacity-90 whitespace-nowrap">
                         {dateText}
                       </span>
-                      {allClosed && (
+                      {dimClosed && (
                         <span className="text-[9px] leading-tight opacity-90">หยุด</span>
                       )}
-                      {partialClosed && (
+                      {!dimClosed && isTomorrowHolidayClosed && (
+                        <span className="text-[9px] leading-tight opacity-85">ปิดค่ำ</span>
+                      )}
+                      {!dimClosed && !isTomorrowHolidayClosed && partialClosed && (
                         <span className="text-[9px] leading-tight opacity-85">1 กะ</span>
                       )}
                     </button>
                   );
                 })}
               </div>
+
+              {isSelectedDayHoliday && (
+                <div className="rounded-md bg-warning-container/80 dark:bg-dark-surface-container border border-amber-500/40 px-3 py-2 font-body text-[12px] text-on-warning-container dark:text-dark-on-surface flex items-start gap-2">
+                  <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
+                    event_busy
+                  </span>
+                  <span>
+                    {selectedSaleDay === 0
+                      ? `หยุดวันอาทิตย์ (${formatSaleDayDate(state.weekStartDate, 0)}) → ปิดผลิต กะเช้า (06:00) • เริ่มผลิตใหม่ ${formatSaleDayDate(state.weekStartDate, 0)} กะค่ำ (20:00)`
+                      : `หยุดวัน${DAYS_FULL[selectedSaleDay]} (${formatSaleDayDate(state.weekStartDate, selectedSaleDay)}) ทั้งวัน → ปิดผลิตอัตโนมัติ: ${formatSaleDayDate(state.weekStartDate, selectedSaleDay - 1)} กะค่ำ และ ${formatSaleDayDate(state.weekStartDate, selectedSaleDay)} กะเช้า (ขายวันสุดท้าย ${formatSaleDayDate(state.weekStartDate, selectedSaleDay - 1)} กะเช้า) • เริ่มผลิตใหม่ ${formatSaleDayDate(state.weekStartDate, selectedSaleDay)} กะค่ำ`}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Shift Toggle on Calendar Day d: A เช้า (06:00-15:40) -> B ค่ำ (20:00-04:00) */}
@@ -1560,6 +1590,16 @@ export const PreorderHub: React.FC = () => {
                 const shiftClosed = !!state.closedShifts?.[targetShift.id];
                 const dayDate = formatSaleDayDate(state.weekStartDate, selectedSaleDay);
                 const pickup = getCustomerPickupWindow(shiftCode);
+                const isTomorrowHolidayForB =
+                  shiftCode === 'B' &&
+                  shiftClosed &&
+                  selectedSaleDay < 6 &&
+                  !!state.closedShifts?.[`${selectedSaleDay + 1}-A`];
+                const closedText = isTomorrowHolidayForB
+                  ? 'ปิด (พรุ่งนี้หยุด)'
+                  : shiftCode === 'A' && isSelectedDayHoliday
+                    ? 'ปิด (วันหยุด)'
+                    : 'ปิด';
                 return (
                   <button
                     key={shiftCode}
@@ -1577,12 +1617,12 @@ export const PreorderHub: React.FC = () => {
                       </span>
                       {shiftClosed && (
                         <span className="px-1.5 py-0.5 rounded-full bg-light-error-container text-light-on-error-container text-[10px] whitespace-nowrap">
-                          ปิด
+                          {closedText}
                         </span>
                       )}
                     </div>
                     <span className="text-[10px] opacity-85 font-body leading-tight">
-                      ลูกค้า{pickup.shortLabel} · ทบสะสมเฉพาะกะ {shiftCode}
+                      ลูกค้า{pickup.shortLabel} · เหลือทบขายกะถัดไปอัตโนมัติ
                     </span>
                   </button>
                 );
@@ -1626,7 +1666,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={() => toggleDayClosed(selectedSaleDay)}
                   className="min-h-[36px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm whitespace-nowrap"
                 >
-                  {isCalendarDayFullyClosed ? 'เปิดวันนี้ทั้งวัน' : 'หยุดวันนี้ทั้งวัน'}
+                  {isSelectedDayHoliday ? 'เปิดวันนี้ทั้งวัน' : 'หยุดวันนี้ทั้งวัน'}
                 </button>
               </div>
             </div>
@@ -1638,7 +1678,11 @@ export const PreorderHub: React.FC = () => {
                     block
                   </span>
                   <span className="font-body text-label-sm">
-                    กะนี้ถูกตั้งเป็นวันหยุด/ปิดชั่วคราว — ระบบนับยอดพร้อมขายเป็น 0 กก. และจะข้ามกะนี้เมื่อกระจายออเดอร์เหมาสัปดาห์
+                    {selectedShift === 'B' &&
+                    selectedSaleDay < 6 &&
+                    !!state.closedShifts?.[`${selectedSaleDay + 1}-A`]
+                      ? `กะค่ำปิดผลิตอัตโนมัติ (พรุ่งนี้ ${formatSaleDayDate(state.weekStartDate, selectedSaleDay + 1)} เป็นวันหยุด) — ระบบนับยอดเป็น 0 กก.`
+                      : 'กะนี้ถูกตั้งเป็นวันหยุด/ปิดชั่วคราว — ระบบนับยอดเป็น 0 กก. และจะข้ามกะนี้เมื่อกระจายออเดอร์เหมาสัปดาห์'}
                   </span>
                 </div>
               </div>
@@ -1684,43 +1728,51 @@ export const PreorderHub: React.FC = () => {
               ))}
             </div>
 
-            {/* Separate กะ A & กะ B Cumulative Summary Card */}
+            {/* Morning-Ready (คืนก่อน + เช้านี้) & Cumulative Summary Card */}
             <article className="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    ผลิตวัน {formatSaleDayDate(state.weekStartDate, selectedSaleDay)} (กะ {selectedShift} + ทั้งวัน A+B)
+                    {saleDayInfo.isCurrAClosed
+                      ? `วันหยุด ${formatSaleDayDate(state.weekStartDate, selectedSaleDay)} (งดขายช่วงเช้า)`
+                      : selectedSaleDay > 0
+                        ? `พร้อมขายเช้า ${formatSaleDayDate(state.weekStartDate, selectedSaleDay)} (คืน ${formatSaleDayDate(state.weekStartDate, selectedSaleDay - 1)} ${prevNightNetKg.toLocaleString()} + เช้านี้ ${currMorningNetKg.toLocaleString()})`
+                        : `พร้อมขายเช้า ${formatSaleDayDate(state.weekStartDate, 0)} (กะ A ${currMorningNetKg.toLocaleString()} กก.)`}
                   </span>
                   <p className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
-                    กะ {selectedShift} {currentShiftTotal.toLocaleString()} กก. · ผลิตวันนี้ {dayProductionCombinedTotal.toLocaleString()} กก.
+                    {saleDayInfo.isCurrAClosed
+                      ? dayCurrBTotal > 0
+                        ? `งดขายเช้า · เริ่มผลิตกะค่ำ ${dayCurrBTotal.toLocaleString()} กก. (ขายพรุ่งนี้)`
+                        : 'งดขาย (วันหยุด)'
+                      : `พร้อมขายเช้า ${morningReadyPairKg.toLocaleString()} กก. · ผลิตวันนี้ ${dayProductionCombinedTotal.toLocaleString()} กก.`}
                     {isActiveShiftClosed && rawShiftTotal > 0 && (
                       <span className="ml-2 font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        (ปิดหยุด · ค่าเดิม {rawShiftTotal.toLocaleString()} กก.)
+                        (กะ {selectedShift} ปิด · ค่าเดิม {rawShiftTotal.toLocaleString()} กก.)
                       </span>
                     )}
                   </p>
                 </div>
                 <span
                   className={`font-label text-label-sm whitespace-nowrap shrink-0 ${
-                    isActiveShiftClosed || saleDayInfo.hasDeficit
+                    saleDayInfo.isCurrAClosed || saleDayInfo.hasDeficit
                       ? 'text-light-error dark:text-dark-error font-semibold'
                       : 'text-success dark:text-success-container font-semibold'
                   }`}
                 >
-                  {isActiveShiftClosed
-                    ? 'ปิดหยุดขาย'
+                  {saleDayInfo.isCurrAClosed
+                    ? 'งดขายเช้า'
                     : saleDayInfo.hasDeficit
                       ? 'บางรายการสะสมขาด'
-                      : 'สต็อกสะสมปกติ'}
+                      : 'สต็อกทบต่อเนื่องปกติ'}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-light-outline-variant dark:border-dark-outline-variant font-mono text-label-sm tabular-nums">
                 <div>
-                  <span className="block opacity-75">กะ A มีสุทธิ (ทบ {saleDayInfo.currAShiftStock.totalPrevCarryoverKg.toLocaleString()})</span>
+                  <span className="block opacity-75">กะ A ผลิตสุทธิ (รับทบ {saleDayInfo.currAShiftStock.totalPrevCarryoverKg.toLocaleString()})</span>
                   {saleDayInfo.currAShiftStock.totalNetSupplyKg.toLocaleString()} กก.
                 </div>
                 <div>
-                  <span className="block opacity-75">กะ A เหลือสะสม</span>
+                  <span className="block opacity-75">คงเหลือหลัง กะ A (ทบ→B)</span>
                   <span
                     className={
                       saleDayInfo.currAShiftStock.totalSignedRemainingKg < 0
@@ -1732,11 +1784,11 @@ export const PreorderHub: React.FC = () => {
                   </span>
                 </div>
                 <div>
-                  <span className="block opacity-75">กะ B มีสุทธิ (ทบ {saleDayInfo.tonightBShiftStock.totalPrevCarryoverKg.toLocaleString()})</span>
+                  <span className="block opacity-75">กะ B ผลิตสุทธิ (ทบจาก A {saleDayInfo.tonightBShiftStock.totalPrevCarryoverKg.toLocaleString()})</span>
                   {saleDayInfo.tonightBShiftStock.totalNetSupplyKg.toLocaleString()} กก.
                 </div>
                 <div>
-                  <span className="block opacity-75">กะ B เหลือสะสม</span>
+                  <span className="block opacity-75">คงเหลือสิ้นวัน (หลัง กะ B)</span>
                   <span
                     className={
                       saleDayInfo.tonightBShiftStock.totalSignedRemainingKg < 0
@@ -1827,7 +1879,7 @@ export const PreorderHub: React.FC = () => {
                   info
                 </span>
                 <span className="font-body text-body-md truncate">
-                  หักช่องทางวัน {formatSaleDayDate(state.weekStartDate, selectedSaleDay)} · ยอดที่มีวันนี้ = ผลิต − หักช่องทาง (ของเหลือจากเมื่อวานทบสะสมอัตโนมัติ)
+                  หักช่องทางวัน {formatSaleDayDate(state.weekStartDate, selectedSaleDay)} · ของเหลือจากทุกกะทบขายต่อกะถัดไปอัตโนมัติ
                 </span>
               </div>
               <button
@@ -1885,7 +1937,7 @@ export const PreorderHub: React.FC = () => {
                           : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
                       }`}
                     >
-                      กะ B คืน{formatShiftProdDate(state.weekStartDate, saleDayInfo.prevBShift.id, 'B', saleDayInfo.prevBShift.shortLabel)} (ยกมาเช้า จ.)
+                      กะ B ค่ำ{formatSaleDayDate(state.weekStartDate, selectedSaleDay)} (20:00–04:00)
                     </button>
                     <button
                       type="button"
@@ -2897,9 +2949,9 @@ export const PreorderHub: React.FC = () => {
                             </span>
                           </div>
                           <span className="text-[11px] opacity-90 truncate font-mono tabular-nums">
-                            ทบ {saleDayInfo.currAShiftStock.totalPrevCarryoverKg.toLocaleString()} + วันนี้{' '}
+                            ทบ {saleDayInfo.currAShiftStock.totalPrevCarryoverKg.toLocaleString()} + ผลิต{' '}
                             {saleDayInfo.currAShiftStock.totalNetSupplyKg.toLocaleString()} − จอง{' '}
-                            {saleDayInfo.currAShiftStock.totalReservedKg.toLocaleString()} = เหลือสะสม{' '}
+                            {saleDayInfo.currAShiftStock.totalReservedKg.toLocaleString()} = เหลือหลังกะ A{' '}
                             {saleDayInfo.currAShiftStock.totalSignedRemainingKg.toLocaleString()} กก.
                           </span>
                         </button>
@@ -2925,9 +2977,9 @@ export const PreorderHub: React.FC = () => {
                             </span>
                           </div>
                           <span className="text-[11px] opacity-90 truncate font-mono tabular-nums">
-                            ทบ {saleDayInfo.tonightBShiftStock.totalPrevCarryoverKg.toLocaleString()} + วันนี้{' '}
+                            ทบจาก A {saleDayInfo.tonightBShiftStock.totalPrevCarryoverKg.toLocaleString()} + ผลิต{' '}
                             {saleDayInfo.tonightBShiftStock.totalNetSupplyKg.toLocaleString()} − จอง{' '}
-                            {saleDayInfo.tonightBShiftStock.totalReservedKg.toLocaleString()} = เหลือสะสม{' '}
+                            {saleDayInfo.tonightBShiftStock.totalReservedKg.toLocaleString()} = เหลือสิ้นวัน{' '}
                             {saleDayInfo.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()} กก.
                           </span>
                         </button>
@@ -2938,13 +2990,13 @@ export const PreorderHub: React.FC = () => {
                     {selectedShiftProdRow && selectedResSaleRow && (
                       <div className="col-span-2 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[12px] tabular-nums">
                         <span className="font-body">
-                          <strong>{selectedShiftProdRow.product}</strong> (กะ {effectiveResShiftCode}): ทบเมื่อวาน{' '}
-                          {selectedShiftProdRow.prevCarryoverKg.toLocaleString()} + วันนี้{' '}
+                          <strong>{selectedShiftProdRow.product}</strong> (รับ กะ {effectiveResShiftCode}): ทบจากกะก่อน{' '}
+                          {selectedShiftProdRow.prevCarryoverKg.toLocaleString()} + ผลิตกะนี้{' '}
                           {selectedShiftProdRow.netSupplyKg.toLocaleString()} − จอง{' '}
                           {selectedShiftProdRow.reservedKg.toLocaleString()}
                           {selectedShiftProdRow.pulledFromPrevKg > 0 && (
                             <span className="ml-1.5 text-light-primary dark:text-dark-primary">
-                              · ดึงของเมื่อวาน +{selectedShiftProdRow.pulledFromPrevKg.toLocaleString()} กก.
+                              · ดึงของกะก่อน +{selectedShiftProdRow.pulledFromPrevKg.toLocaleString()} กก.
                             </span>
                           )}
                         </span>
@@ -4280,7 +4332,7 @@ export const PreorderHub: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-title text-title-md">
                   {auditScope === 'saleday'
-                    ? 'ทบเมื่อวาน + ผลิต − หัก − จอง = เหลือสะสม'
+                    ? 'ทบจากเมื่อวาน + ผลิต (A+B) − หัก − จอง = เหลือสิ้นวัน'
                     : 'ผลิตทั้งสัปดาห์ − หัก − จอง = เหลือสุทธิ'}
                 </h3>
                 <div className="grid grid-cols-2 p-0.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high gap-0.5">

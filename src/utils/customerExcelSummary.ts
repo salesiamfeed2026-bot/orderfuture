@@ -74,8 +74,20 @@ export interface CustomerShiftExcelTable {
   hasFixedPrice: boolean;
 }
 
+export function getIsoWeekCode(weekStartDate: string): string {
+  const parts = weekStartDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return '';
+  const ref = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + 3));
+  const dayNum = ref.getUTCDay() || 7;
+  ref.setUTCDate(ref.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(ref.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((ref.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `wk${weekNo}`;
+}
+
 export interface CustomerExcelSummaryData {
   customerName: string;
+  weekCode: string;
   weekRangeLabel: string;
   shiftTables: CustomerShiftExcelTable[];
   totalKg: number;
@@ -140,7 +152,7 @@ export function buildCustomerExcelSummary(
       const fixedList = Array.from(meta.fixedPrices).sort((a, b) => a - b);
       const hasFixedPrice = fixedList.length > 0;
 
-      let priceText = 'ตามราคาประกาศ';
+      let priceText = 'ราคาตามประกาศ';
       if (hasAnnouncedPrice && hasFixedPrice) {
         const fixedLabel =
           fixedList.length === 1
@@ -222,6 +234,7 @@ export function buildCustomerExcelSummary(
 
   return {
     customerName,
+    weekCode: getIsoWeekCode(weekStartDate),
     weekRangeLabel: formatThaiWeekRange(weekStartDate),
     shiftTables,
     totalKg,

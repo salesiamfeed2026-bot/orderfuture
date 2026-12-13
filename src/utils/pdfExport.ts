@@ -284,51 +284,38 @@ export async function exportCustomerSummaryPdf(params: {
     );
   } else {
     shiftTables.forEach((table) => {
-      const isShiftA = table.shiftCode === 'A';
-      const shiftBannerBg = isShiftA ? '#FEF08A' : '#E9D5FF';
-      const shiftBannerText = isShiftA ? '#713F12' : '#4C1D95';
-      const shiftBannerLabel = isShiftA ? 'กะ A (เช้า 06:00–15:40)' : 'กะ B (ค่ำ 20:00–04:00)';
-      const colSpanCount = table.productColumns.length;
-      const singleProductName = colSpanCount === 1 ? table.productColumns[0].product : '';
+      const isShiftB = table.shiftCode === 'B';
+      const bannerGrad = isShiftB
+        ? 'linear-gradient(90deg, #5B21B6 0%, #7C3AED 100%)'
+        : 'linear-gradient(90deg, #B45309 0%, #D97706 100%)';
 
       const priceHeadersHtml = table.productColumns
         .map(
           (col) => `
-          <th style="border:1px solid #334155;padding:7px 10px;text-align:center;background:#ffffff;color:#0f172a;font-size:12.5px;font-weight:700;line-height:1.3;">
+          <th style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:8px 12px;text-align:center;background:#FFF3F2;color:#0f172a;font-size:12.5px;font-weight:700;">
             ${escapeHtml(col.priceText)}
           </th>`
         )
         .join('');
 
       const customerProductHeadersHtml = table.productColumns
-        .map((col) => {
-          const label =
-            colSpanCount === 1
-              ? customerName
-              : `${customerName} (${col.product})`;
-          return `
-            <th style="border:1px solid #334155;padding:7px 10px;text-align:center;background:#f8fafc;color:#0f172a;font-size:13px;font-weight:700;">
-              ${escapeHtml(label)}
-            </th>`;
-        })
+        .map(
+          (col) => `
+          <th style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:8px 12px;text-align:center;background:#ffffff;color:#0f172a;font-size:13.5px;font-weight:700;">
+            ${escapeHtml(`${col.product} (${customerName})`)}
+          </th>`
+        )
         .join('');
 
       const dayRowsHtml = table.days
-        .map((d, rowIdx) => {
+        .map((d) => {
           const wc = getWeekdayColor(d.dayIndex);
-          const productCellLeft =
-            rowIdx === 0
-              ? singleProductName
-                ? escapeHtml(singleProductName)
-                : escapeHtml(table.productColumns.map((c) => c.product).join(', '))
-              : '';
-
           const qtyCellsHtml = table.productColumns
             .map((col) => {
               const cell = d.cellsByProduct[col.product];
-              const valText = cell && cell.kg > 0 ? cell.kg.toLocaleString() : '';
+              const valText = cell && cell.kg > 0 ? cell.kg.toLocaleString() : '&nbsp;';
               return `
-                <td style="border:1px solid #64748b;padding:7px 10px;text-align:right;background:${wc.pdfSoftBgHex};color:${wc.pdfSoftTextHex};font-weight:700;font-size:13px;">
+                <td style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:9px 12px;text-align:center;background:${wc.pdfBgHex};color:${wc.pdfTextHex};font-weight:700;font-size:14px;">
                   ${valText}
                 </td>`;
             })
@@ -336,13 +323,10 @@ export async function exportCustomerSummaryPdf(params: {
 
           return `
             <tr>
-              <td style="border:1px solid #64748b;padding:7px 10px;text-align:center;background:#ffffff;color:#0f172a;font-size:12.5px;white-space:nowrap;">
+              <td style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:9px 12px;text-align:left;background:#ffffff;color:#0f172a;font-size:12.5px;white-space:nowrap;">
                 ${escapeHtml(d.dateNumeric)}
               </td>
-              <td style="border:1px solid #64748b;padding:7px 10px;text-align:center;background:#ffffff;color:#0f172a;font-size:13px;font-weight:700;">
-                ${productCellLeft}
-              </td>
-              <td style="border:1px solid #64748b;padding:7px 10px;text-align:center;background:${wc.pdfBgHex};color:${wc.pdfTextHex};font-size:12.5px;font-weight:700;white-space:nowrap;">
+              <td style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:9px 12px;text-align:center;background:${wc.pdfBgHex};color:${wc.pdfTextHex};font-size:12.5px;font-weight:700;white-space:nowrap;">
                 ${escapeHtml(d.dayFullName)}
               </td>
               ${qtyCellsHtml}
@@ -354,47 +338,72 @@ export async function exportCustomerSummaryPdf(params: {
       const totalCellsHtml = table.productColumns
         .map(
           (col) => `
-          <td style="border:1px solid #334155;padding:8px 10px;text-align:right;background:#f8fafc;color:#b91c1c;font-size:14px;font-weight:700;">
-            ${col.totalKg.toLocaleString()} กก.
+          <td style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:10px 12px;text-align:center;background:#FFF3F2;color:#0f172a;font-size:15px;font-weight:800;">
+            ${col.totalKg.toLocaleString()}
+            ${
+              col.hasFixedPrice && !col.hasAnnouncedPrice
+                ? `<div style="font-size:11px;font-weight:600;color:#b91c1c;">(${col.totalFixedBaht.toLocaleString()} บ.)</div>`
+                : ''
+            }
           </td>`
         )
         .join('');
 
+      const cardFooterMsg =
+        table.shiftCode === 'A'
+          ? allPaid
+            ? 'ชำระเงินครบแล้ว'
+            : 'กรุณาชำระเงินก่อน 16:00 น. ของวันก่อนรับสินค้า'
+          : allPaid
+            ? 'ชำระเงินครบแล้ว'
+            : table.hasAnnouncedPrice && !table.hasFixedPrice
+              ? 'คิดราคาตามประกาศวันรับสินค้า'
+              : 'กรุณาตรวจสอบยอดและยืนยัน';
+
       const shiftTableBlock = createBlockEl(
         `
-        <div style="border:1px solid #cbd5e1;border-radius:6px;padding:14px 16px;background:#ffffff;">
+        <div style="border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;background:#ffffff;">
+          <div style="background:${bannerGrad};padding:14px 18px;color:#ffffff;display:flex;justify-content:space-between;align-items:flex-start;">
+            <div>
+              <div style="font-size:12px;opacity:0.92;font-weight:600;">กะที่จะเข้ารับ: ${escapeHtml(table.shiftShortTitle)} (${escapeHtml(table.shiftTimeRange)} น.)</div>
+              <div style="font-size:21px;font-weight:700;margin-top:2px;">ลูกค้า: ${escapeHtml(customerName)}</div>
+            </div>
+            <div style="text-align:right;">
+              ${
+                excelSummary.weekCode
+                  ? `<div style="display:inline-block;padding:3px 12px;border-radius:999px;background:rgba(255,255,255,0.22);font-size:12px;font-weight:700;">${escapeHtml(excelSummary.weekCode)}</div>`
+                  : ''
+              }
+              <div style="font-size:11px;opacity:0.9;margin-top:4px;">${escapeHtml(weekRangeLabel)}</div>
+            </div>
+          </div>
           <table style="width:100%;border-collapse:collapse;font-size:13px;">
             <thead>
-              <tr>
-                <th rowspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:center;background:#f8fafc;color:#0f172a;width:110px;font-weight:700;">
-                  วันที่
-                </th>
-                <th rowspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:center;background:#f8fafc;color:#0f172a;width:130px;font-weight:700;">
-                  <div>${escapeHtml(table.shiftShortTitle)}</div>
-                  <div style="font-size:10.5px;font-weight:500;color:#475569;margin-top:2px;">(${escapeHtml(table.shiftTimeRange)})</div>
-                </th>
-                <th rowspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:center;background:#f8fafc;color:#0f172a;width:96px;font-weight:700;">
-                  วัน
-                </th>
-                <th colspan="${colSpanCount}" style="border:1px solid #334155;padding:7px 10px;text-align:center;background:${shiftBannerBg};color:${shiftBannerText};font-size:13px;font-weight:700;">
-                  ${escapeHtml(shiftBannerLabel)}
-                </th>
+              <tr style="background:#FFF3F2;">
+                <th style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:8px 12px;text-align:left;color:#0f172a;width:130px;font-weight:700;">วันที่</th>
+                <th style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:8px 12px;text-align:center;color:#0f172a;width:120px;font-weight:700;">${escapeHtml(table.shiftShortTitle)}</th>
+                ${priceHeadersHtml}
               </tr>
-              <tr>${priceHeadersHtml}</tr>
-              <tr>${customerProductHeadersHtml}</tr>
+              <tr style="background:#ffffff;">
+                <th style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:8px 12px;"></th>
+                <th style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:8px 12px;text-align:center;color:#0f172a;font-weight:700;">วัน</th>
+                ${customerProductHeadersHtml}
+              </tr>
             </thead>
             <tbody>
               ${dayRowsHtml}
             </tbody>
             <tfoot>
-              <tr>
-                <td colspan="3" style="border:1px solid #334155;padding:8px 10px;text-align:right;background:#f8fafc;color:#0f172a;font-weight:700;">
-                  รวม ${escapeHtml(table.shiftShortTitle)} (${table.totalKg.toLocaleString()} กก.)
-                </td>
+              <tr style="background:#FFF3F2;">
+                <td style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:10px 12px;text-align:left;color:#0f172a;font-weight:700;">รวม (กก.)</td>
+                <td style="border-bottom:1px solid #e2e8f0;border-right:1px solid #e2e8f0;padding:10px 12px;"></td>
                 ${totalCellsHtml}
               </tr>
             </tfoot>
           </table>
+          <div style="padding:10px 14px;text-align:center;font-size:11.5px;color:#475569;background:#ffffff;">
+            ${escapeHtml(table.shiftShortTitle.replace('สินค้า', ''))} รับของ ${escapeHtml(table.shiftTimeRange)} น. • ${escapeHtml(cardFooterMsg)}
+          </div>
         </div>
         `,
         widthPx

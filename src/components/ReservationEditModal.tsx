@@ -82,14 +82,21 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
   const resBaseProd = normalizeProductBaseName(reservation.product);
   const ownShiftId = reservation.shiftId || `${initialShift.dayIndex}-${initialShift.shift}`;
 
+  const ownShiftChronoIdx = SHIFTS_14.findIndex((s) => s.id === ownShiftId);
+
   const getShiftAvailableAfterSelf = (code: ShiftCode) => {
     const sId = `${dayIndex}-${code}`;
+    const targetChronoIdx = SHIFTS_14.findIndex((s) => s.id === sId);
     const isClosed = code === 'A' ? dayInfo.isCurrAClosed : dayInfo.isCurrBClosed;
     const stock = code === 'A' ? dayInfo.currAShiftStock : dayInfo.tonightBShiftStock;
     const row = stock.rows.find((r) => normalizeProductBaseName(r.product) === baseProd);
     const currentRem = row?.signedRemainingKg ?? 0;
+    const isSelfIncludedChrono =
+      ownShiftChronoIdx >= 0 && targetChronoIdx >= 0
+        ? ownShiftChronoIdx <= targetChronoIdx
+        : ownShiftId === sId;
     const selfAllowance =
-      reservation.status !== 'ยกเลิก' && ownShiftId === sId && baseProd === resBaseProd
+      reservation.status !== 'ยกเลิก' && baseProd === resBaseProd && isSelfIncludedChrono
         ? reservation.kg
         : 0;
     return {

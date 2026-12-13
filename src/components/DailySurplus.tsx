@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DAYS_FULL,
   DAYS_SHORT,
@@ -10,6 +10,11 @@ import {
   useAppStore,
 } from '../store/useAppStore';
 import type { SurplusBid, SurplusBidItem, SurplusCondition, SurplusTabId } from '../types';
+import {
+  analyzeSurplusDocument,
+  prepareDocumentForAi,
+  type SurplusExtractionItem,
+} from '../utils/aiDocumentClient';
 import { getWeekdayColor } from '../utils/weekdayColors';
 
 const CORE_SURPLUS_DEFAULTS = ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
@@ -38,6 +43,7 @@ export const DailySurplus: React.FC = () => {
     showToast,
     getSaleDayInfo,
     addSurplusLot,
+    addSurplusLotsBatch,
     updateSurplusLot,
     deleteSurplusLot,
     addSurplusProduct,
@@ -110,6 +116,18 @@ export const DailySurplus: React.FC = () => {
   const [lotSearch, setLotSearch] = useState('');
   const [editingLotId, setEditingLotId] = useState<string | null>(null);
   const [editingLotKg, setEditingLotKg] = useState('');
+
+  // AI surplus image / file scanner state
+  const [showAiSurplusPanel, setShowAiSurplusPanel] = useState(false);
+  const [aiSurplusFile, setAiSurplusFile] = useState<File | null>(null);
+  const [aiSurplusPreviewUrl, setAiSurplusPreviewUrl] = useState<string | null>(null);
+  const [aiSurplusText, setAiSurplusText] = useState('');
+  const [aiSurplusLoading, setAiSurplusLoading] = useState(false);
+  const [aiSurplusError, setAiSurplusError] = useState<string | null>(null);
+  const [aiSurplusSummary, setAiSurplusSummary] = useState<string | null>(null);
+  const [aiSurplusItems, setAiSurplusItems] = useState<SurplusExtractionItem[]>([]);
+  const [aiSurplusDragActive, setAiSurplusDragActive] = useState(false);
+  const aiSurplusInputRef = useRef<HTMLInputElement | null>(null);
 
   // Add bid form (single or multi-item bundle)
   const [bidCustomer, setBidCustomer] = useState('');
@@ -219,6 +237,136 @@ export const DailySurplus: React.FC = () => {
       announcedPrice,
     });
     setLotKg('');
+  };
+
+  const handleSelectAiSurplusFile = async (file: File | null) => {
+    setAiSurplusError(null);
+    if (!file) {
+      setAiSurplusFile(null);
+      setAiSurplusPreviewUrl(null);
+      return;
+    }
+    setAiSurplusFile(file);
+    try {
+      const prepared = await prepareDocumentForAi(file);
+      if (prepared.previewDataUrl && prepared.mimeType.startsWith('image/')) {
+        setAiSurplusPreviewUrl(prepared.previewDataUrl);
+      } else {
+        setAiSurplusPreviewUrl(null);
+      }
+    } catch (err) {
+      setAiSurplusPreviewUrl(null);
+      setAiSurplusError(err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ที่เลือกได้');
+    }
+  };
+
+  const handlePasteAiSurplus = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        const pastedFile = item.getAsFile();
+        if (pastedFile) {
+          e.preventDefault();
+          const ext = pastedFile.type.split('/')[1] || 'png';
+          const namedFile = new File([pastedFile], `clipboard-surplus.${ext}`, {
+            type: pastedFile.type,
+          });
+          void handleSelectAiSurplusFile(namedFile);
+          showToast('วางรูปภาพจากคลิปบอร์ดแล้ว');
+          return;
+        }
+      }
+    }
+  };
+
+  const handleAnalyzeSurplusWithAi = async () => {
+    if (!aiSurplusFile && !aiSurplusText.trim()) {
+      setAiSurplusError('กรุณาเลือกรูปภาพ วางรูป (Ctrl+V) หรือพิมพ์รายการของเหลือก่อนให้ AI อ่าน');
+      return;
+    }
+    setAiSurplusLoading(true);
+    setAiSurplusError(null);
+    try {
+      const priceMap = productOptions.reduce<Record<string, number>>((acc, p) => {
+        acc[p] = getReferencePrice(p);
+        return acc;
+      }, {});
+      const { result, prepared } = await analyzeSurplusDocument({
+        products: productOptions,
+        announcedPrices: priceMap,
+        file: aiSurplusFile,
+        pastedText: aiSurplusText,
+      });
+      if (prepared?.previewDataUrl && prepared.mimeType.startsWith('image/')) {
+        setAiSurplusPreviewUrl(prepared.previewDataUrl);
+      }
+      const normalizedItems: SurplusExtractionItem[] = (result.items || []).map((it) => {
+        const rawName = String(it.product || '').trim();
+        const matchedOption =
+          productOptions.find(
+            (p) =>
+              p === rawName ||
+              normalizeProductBaseName(p) === normalizeProductBaseName(rawName)
+          ) || rawName;
+        const resolvedPrice =
+          it.announcedPrice > 0 ? it.announcedPrice : getReferencePrice(matchedOption);
+        return {
+          ...it,
+          product: matchedOption,
+          announcedPrice: resolvedPrice,
+        };
+      });
+      setAiSurplusSummary(result.summary);
+      setAiSurplusItems(normalizedItems);
+      if (normalizedItems.length === 0) {
+        setAiSurplusError(
+          'AI อ่านรูป/ไฟล์แล้วไม่พบรายการสินค้าที่เหลือ ลองถ่าย/ครอปเฉพาะตารางให้ชัดขึ้นหรือพิมพ์ข้อความเพิ่ม'
+        );
+      } else {
+        showToast(`AI อ่านพบของเหลือ ${normalizedItems.length} รายการ`);
+      }
+    } catch (err) {
+      setAiSurplusError(err instanceof Error ? err.message : 'ไม่สามารถอ่านรูปภาพด้วย AI ได้');
+    } finally {
+      setAiSurplusLoading(false);
+    }
+  };
+
+  const handleApplyAiSurplus = (mode: 'append' | 'replace') => {
+    const valid = aiSurplusItems.filter((it) => it.product.trim() && (Number(it.remainingKg) || 0) > 0);
+    if (valid.length === 0) {
+      setAiSurplusError('ไม่มีรายการที่มีน้ำหนักมากกว่า 0 กก. สำหรับบันทึก');
+      return;
+    }
+    const now = new Date();
+    const defaultLotCode = `L-${String(now.getDate()).padStart(2, '0')}${String(
+      now.getMonth() + 1
+    ).padStart(2, '0')}`;
+    const count = addSurplusLotsBatch(
+      valid.map((it) => ({
+        product: it.product.trim(),
+        lotCode: it.lotCode.trim() || defaultLotCode,
+        ageDays: Math.max(0, Math.round(Number(it.ageDays) || 0)),
+        condition: it.condition,
+        remainingKg: Number(it.remainingKg) || 0,
+        announcedPrice:
+          Number(it.announcedPrice) > 0
+            ? Math.round(Number(it.announcedPrice))
+            : getReferencePrice(it.product.trim()),
+      })),
+      mode
+    );
+    if (count > 0) {
+      setShowAiSurplusPanel(false);
+      setAiSurplusFile(null);
+      setAiSurplusPreviewUrl(null);
+      setAiSurplusText('');
+      setAiSurplusSummary(null);
+      setAiSurplusItems([]);
+      setAiSurplusError(null);
+    }
   };
 
   const handleAddDraftBidItem = () => {
@@ -503,7 +651,24 @@ export const DailySurplus: React.FC = () => {
                     เลือกสินค้าหรือเพิ่มชิ้นส่วนใหม่ได้ทันที พร้อมกำหนดราคาปกติอ้างอิง
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAiSurplusPanel((v) => !v);
+                      setAiSurplusError(null);
+                    }}
+                    className={`min-h-[40px] px-3 rounded-md border font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                      showAiSurplusPanel
+                        ? 'bg-brand-red text-white border-brand-red'
+                        : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red text-light-on-surface dark:text-dark-on-surface'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      {showAiSurplusPanel ? 'close' : 'document_scanner'}
+                    </span>
+                    <span>{showAiSurplusPanel ? 'ปิด AI อ่านรูป' : 'AI อ่านรูปของเหลือ'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setShowAddProductBox((v) => !v)}
@@ -527,6 +692,360 @@ export const DailySurplus: React.FC = () => {
                   </button>
                 </div>
               </div>
+
+              {/* AI Image / File Surplus Scanner Panel */}
+              {showAiSurplusPanel && (
+                <div
+                  onPaste={handlePasteAiSurplus}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setAiSurplusDragActive(true);
+                  }}
+                  onDragLeave={() => setAiSurplusDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setAiSurplusDragActive(false);
+                    const dropped = e.dataTransfer.files?.[0] || null;
+                    if (dropped) {
+                      void handleSelectAiSurplusFile(dropped);
+                    }
+                  }}
+                  className={`rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border p-gutter-sm md:p-gutter-md flex flex-col gap-gutter-sm transition-colors ${
+                    aiSurplusDragActive
+                      ? 'border-brand-red bg-light-surface-container dark:bg-dark-surface-container-high'
+                      : 'border-light-outline-variant dark:border-dark-outline-variant'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-[18px] text-brand-red" aria-hidden="true">
+                          photo_camera
+                        </span>
+                        <span>AI อ่านรายการของเหลือจากรูปภาพ / ใบเช็กสต็อก</span>
+                      </h3>
+                      <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        เลือกรูป ถ่ายภาพ ลากไฟล์มาวาง กด Ctrl+V วางรูปจาก LINE หรือวางข้อความ เพื่อให้ AI แยกชื่อสินค้าและน้ำหนัก (กก.)
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => aiSurplusInputRef.current?.click()}
+                      className="min-h-[42px] px-3.5 rounded-md bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        add_photo_alternate
+                      </span>
+                      <span>
+                        {aiSurplusFile ? aiSurplusFile.name : 'เลือกรูปภาพ / PDF / Excel (JPG, PNG)'}
+                      </span>
+                    </button>
+                    {(aiSurplusFile || aiSurplusText) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiSurplusFile(null);
+                          setAiSurplusPreviewUrl(null);
+                          setAiSurplusText('');
+                          setAiSurplusError(null);
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-md font-label text-label-sm text-light-error dark:text-dark-error hover:underline whitespace-nowrap shrink-0"
+                      >
+                        ล้างไฟล์/ข้อความ
+                      </button>
+                    )}
+                    <input
+                      ref={aiSurplusInputRef}
+                      type="file"
+                      accept="image/*,.pdf,.xlsx,.xls,.csv,.txt"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        void handleSelectAiSurplusFile(f);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </div>
+
+                  {aiSurplusPreviewUrl && (
+                    <div className="rounded-md overflow-hidden border border-light-outline-variant dark:border-dark-outline-variant bg-white dark:bg-dark-surface-container-lowest max-h-56 flex items-center justify-center p-2">
+                      <img
+                        src={aiSurplusPreviewUrl}
+                        alt="ตัวอย่างรูปภาพของเหลือสำหรับให้ AI อ่าน"
+                        referrerPolicy="no-referrer"
+                        className="max-h-52 w-auto object-contain rounded-sm"
+                      />
+                    </div>
+                  )}
+
+                  <textarea
+                    rows={2}
+                    value={aiSurplusText}
+                    onChange={(e) => setAiSurplusText(e.target.value)}
+                    placeholder="หรือวางข้อความ/รูปจาก LINE ที่นี่ (Ctrl+V) เช่น 'เหลือวันนี้: อกไก่ 350 กก., น่องติดสะโพก 180 กก. ค้าง 1 วัน, ปีกกลาง 95 กก.'"
+                    className="w-full p-2.5 rounded-md bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+
+                  {aiSurplusError && (
+                    <div className="rounded-md bg-light-error-container text-light-on-error-container px-3 py-2 font-label text-label-sm">
+                      {aiSurplusError}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={aiSurplusLoading}
+                    onClick={() => void handleAnalyzeSurplusWithAi()}
+                    className="min-h-[44px] w-full rounded-md bg-brand-red text-white font-label text-label-lg hover:bg-light-primary disabled:opacity-60 flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                      {aiSurplusLoading ? 'hourglass_top' : 'auto_awesome'}
+                    </span>
+                    <span>
+                      {aiSurplusLoading ? 'กำลังให้ AI อ่านรูปของเหลือ...' : 'ให้ AI อ่านรายการของเหลือ'}
+                    </span>
+                  </button>
+
+                  {aiSurplusItems.length > 0 && (
+                    <div className="flex flex-col gap-2.5 pt-3 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-label text-label-sm text-success dark:text-success-container">
+                          {aiSurplusSummary}
+                        </p>
+                        <div className="flex items-center gap-3 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          <span>
+                            {aiSurplusItems.length} รายการ · รวม{' '}
+                            {Math.round(
+                              aiSurplusItems.reduce((s, it) => s + (Number(it.remainingKg) || 0), 0) *
+                                100
+                            ) / 100}{' '}
+                            กก.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAiSurplusItems((prev) => [
+                                ...prev,
+                                {
+                                  product: productOptions[0] || 'อกไก่',
+                                  remainingKg: 0,
+                                  ageDays: 0,
+                                  condition: 'ปกติ',
+                                  announcedPrice: getReferencePrice(productOptions[0] || 'อกไก่'),
+                                  lotCode: '',
+                                  note: '',
+                                },
+                              ])
+                            }
+                            className="font-label text-label-sm text-brand-red dark:text-dark-primary hover:underline whitespace-nowrap shrink-0"
+                          >
+                            + เพิ่มแถว
+                          </button>
+                        </div>
+                      </div>
+
+                      <datalist id="ai-surplus-product-list">
+                        {productOptions.map((p) => (
+                          <option key={p} value={p} />
+                        ))}
+                      </datalist>
+
+                      <div className="max-h-80 overflow-y-auto flex flex-col gap-2 pr-0.5">
+                        {aiSurplusItems.map((item, idx) => {
+                          const isNewProduct =
+                            Boolean(item.product.trim()) &&
+                            !productOptions.includes(item.product.trim());
+                          return (
+                            <div
+                              key={`${idx}-${item.lotCode}`}
+                              className="rounded-md bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-2.5 flex flex-col gap-2"
+                            >
+                              <div className="grid grid-cols-12 gap-2 items-end">
+                                <div className="col-span-12 sm:col-span-4 flex flex-col gap-0.5">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <label className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                      สินค้า
+                                    </label>
+                                    {isNewProduct && (
+                                      <span className="font-label text-[11px] text-brand-red dark:text-dark-primary">
+                                        สินค้าใหม่ (เพิ่มอัตโนมัติ)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <input
+                                    type="text"
+                                    list="ai-surplus-product-list"
+                                    value={item.product}
+                                    onChange={(e) => {
+                                      const nextName = e.target.value;
+                                      setAiSurplusItems((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx
+                                            ? {
+                                                ...row,
+                                                product: nextName,
+                                                announcedPrice:
+                                                  productOptions.includes(nextName) &&
+                                                  row.announcedPrice <= 0
+                                                    ? getReferencePrice(nextName)
+                                                    : row.announcedPrice,
+                                              }
+                                            : row
+                                        )
+                                      );
+                                    }}
+                                    className="w-full min-h-[38px] px-2.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                                  />
+                                </div>
+
+                                <div className="col-span-5 sm:col-span-2 flex flex-col gap-0.5">
+                                  <label className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                    เหลือ (กก.)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={item.remainingKg}
+                                    onChange={(e) => {
+                                      const val = Math.max(0, Number(e.target.value) || 0);
+                                      setAiSurplusItems((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, remainingKg: val } : row
+                                        )
+                                      );
+                                    }}
+                                    className="w-full min-h-[38px] px-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right tabular-nums"
+                                  />
+                                </div>
+
+                                <div className="col-span-5 sm:col-span-2 flex flex-col gap-0.5">
+                                  <label className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                    ราคาปกติ (บ.)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={10000}
+                                    value={item.announcedPrice}
+                                    onChange={(e) => {
+                                      const val = Math.max(0, Number(e.target.value) || 0);
+                                      setAiSurplusItems((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, announcedPrice: val } : row
+                                        )
+                                      );
+                                    }}
+                                    className="w-full min-h-[38px] px-2 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right tabular-nums"
+                                  />
+                                </div>
+
+                                <div className="col-span-6 sm:col-span-2 flex flex-col gap-0.5">
+                                  <label className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                    สภาพ
+                                  </label>
+                                  <select
+                                    value={item.condition}
+                                    onChange={(e) => {
+                                      const cond = e.target.value as SurplusCondition;
+                                      setAiSurplusItems((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, condition: cond } : row
+                                        )
+                                      );
+                                    }}
+                                    className="w-full min-h-[38px] px-1.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm"
+                                  >
+                                    <option value="ปกติ">ปกติ (ใหม่)</option>
+                                    <option value="ดี">ดี</option>
+                                    <option value="พอใช้">พอใช้</option>
+                                    <option value="ควรรีบขาย">ควรรีบขาย</option>
+                                  </select>
+                                </div>
+
+                                <div className="col-span-4 sm:col-span-1 flex flex-col gap-0.5">
+                                  <label className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                    อายุ(วัน)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={30}
+                                    value={item.ageDays}
+                                    onChange={(e) => {
+                                      const age = Math.max(0, Math.round(Number(e.target.value) || 0));
+                                      setAiSurplusItems((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, ageDays: age } : row
+                                        )
+                                      );
+                                    }}
+                                    className="w-full min-h-[38px] px-1.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-right tabular-nums"
+                                  />
+                                </div>
+
+                                <div className="col-span-2 sm:col-span-1 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAiSurplusItems((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    aria-label={`ลบแถว ${item.product}`}
+                                    className="w-9 h-[38px] rounded-sm flex items-center justify-center text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container/40 transition-colors"
+                                  >
+                                    <span className="material-symbols-outlined text-[18px]">close</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {(item.lotCode || item.note) && (
+                                <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                  {[
+                                    item.lotCode ? `ล็อต ${item.lotCode}` : '',
+                                    item.note ? item.note : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {state.surplusLots.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleApplyAiSurplus('append')}
+                            className="min-h-[42px] px-3 rounded-md bg-brand-red text-white font-label text-label-md hover:bg-light-primary whitespace-nowrap"
+                          >
+                            เพิ่มต่อจากของเดิม ({aiSurplusItems.length} รายการ)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleApplyAiSurplus('replace')}
+                            className="min-h-[42px] px-3 rounded-md bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-md text-light-on-surface dark:text-dark-on-surface whitespace-nowrap"
+                          >
+                            ล้างของเดิมแล้วใช้ชุดนี้แทน
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleApplyAiSurplus('append')}
+                          className="min-h-[42px] w-full px-4 rounded-md bg-brand-red text-white font-label text-label-md hover:bg-light-primary whitespace-nowrap"
+                        >
+                          บันทึกของเหลือทั้งหมด ({aiSurplusItems.length} รายการ)
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Inline Add Custom Surplus Product Panel */}
               {showAddProductBox && (

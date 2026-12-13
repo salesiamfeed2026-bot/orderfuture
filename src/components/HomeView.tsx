@@ -344,13 +344,13 @@ export const HomeView: React.FC = () => {
             </div>
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
               <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                หักช่องทาง / ทบเมื่อวาน
+                หักช่องทาง / ทบจากเมื่อวาน
               </span>
               <span className="font-mono text-title-md">
                 {daySummary.totalDeductedKg.toLocaleString()} กก.
               </span>
               <span className="block font-mono text-[11px] text-light-primary dark:text-dark-primary">
-                ทบเมื่อวาน {(daySummary.currAShiftStock.totalPrevCarryoverKg + daySummary.tonightBShiftStock.totalPrevCarryoverKg).toLocaleString()} กก.
+                ทบเมื่อวาน {daySummary.currAShiftStock.totalPrevCarryoverKg.toLocaleString()} กก.
               </span>
             </div>
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
@@ -366,7 +366,7 @@ export const HomeView: React.FC = () => {
             </div>
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
               <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                เหลือสะสม (A / B)
+                เหลือสะสมสิ้นวัน (หลัง กะ B)
               </span>
               <span
                 className={`font-mono text-title-md ${
@@ -378,7 +378,7 @@ export const HomeView: React.FC = () => {
                 {daySummary.totalSignedRemainingKg.toLocaleString()} กก.
               </span>
               <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                A {daySummary.currAShiftStock.totalSignedRemainingKg.toLocaleString()} · B {daySummary.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()}
+                หลัง A {daySummary.currAShiftStock.totalSignedRemainingKg.toLocaleString()} · สิ้น B {daySummary.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()}
               </span>
             </div>
           </div>
@@ -410,7 +410,7 @@ export const HomeView: React.FC = () => {
                   </div>
                   <div className="font-mono text-[11px] opacity-80">
                     มี {row.netSupplyKg} · จอง {row.reservedKg}
-                    {row.pulledFromPrevKg > 0 ? ` · ทบ +${row.pulledFromPrevKg}` : ''}
+                    {row.prevCarryoverKg > 0 ? ` · ทบเข้า +${row.prevCarryoverKg}` : ''}
                   </div>
                 </div>
               );
@@ -545,22 +545,20 @@ export const HomeView: React.FC = () => {
             <span className="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">
               schedule
             </span>
-            <span>ระบบบัญชีสต็อกแบบ Excel (แยก กะ A และ กะ B · ทบสะสมอัตโนมัติ)</span>
+            <span>ระบบบัญชีสต็อก 14 กะ (ทบต่อเนื่องทุกกะตามเวลาจริง)</span>
           </h3>
           <div className="grid grid-cols-1 gap-gutter-xs font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
             <p>
               <strong className="text-light-on-surface dark:text-dark-on-surface">
                 1. กะ A เช้า (06:00–15:40 น.):
               </strong>{' '}
-              นับยอดที่มีวันนี้แยกเฉพาะกะ A และทบยอดเหลือเมื่อวานเป็น{' '}
-              <strong className="text-light-on-surface dark:text-dark-on-surface">เหลือสะสม</strong> ให้อัตโนมัติ (ชำระก่อน 16:00 น. วันก่อนรับ)
+              รับของเหลือจาก <strong className="text-light-on-surface dark:text-dark-on-surface">กะ B คืนก่อนหน้า</strong> + ยอดผลิตกะ A เช้านี้ • ของที่ขายไม่หมดทบไปขายต่อกะ B ค่ำวันนี้ทันที (ชำระก่อน 16:00 น. วันก่อนรับ)
             </p>
             <p>
               <strong className="text-light-on-surface dark:text-dark-on-surface">
                 2. กะ B ค่ำ (20:00–04:00 น.):
               </strong>{' '}
-              แยกบัญชีอิสระจาก กะ A ทบยอดสะสมต่อเนื่องรายวัน • หากกะใดขาดสามารถกด{' '}
-              <strong className="text-light-on-surface dark:text-dark-on-surface">ดึงข้ามกะ</strong> หรือโยกลูกค้าไปรับอีกกะได้ทันที
+              รวมของเหลือจาก <strong className="text-light-on-surface dark:text-dark-on-surface">กะ A เช้าวันนี้</strong> + ยอดผลิตกะ B ค่ำนี้ • ของที่ขายไม่หมดทบไปขายต่อกะ A เช้าวันถัดไปอัตโนมัติ
             </p>
             <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
               รอบสัปดาห์นี้: อาทิตย์ {formatThaiDayDate(state.weekStartDate, 0)} – เสาร์ {formatSaleDayDate(state.weekStartDate, 6)}

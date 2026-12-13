@@ -39,8 +39,23 @@ export interface QuoteExtractionResult {
   attachmentSummary: string;
 }
 
+export interface SurplusExtractionItem {
+  product: string;
+  remainingKg: number;
+  ageDays: number;
+  condition: 'ปกติ' | 'ดี' | 'พอใช้' | 'ควรรีบขาย';
+  announcedPrice: number;
+  lotCode: string;
+  note: string;
+}
+
+export interface SurplusExtractionResult {
+  summary: string;
+  items: SurplusExtractionItem[];
+}
+
 export interface AnalyzeDocumentPayload {
-  mode: 'production' | 'quote';
+  mode: 'production' | 'quote' | 'surplus';
   products?: string[];
   announcedPrices?: Record<string, number>;
   weekStartDate?: string;
@@ -106,12 +121,12 @@ function buildContentParts(payload: AnalyzeDocumentPayload, promptText: string) 
 
 export async function analyzeDocumentWithGemini(
   payload: AnalyzeDocumentPayload
-): Promise<ProductionExtractionResult | QuoteExtractionResult> {
+): Promise<ProductionExtractionResult | QuoteExtractionResult | SurplusExtractionResult> {
   const ai = getAiClient();
   const productList =
     Array.isArray(payload.products) && payload.products.length > 0
-      ? payload.products.slice(0, 30).map((p) => String(p).slice(0, 60))
-      : ['อก', 'โครง', 'น่องติดสะโพก', 'สันใน'];
+      ? payload.products.slice(0, 60).map((p) => String(p).slice(0, 60))
+      : ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
 
   if (payload.mode === 'production') {
     const promptText = [
@@ -193,6 +208,126 @@ export async function analyzeDocumentWithGemini(
     return {
       summary: String(parsed.summary || `อ่านได้ ${entries.length} รายการ`).slice(0, 300),
       entries,
+    };
+  }
+
+  if (payload.mode === 'surplus') {
+    const surplusPriceContext = Object.entries(payload.announcedPrices || {})
+      .slice(0, 60)
+      .map(([k, v]) => `${String(k).slice(0, 40)}: ${Number(v) || 0} บ.`)
+      .join(', ');
+
+    const surplusPrompt = [
+      'กรุณาอ่านรูปภาพ ตารางสต็อก กระดานจดยอด หรือข้อความสรุปของเหลือประจำวัน (ไก่สด/ชิ้นส่วนไก่) และสกัดรายการสินค้าที่เหลือทั้งหมดพร้อมน้ำหนัก (กก.)',
+      `รายการสินค้าที่มีในระบบ (หากตรงหรือใกล้เคียงให้แมปชื่อให้ตรง): ${productList.join(', ')}`,
+      `ราคาอ้างอิงในระบบ: ${surplusPriceContext || 'ใช้ตามเอกสารหรือระบุ 0'}`,
+      'กติกาการอ่านและแปลงข้อมูล:',
+      '- อ่านเฉพาะรายการที่ยังมียอดคงเหลือ (remainingKg > 0) หากรายการใดเหลือ 0 หมดแล้ว หรือถูกขีดฆ่า/ขายหมด ไม่ต้องนำมา',
+      '- ชื่อสินค้า (product): ถ้าตรงกับรายการในระบบให้ใช้ชื่อในระบบ (เช่น อก/อกล้วน -> อกไก่ ถ้าในรายการมี อกไก่, โครง -> โครงไก่, นส./น่องสะโพก -> น่องติดสะโพก) แต่ถ้าเป็นชิ้นส่วนอื่นที่ไม่อยู่ในรายการ (เช่น ปีกกลาง, ปีกบน, ตีนไก่, ตับไก่, เอ็นข้อไก่, หนังไก่, ข้อสั้น, เศษ BL, สะโพก) ให้ใช้ชื่อชิ้นส่วนนั้นตามจริงจากรูปอย่างชัดเจน',
+      '- จำนวนที่เหลือ (remainingKg): แปลงเป็นกิโลกรัมเสมอ (1 ตัน = 1,000 กก. เช่น 1.5 ตัน = 1500, หรือถ้าเป็นลัง/ถุงที่มีน้ำหนักต่อหน่วยระบุชัดเจนเช่น 10 ลัง x 12 กก. ให้คูณเป็น 120 และอธิบายใน note)',
+      '- สภาพสินค้า (condition): เลือกหนึ่งใน "ปกติ", "ดี", "พอใช้", "ควรรีบขาย" (หากระบุตกเกรด/ช้ำ/ค้างหลายวัน/ต้องรีบปล่อย/เร่งระบาย -> "ควรรีบขาย", หากระบุพอใช้/นิ่ม -> "พอใช้", หากระบุดี -> "ดี", นอกนั้น -> "ปกติ")',
+      '- อายุสินค้า (ageDays): จำนวนวันค้าง (เช่น "ค้าง 1 วัน"=1, "2 วัน"=2, "เมื่อวาน"=1, ของใหม่/วันนี้=0)',
+      '- ราคาปกติ/ราคาอ้างอิง (announcedPrice): ถ้าระบุราคาต่อกก. ในรูป (เช่น @58, 62.-, ราคา 45) ให้ใส่ตัวเลขนั้น ถ้าไม่มีให้ใส่ 0',
+      '- รหัสล็อต/วันที่ (lotCode): รหัสล็อตหรือวันที่ผลิตจากรูป (เช่น "12/12", "กะ B", "L-1212") ถ้าไม่มีให้เว้นว่าง ""',
+      '- หมายเหตุ (note): รายละเอียดเพิ่มเติมสั้น ๆ จากรูป เช่น จำนวนถุง/ลัง เกรด หรือข้อความต้นฉบับ',
+      '- ห้ามเดาตัวเลขที่ไม่มีในรูปภาพหรือข้อความเด็ดขาด',
+    ].join('\n');
+
+    const surplusResponse = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: buildContentParts(payload, surplusPrompt),
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction:
+          'คุณเป็นผู้ช่วยฝ่ายขายโรงงานไก่สด อ่านรูปภาพใบเช็กสต็อก กระดานไวท์บอร์ด ภาพตาราง Excel หรือแชท LINE สรุปของเหลือรายวันภาษาไทย แล้วสกัดเป็นรายการ JSON ที่ครบถ้วนและแม่นยำ',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: {
+              type: Type.STRING,
+              description: 'สรุปสั้น ๆ เป็นภาษาไทยว่าอ่านพบของเหลือกี่รายการ รวมกี่กิโลกรัม และมีข้อสังเกตอะไรบ้าง',
+            },
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  product: { type: Type.STRING, description: 'ชื่อชิ้นส่วนสินค้า' },
+                  remainingKg: { type: Type.NUMBER, description: 'น้ำหนักที่เหลือเป็นกิโลกรัม' },
+                  ageDays: { type: Type.INTEGER, description: 'อายุของเหลือ (จำนวนวัน เช่น 0, 1, 2)' },
+                  condition: {
+                    type: Type.STRING,
+                    description: 'สภาพสินค้า: ปกติ, ดี, พอใช้, หรือ ควรรีบขาย',
+                  },
+                  announcedPrice: {
+                    type: Type.NUMBER,
+                    description: 'ราคาปกติ/อ้างอิงต่อ กก. ถ้าระบุในภาพ (ไม่มีใส่ 0)',
+                  },
+                  lotCode: { type: Type.STRING, description: 'รหัสล็อตหรือวันที่ผลิต (ถ้ามี)' },
+                  note: { type: Type.STRING, description: 'หมายเหตุสั้น ๆ เช่น จำนวนลัง หรือรายละเอียดเกรด' },
+                },
+                required: [
+                  'product',
+                  'remainingKg',
+                  'ageDays',
+                  'condition',
+                  'announcedPrice',
+                  'lotCode',
+                  'note',
+                ],
+              },
+            },
+          },
+          required: ['summary', 'items'],
+        },
+      },
+    });
+
+    const sRaw = (surplusResponse.text ?? '{}').trim();
+    const sParsed = JSON.parse(sRaw) as Partial<SurplusExtractionResult>;
+    const normalizeCondition = (rawCond: unknown): SurplusExtractionItem['condition'] => {
+      const txt = String(rawCond || '').trim();
+      if (txt.includes('รีบ') || txt.includes('ตกเกรด') || txt.includes('เร่ง') || txt.includes('ช้ำ')) {
+        return 'ควรรีบขาย';
+      }
+      if (txt.includes('พอใช้')) return 'พอใช้';
+      if (txt.includes('ดี')) return 'ดี';
+      return 'ปกติ';
+    };
+
+    const items: SurplusExtractionItem[] = Array.isArray(sParsed.items)
+      ? sParsed.items
+          .slice(0, 60)
+          .map((it) => {
+            const rawKg = Number(it.remainingKg) || 0;
+            const remainingKg = Math.max(0, Math.round(rawKg * 100) / 100);
+            const rawPrice = Number(it.announcedPrice) || 0;
+            const announcedPrice =
+              Number.isFinite(rawPrice) && rawPrice > 0
+                ? Math.min(10000, Math.round(rawPrice))
+                : 0;
+            const rawAge = Number(it.ageDays);
+            const ageDays = Number.isFinite(rawAge) && rawAge >= 0 ? Math.min(30, Math.round(rawAge)) : 0;
+            return {
+              product: String(it.product || '').trim().slice(0, 80),
+              remainingKg,
+              ageDays,
+              condition: normalizeCondition(it.condition),
+              announcedPrice,
+              lotCode: String(it.lotCode || '').trim().slice(0, 40),
+              note: String(it.note || '').trim().slice(0, 120),
+            };
+          })
+          .filter((it) => it.product && it.remainingKg > 0)
+      : [];
+
+    const totalKg = Math.round(items.reduce((s, it) => s + it.remainingKg, 0) * 100) / 100;
+    return {
+      summary: String(
+        sParsed.summary || `อ่านพบของเหลือ ${items.length} รายการ (รวม ${totalKg.toLocaleString()} กก.)`
+      ).slice(0, 300),
+      items,
     };
   }
 

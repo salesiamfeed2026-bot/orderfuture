@@ -130,7 +130,7 @@ export function buildProductionSummaryReportData(
     totalNetSupplyKg += shiftAData.weekNetSupply + shiftBData.weekNetSupply;
     totalDeductedKg += shiftAData.weekDeducted + shiftBData.weekDeducted;
     totalBookedKg += shiftAData.weekReserved + shiftBData.weekReserved;
-    weekEndCumulativeKg += shiftAData.endCumulative + shiftBData.endCumulative;
+    weekEndCumulativeKg += shiftBData.endCumulative;
 
     productShiftOverview.push({
       product: prod,
@@ -252,7 +252,7 @@ export function buildProductionSummaryLineText(data: ProductionSummaryReportData
       p.shiftBEndCumulativeKg < 0
         ? `ขาด ${Math.abs(p.shiftBEndCumulativeKg).toLocaleString()}`
         : `เหลือ ${p.shiftBEndCumulativeKg.toLocaleString()}`;
-    return `• ${p.product}: กะ A มี ${p.shiftANetSupplyKg.toLocaleString()} จอง ${p.shiftAReservedKg.toLocaleString()} (${endA}) | กะ B มี ${p.shiftBNetSupplyKg.toLocaleString()} จอง ${p.shiftBReservedKg.toLocaleString()} (${endB})`;
+    return `• ${p.product}: กะ A สุทธิ ${p.shiftANetSupplyKg.toLocaleString()} จอง ${p.shiftAReservedKg.toLocaleString()} (หลัง A ${endA}) → กะ B สุทธิ ${p.shiftBNetSupplyKg.toLocaleString()} จอง ${p.shiftBReservedKg.toLocaleString()} (สิ้น B ${endB})`;
   });
 
   const customerLines =

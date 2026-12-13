@@ -99,8 +99,8 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
     const announcedPrice =
       state.announcedPrices[prod] ?? state.announcedPrices[baseProd] ?? 60;
     const shiftHeaderTitle = isShiftA
-      ? 'สินค้ากะ A (เช้า 06:00–15:40)'
-      : 'สินค้ากะ B (ค่ำ 20:00–04:00)';
+      ? 'กะ A เช้า (06:00–15:40 · รับทบจากคืนก่อน)'
+      : 'กะ B ค่ำ (20:00–04:00 · รับทบจากกะเช้า)';
 
     let weekRawProd = 0;
     let weekNetSupply = 0;
@@ -288,7 +288,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
                   colSpan={Math.max(1, customerCols.length)}
                   className={`py-1 px-2 border-r border-light-outline-variant dark:border-dark-outline-variant text-center font-semibold ${customerBannerClass}`}
                 >
-                  ลูกค้าที่เข้ารับ ({customerCols.length} ราย)
+                  ลูกค้าที่เข้ารับรอบนี้ ({customerCols.length} ราย)
                 </th>
                 <th
                   rowSpan={3}
@@ -922,7 +922,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
 
       {/* Quiet Formula Legend */}
       <p className="font-label text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-        กดแก้เลขในช่อง &quot;ยอดที่มี (กก.)&quot; ได้ตรงๆ · กดยอดลูกค้าเพื่อแก้ไขหรือย้ายรอบ · &quot;เหลือท้ายกะ&quot; แสดงยอดเฉพาะกะนั้น ส่วน &quot;ยอดคงเหลือสะสม&quot; รวมทบจากวันก่อนหน้า
+        กดแก้เลขในช่อง &quot;ยอดที่มี (กก.)&quot; ได้ตรงๆ · กดยอดลูกค้าเพื่อแก้ไขหรือย้ายรอบ · &quot;ยอดคงเหลือสะสม&quot; ทบต่อเนื่องตามเวลาจริง (กะ A เช้า → กะ B ค่ำ → กะ A วันถัดไปอัตโนมัติ)
       </p>
       {selectedDayIndex !== undefined && (
         <span className="sr-only">

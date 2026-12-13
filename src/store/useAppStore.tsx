@@ -262,7 +262,7 @@ export function formatTeamShiftBadge(
   const saleDate = formatThaiDateByOffset(weekStartDate, saleOffset);
   const pickup = getCustomerPickupWindow(code, fallbackLabel);
   const prodVerb = code === 'B' ? 'ผลิตค่ำ' : 'ผลิตเช้า';
-  return `กะ ${code} (${prodVerb} ${prodDate}) → ${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
+  return `กะ ${code} (${prodVerb} ${prodDate}) • ลูกค้า${pickup.periodLabel} ${saleDate} (${pickup.timeRange})`;
 }
 
 export function formatCustomerPickupLabel(
@@ -1426,6 +1426,12 @@ interface AppContextValue {
   addSurplusLot: (
     lot: Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'> & { announcedPrice?: number }
   ) => void;
+  addSurplusLotsBatch: (
+    lots: Array<
+      Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'> & { announcedPrice?: number }
+    >,
+    mode?: 'append' | 'replace'
+  ) => number;
   updateSurplusLot: (
     lotId: string,
     patch: { remainingKg?: number; soldKg?: number; condition?: SurplusCondition }
@@ -3263,21 +3269,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleDayClosed = (dayIndex: number) => {
-    const aId = `${dayIndex}-A`;
-    const bId = `${dayIndex}-B`;
-    const shouldClose = !state.closedShifts?.[aId] || !state.closedShifts?.[bId];
-    const dayName = DAYS_FULL[dayIndex] || '';
+    const normalized = ((Math.round(dayIndex) % 7) + 7) % 7;
+    const prevDayIndex = (normalized + 6) % 7;
+    const prevBId = `${prevDayIndex}-B`;
+    const currAId = `${normalized}-A`;
+    const currBId = `${normalized}-B`;
+    const isCurrentlyHoliday =
+      normalized === 0
+        ? !!state.closedShifts?.[currAId]
+        : !!state.closedShifts?.[currAId] && !!state.closedShifts?.[prevBId];
+    const shouldCloseHoliday = !isCurrentlyHoliday;
+    const dayName = DAYS_FULL[normalized] || '';
+    const prevDayName = DAYS_FULL[prevDayIndex] || '';
     const logEntry = {
       id: makeDocId('log'),
       time: formatNowTime(),
-      message: shouldClose ? `ตั้งวัน${dayName}เป็นวันหยุด (ปิดทั้ง 2 กะ)` : `เปิดขายปกติ วัน${dayName}`,
+      message: shouldCloseHoliday
+        ? normalized === 0
+          ? `ตั้งวัน${dayName}เป็นวันหยุด (ปิด ${dayName}เช้า • เริ่มผลิตใหม่ ${dayName}ค่ำ)`
+          : `ตั้งวัน${dayName}เป็นวันหยุด (ปิด ${prevDayName}ค่ำ + ${dayName}เช้า • เริ่มผลิตใหม่ ${dayName}ค่ำ)`
+        : normalized === 0
+          ? `เปิดขายปกติ วัน${dayName}`
+          : `เปิดขายปกติ วัน${dayName} (เปิด ${prevDayName}ค่ำ + ${dayName}เช้า)`,
     };
     setState((prev) => {
-      const nextClosed = {
-        ...(prev.closedShifts || {}),
-        [aId]: shouldClose,
-        [bId]: shouldClose,
-      };
+      const nextClosed = { ...(prev.closedShifts || {}) };
+      if (normalized === 0) {
+        nextClosed[currAId] = shouldCloseHoliday;
+        if (shouldCloseHoliday) nextClosed[currBId] = false;
+      } else if (shouldCloseHoliday) {
+        nextClosed[prevBId] = true;
+        nextClosed[currAId] = true;
+        nextClosed[currBId] = false;
+      } else {
+        nextClosed[prevBId] = false;
+        nextClosed[currAId] = false;
+        nextClosed[currBId] = false;
+      }
       const nextDraft: AppState = {
         ...prev,
         closedShifts: nextClosed,
@@ -3291,42 +3319,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
       };
     });
-    showToast(shouldClose ? `ปิดวันหยุด: วัน${dayName}` : `เปิดขายปกติ: วัน${dayName}`);
+    showToast(
+      shouldCloseHoliday
+        ? normalized === 0
+          ? `หยุดวัน${dayName} (ปิดเช้า • เริ่มผลิตใหม่ค่ำ)`
+          : `หยุดวัน${dayName} (ปิด ${prevDayName}ค่ำ + ${dayName}เช้า • เริ่มผลิตใหม่ค่ำ)`
+        : `เปิดขายปกติ: วัน${dayName}`
+    );
   };
 
   const toggleSaleDayClosed = (dayIndex: number) => {
-    const normalized = ((dayIndex % 7) + 7) % 7;
-    const currAShiftId = `${normalized}-A`;
-    const currBShiftId = `${normalized}-B`;
-    const shouldClose = !state.closedShifts?.[currAShiftId] || !state.closedShifts?.[currBShiftId];
-    const dayName = DAYS_FULL[normalized] || '';
-    const logEntry = {
-      id: makeDocId('log'),
-      time: formatNowTime(),
-      message: shouldClose
-        ? `ตั้งวัน${dayName}เป็นวันหยุด (ปิดกะ A และ กะ B)`
-        : `เปิดวันขาย${dayName}ปกติ`,
-    };
-    setState((prev) => {
-      const nextClosed = {
-        ...(prev.closedShifts || {}),
-        [currAShiftId]: shouldClose,
-        [currBShiftId]: shouldClose,
-      };
-      const nextDraft: AppState = {
-        ...prev,
-        closedShifts: nextClosed,
-        auditLogs: [logEntry, ...prev.auditLogs],
-      };
-      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
-      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
-      void writeAuditLogCloud(logEntry);
-      return {
-        ...nextDraft,
-        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
-      };
-    });
-    showToast(shouldClose ? `ปิดวันหยุด: วัน${dayName}` : `เปิดวันขาย${dayName}แล้ว`);
+    toggleDayClosed(dayIndex);
   };
 
   const getDayProductShiftDeductions = (
@@ -3336,6 +3339,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isBClosed: boolean
   ): { dedA: number; dedB: number } => {
     const baseProd = normalizeProductBaseName(prod);
+    const prevDayIdx = (dayIdx + 6) % 7;
+    const isPrevBClosed = dayIdx === 0 ? false : !!state.closedShifts?.[`${prevDayIdx}-B`];
+    const isHolidayClosed = isAClosed && (dayIdx === 0 || isPrevBClosed);
+
     if (dayIdx === 1 && state.deductionMode === 'shift') {
       const mapA = state.deductionsByShift?.A?.[prod] || state.deductionsByShift?.A?.[baseProd] || {};
       const mapB = state.deductionsByShift?.B?.[prod] || state.deductionsByShift?.B?.[baseProd] || {};
@@ -3343,6 +3350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const dedB = isBClosed ? 0 : state.channels.reduce((s, ch) => s + (mapB[ch] || 0), 0);
       return { dedA, dedB };
     }
+    if (isHolidayClosed) return { dedA: 0, dedB: 0 };
     const dayDeducts =
       state.deductionsByDay?.[dayIdx] || (dayIdx === 1 ? state.deductions : {}) || {};
     const prodChannels = dayDeducts[prod] || dayDeducts[baseProd] || {};
@@ -3352,66 +3360,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { dedA: 0, dedB: 0 };
   };
 
-  // Excel-style 7-day independent cumulative computation for กะ A and กะ B (อา. -> ส.)
+  // Unified chronological 14-shift stock pipeline (0-A -> 0-B -> 1-A -> 1-B -> ... -> 6-A -> 6-B):
+  // Leftover from กะ A automatically flows into กะ B of the same day, and leftover from กะ B flows into กะ A of the next morning.
   const saleDaysMap = useMemo<Record<number, SaleDayInfo>>(() => {
-    const runningCumA: Record<string, number> = {};
-    const runningCumB: Record<string, number> = {};
-    const fifoQueueA: Record<string, { dayIndex: number; dateLabel: string; remainingKg: number }[]> = {};
-    const fifoQueueB: Record<string, { dayIndex: number; dateLabel: string; remainingKg: number }[]> = {};
+    const runningCum: Record<string, number> = {};
+    const fifoQueue: Record<
+      string,
+      { dayIndex: number; dateLabel: string; shiftCode: ShiftCode; remainingKg: number }[]
+    > = {};
 
     state.products.forEach((p) => {
-      runningCumA[p] = 0;
-      runningCumB[p] = 0;
-      fifoQueueA[p] = [];
-      fifoQueueB[p] = [];
-    });
-
-    // Parse cross-shift pull events matching the current week's dates from auditLogs
-    const dateLabelToDayIdx = new Map<string, number>();
-    SALE_DAY_ORDER.forEach((d) => {
-      dateLabelToDayIdx.set(formatSaleDayDate(state.weekStartDate, d), d);
-    });
-    const crossShiftPullsMap: Record<string, StockProvenanceSource[]> = {};
-    (state.auditLogs || []).forEach((log) => {
-      const m = log.message.match(
-        /^โยก(.+?)\s+\+[\d,]+\s+กก\.\s*→\s*(.+?)\s+กะ\s+([AB])\s+\(ดึงจาก\s+(.+)\)$/
-      );
-      if (!m) return;
-      const baseProd = normalizeProductBaseName(m[1].trim());
-      const targetDayIdx = dateLabelToDayIdx.get(m[2].trim());
-      const targetShiftCode = m[3] as ShiftCode;
-      if (targetDayIdx === undefined) return;
-      const targetKey = `${targetDayIdx}-${targetShiftCode}__${baseProd}`;
-      const legsRaw = m[4].split(',');
-      const sources: StockProvenanceSource[] = [];
-      legsRaw.forEach((leg) => {
-        const lm = leg.trim().match(/^(.+?)\s+กะ\s+([AB])\s+\+([\d,]+)\s+กก\.$/);
-        if (!lm) return;
-        const fromDateLabel = lm[1].trim();
-        const fromDayIdx = dateLabelToDayIdx.get(fromDateLabel);
-        const fromShiftCode = lm[2] as ShiftCode;
-        const kg = Number(lm[3].replace(/,/g, '')) || 0;
-        if (kg > 0) {
-          sources.push({
-            fromDayIndex: fromDayIdx ?? targetDayIdx,
-            fromDateLabel,
-            fromShiftCode,
-            kg,
-            kind: 'cross-shift',
-          });
-        }
-      });
-      if (sources.length > 0) {
-        crossShiftPullsMap[targetKey] = [
-          ...(crossShiftPullsMap[targetKey] || []),
-          ...sources,
-        ];
-      }
+      runningCum[p] = 0;
+      fifoQueue[p] = [];
     });
 
     const consumeFifo = (
-      queue: { dayIndex: number; dateLabel: string; remainingKg: number }[],
-      shiftCode: ShiftCode,
+      queue: { dayIndex: number; dateLabel: string; shiftCode: ShiftCode; remainingKg: number }[],
       neededKg: number
     ): StockProvenanceSource[] => {
       let rem = neededKg;
@@ -3423,7 +3387,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           used.push({
             fromDayIndex: head.dayIndex,
             fromDateLabel: head.dateLabel,
-            fromShiftCode: shiftCode,
+            fromShiftCode: head.shiftCode,
             kg: take,
             kind: 'carryover',
           });
@@ -3442,7 +3406,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return sources
         .map(
           (s) =>
-            `${s.kind === 'cross-shift' ? 'ดึงจาก' : 'ทบจาก'} ${s.fromDateLabel} กะ ${s.fromShiftCode} (+${s.kg.toLocaleString()} กก.)`
+            `ทบจาก ${s.fromDateLabel} กะ ${s.fromShiftCode} (+${s.kg.toLocaleString()} กก.)`
         )
         .join(' · ');
     };
@@ -3553,54 +3517,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .filter((r) => normalizeProductBaseName(r.product) === baseProd)
           .reduce((s, r) => s + r.kg, 0);
 
-        const prevCarryA = runningCumA[prod] || 0;
-        const prevCarryB = runningCumB[prod] || 0;
-
+        // Step 1: กะ A เช้า receives cumulative leftover from previous chronological shift (yesterday's กะ B)
+        const prevCarryA = runningCum[prod] || 0;
         const dailyNetA = netSupplyA - reservedAKg;
-        const dailyNetB = netSupplyB - reservedBKg;
-
         const cumRemainingA = prevCarryA + dailyNetA;
-        const cumRemainingB = prevCarryB + dailyNetB;
-
         const pulledFromPrevA =
           prevCarryA > 0 && dailyNetA < 0 ? Math.min(prevCarryA, -dailyNetA) : 0;
-        const pulledFromPrevB =
-          prevCarryB > 0 && dailyNetB < 0 ? Math.min(prevCarryB, -dailyNetB) : 0;
 
-        const carryoverSourcesA =
-          pulledFromPrevA > 0 ? consumeFifo(fifoQueueA[prod], 'A', pulledFromPrevA) : [];
+        const pulledSourcesA =
+          pulledFromPrevA > 0 ? consumeFifo(fifoQueue[prod], pulledFromPrevA) : [];
         if (dailyNetA > 0 && cumRemainingA > 0) {
           const addedKg = prevCarryA < 0 ? Math.min(dailyNetA, cumRemainingA) : dailyNetA;
           if (addedKg > 0) {
-            fifoQueueA[prod].push({
+            fifoQueue[prod].push({
               dayIndex: normalized,
               dateLabel: currDateLabel,
+              shiftCode: 'A',
               remainingKg: addedKg,
             });
           }
         }
+        runningCum[prod] = cumRemainingA;
 
-        const carryoverSourcesB =
-          pulledFromPrevB > 0 ? consumeFifo(fifoQueueB[prod], 'B', pulledFromPrevB) : [];
+        // Step 2: กะ B ค่ำ receives cumulative leftover directly from today's กะ A
+        const prevCarryB = runningCum[prod] || 0;
+        const dailyNetB = netSupplyB - reservedBKg;
+        const cumRemainingB = prevCarryB + dailyNetB;
+        const pulledFromPrevB =
+          prevCarryB > 0 && dailyNetB < 0 ? Math.min(prevCarryB, -dailyNetB) : 0;
+
+        const pulledSourcesB =
+          pulledFromPrevB > 0 ? consumeFifo(fifoQueue[prod], pulledFromPrevB) : [];
         if (dailyNetB > 0 && cumRemainingB > 0) {
           const addedKg = prevCarryB < 0 ? Math.min(dailyNetB, cumRemainingB) : dailyNetB;
           if (addedKg > 0) {
-            fifoQueueB[prod].push({
+            fifoQueue[prod].push({
               dayIndex: normalized,
               dateLabel: currDateLabel,
+              shiftCode: 'B',
               remainingKg: addedKg,
             });
           }
         }
-
-        const crossPullsA = crossShiftPullsMap[`${currAShiftId}__${baseProd}`] || [];
-        const crossPullsB = crossShiftPullsMap[`${currBShiftId}__${baseProd}`] || [];
-
-        const pulledSourcesA = [...carryoverSourcesA, ...crossPullsA];
-        const pulledSourcesB = [...carryoverSourcesB, ...crossPullsB];
-
-        runningCumA[prod] = cumRemainingA;
-        runningCumB[prod] = cumRemainingB;
+        runningCum[prod] = cumRemainingB;
 
         currARows.push({
           product: prod,
@@ -3641,18 +3600,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const reservedBaht = Math.round(
           dayMatchingRes.reduce((s, r) => s + (r.useAnnouncedPrice ? 0 : r.kg * r.price), 0)
         );
-        const combinedCumSigned = cumRemainingA + cumRemainingB;
+        // End-of-day cumulative balance is กะ B's ending balance (since กะ A already flowed into กะ B)
+        const combinedCumSigned = cumRemainingB;
 
         return {
           product: prod,
           sourceKg: prodAKg + prodBKg,
           netSupplyKg: netSupplyA + netSupplyB,
-          prevCarryoverKg: prevCarryA + prevCarryB,
+          prevCarryoverKg: prevCarryA,
           dailyNetKg: dailyNetA + dailyNetB,
           pulledFromPrevKg: pulledFromPrevA + pulledFromPrevB,
           prevBSourceKg: prodBKg,
           prevBReservedKg: reservedBKg,
-          carryoverFromPrevNightKg: prevCarryA + prevCarryB,
+          carryoverFromPrevNightKg: prevCarryA,
           currASourceKg: prodAKg,
           currANetSupplyKg: netSupplyA,
           currACumulativeKg: cumRemainingA,
@@ -3721,7 +3681,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isPrevBClosed: cur.isPrevBClosed,
         isCurrAClosed: cur.isCurrAClosed,
         isCurrBClosed: cur.isCurrBClosed,
-        isSaleDayClosed: cur.isCurrAClosed && cur.isCurrBClosed,
+        isSaleDayClosed:
+          (cur.isCurrAClosed && cur.isCurrBClosed) ||
+          (cur.isCurrAClosed && (d === 0 || cur.isPrevBClosed)),
         prevBShiftStock,
         currAShiftStock: cur.currAShiftStock,
         morningPoolStock: cur.currAShiftStock,
@@ -5139,139 +5101,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const getOppositePullableKg = (
-    targetDayIndex: number,
-    targetShiftCode: ShiftCode,
-    product: string
+    _targetDayIndex: number,
+    _targetShiftCode: ShiftCode,
+    _product: string
   ): number => {
-    const dIdx = ((Math.round(targetDayIndex) % 7) + 7) % 7;
-    const sourceShiftCode: ShiftCode = targetShiftCode === 'A' ? 'B' : 'A';
-    const baseProd = normalizeProductBaseName(product);
-    const targetInfo = saleDaysMap[dIdx];
-    const targetStock =
-      targetShiftCode === 'A' ? targetInfo.currAShiftStock : targetInfo.tonightBShiftStock;
-    if (targetStock.isClosed) return 0;
-
-    // Max pullable from opposite shift up through day `dIdx`, preserving non-negative cumulative balances on source days 0..dIdx
-    let totalPullable = 0;
-    let minFutureRemaining = Infinity;
-    for (let k = dIdx; k >= 0; k--) {
-      const kInfo = saleDaysMap[k];
-      const kStock = sourceShiftCode === 'A' ? kInfo.currAShiftStock : kInfo.tonightBShiftStock;
-      const row = kStock.rows.find((r) => normalizeProductBaseName(r.product) === baseProd);
-      const cumRem = row?.signedRemainingKg ?? 0;
-      minFutureRemaining = Math.min(minFutureRemaining, cumRem);
-      if (minFutureRemaining <= 0) break;
-      const shiftId = `${k}-${sourceShiftCode}`;
-      if (state.closedShifts?.[shiftId]) continue;
-      const rawProd =
-        state.shiftProduction[shiftId]?.[product] ??
-        state.shiftProduction[shiftId]?.[baseProd] ??
-        0;
-      const safeHere = Math.max(0, Math.min(rawProd, minFutureRemaining - totalPullable));
-      totalPullable += safeHere;
-    }
-    return Math.max(0, Math.round(totalPullable));
+    // Stock now flows continuously in chronological order (กะ A -> กะ B -> กะ A วันถัดไป)
+    return 0;
   };
 
   const pullStockFromOppositeShift = (
-    targetDayIndex: number,
-    targetShiftCode: ShiftCode,
-    product: string,
-    kg: number
+    _targetDayIndex: number,
+    _targetShiftCode: ShiftCode,
+    _product: string,
+    _kg: number
   ): boolean => {
-    const wanted = Math.round(kg || 0);
-    if (wanted <= 0) return false;
-    const dIdx = ((Math.round(targetDayIndex) % 7) + 7) % 7;
-    const sourceShiftCode: ShiftCode = targetShiftCode === 'A' ? 'B' : 'A';
-    const targetShiftId = `${dIdx}-${targetShiftCode}`;
-    if (state.closedShifts?.[targetShiftId]) {
-      showToast('รอบปลายทางปิดหยุดอยู่');
-      return false;
-    }
-
-    const baseProd = normalizeProductBaseName(product);
-    const planMoves: { fromShiftId: string; takeKg: number }[] = [];
-    let remainingToPull = wanted;
-    let minFutureRemaining = Infinity;
-    let pulledSoFar = 0;
-
-    for (let k = dIdx; k >= 0 && remainingToPull > 0; k--) {
-      const kInfo = saleDaysMap[k];
-      const kStock = sourceShiftCode === 'A' ? kInfo.currAShiftStock : kInfo.tonightBShiftStock;
-      const row = kStock.rows.find((r) => normalizeProductBaseName(r.product) === baseProd);
-      const cumRem = row?.signedRemainingKg ?? 0;
-      minFutureRemaining = Math.min(minFutureRemaining, cumRem);
-      const availableBudget = Math.max(0, minFutureRemaining - pulledSoFar);
-      if (availableBudget <= 0) break;
-
-      const fromShiftId = `${k}-${sourceShiftCode}`;
-      if (state.closedShifts?.[fromShiftId]) continue;
-      const exactKey =
-        state.shiftProduction[fromShiftId]?.[product] !== undefined
-          ? product
-          : state.shiftProduction[fromShiftId]?.[baseProd] !== undefined
-            ? baseProd
-            : product;
-      const rawProd = state.shiftProduction[fromShiftId]?.[exactKey] || 0;
-      const take = Math.min(remainingToPull, rawProd, availableBudget);
-      if (take > 0) {
-        planMoves.push({ fromShiftId, takeKg: take });
-        remainingToPull -= take;
-        pulledSoFar += take;
-      }
-    }
-
-    if (planMoves.length === 0 || pulledSoFar <= 0) {
-      showToast(`ไม่มีสต็อก ${product} ในกะ ${sourceShiftCode} ให้ดึงมาเติม`);
-      return false;
-    }
-
-    const targetDateLabel = formatSaleDayDate(state.weekStartDate, dIdx);
-    const legTexts = planMoves
-      .map((m) => {
-        const [fdStr, fc] = m.fromShiftId.split('-');
-        const fd = Number(fdStr);
-        return `${formatSaleDayDate(state.weekStartDate, fd)} กะ ${fc} +${m.takeKg.toLocaleString()} กก.`;
-      })
-      .join(', ');
-    const logEntry = {
-      id: makeDocId('log'),
-      time: formatNowTime(),
-      message: `โยก${product} +${pulledSoFar.toLocaleString()} กก. → ${targetDateLabel} กะ ${targetShiftCode} (ดึงจาก ${legTexts})`,
-    };
-
-    setState((prev) => {
-      const nextProd = { ...prev.shiftProduction };
-      planMoves.forEach(({ fromShiftId, takeKg }) => {
-        const curFrom = nextProd[fromShiftId] || {};
-        nextProd[fromShiftId] = {
-          ...curFrom,
-          [product]: Math.max(0, (curFrom[product] || 0) - takeKg),
-        };
-      });
-      const curTo = nextProd[targetShiftId] || {};
-      nextProd[targetShiftId] = {
-        ...curTo,
-        [product]: (curTo[product] || 0) + pulledSoFar,
-      };
-      const nextDraft: AppState = {
-        ...prev,
-        shiftProduction: nextProd,
-        auditLogs: [logEntry, ...prev.auditLogs],
-      };
-      const nextPlan = extractWeekPlanFromState(nextDraft, prev.weekStartDate);
-      void syncWeekPlanCloud(prev.weekStartDate, nextPlan);
-      void writeAuditLogCloud(logEntry);
-      return {
-        ...nextDraft,
-        weeklyPlans: { ...(prev.weeklyPlans || {}), [prev.weekStartDate]: nextPlan },
-      };
-    });
-
-    showToast(
-      `ดึง ${product} ${pulledSoFar.toLocaleString()} กก. จากกะ ${sourceShiftCode} มาเติมกะ ${targetShiftCode} แล้ว`
-    );
-    return true;
+    showToast('ระบบทบสต็อกต่อเนื่องจากกะก่อนหน้าให้อัตโนมัติแล้ว');
+    return false;
   };
 
   const submitApproval = (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>): string => {
@@ -5491,6 +5336,104 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `${path}/${nextLot.id}`));
     }
     showToast('เพิ่มของเหลือแล้ว');
+  };
+
+  const addSurplusLotsBatch = (
+    lots: Array<
+      Omit<SurplusLot, 'id' | 'soldKg' | 'announcedPrice'> & { announcedPrice?: number }
+    >,
+    mode: 'append' | 'replace' = 'append'
+  ): number => {
+    const validInputs = lots.filter((l) => (Number(l.remainingKg) || 0) > 0 && String(l.product || '').trim());
+    if (validInputs.length === 0) return 0;
+
+    const coreSet = new Set(['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน', ...state.products]);
+    let nextSurplusProducts = [...(state.surplusProducts || [])];
+    const nextSurplusPrices: Record<string, number> = { ...(state.surplusPrices || {}) };
+    let customChanged = false;
+    let priceChanged = false;
+
+    const newLots: SurplusLot[] = validInputs.map((lot) => {
+      const cleanProduct = String(lot.product || '').trim().slice(0, 80);
+      const baseKey = normalizeProductBaseName(cleanProduct);
+      const explicitPrice =
+        typeof lot.announcedPrice === 'number' &&
+        Number.isFinite(lot.announcedPrice) &&
+        lot.announcedPrice > 0
+          ? Math.min(10000, Math.round(lot.announcedPrice))
+          : null;
+      const announced =
+        explicitPrice ??
+        nextSurplusPrices[cleanProduct] ??
+        state.announcedPrices[cleanProduct] ??
+        state.announcedPrices[baseKey] ??
+        60;
+
+      if (
+        !coreSet.has(cleanProduct) &&
+        !nextSurplusProducts.includes(cleanProduct) &&
+        nextSurplusProducts.length < 60
+      ) {
+        nextSurplusProducts = [...nextSurplusProducts, cleanProduct];
+        customChanged = true;
+      }
+      if (explicitPrice !== null && nextSurplusPrices[cleanProduct] !== announced) {
+        nextSurplusPrices[cleanProduct] = announced;
+        priceChanged = true;
+      }
+
+      return {
+        product: cleanProduct,
+        lotCode: String(lot.lotCode || '').trim().slice(0, 40) || `L-${String(new Date().getDate()).padStart(2, '0')}${String(new Date().getMonth() + 1).padStart(2, '0')}`,
+        ageDays: Math.max(0, Math.min(30, Math.round(Number(lot.ageDays) || 0))),
+        condition: lot.condition || 'ปกติ',
+        remainingKg: Math.max(0, Math.round((Number(lot.remainingKg) || 0) * 100) / 100),
+        soldKg: 0,
+        announcedPrice: announced,
+        id: makeDocId('lot'),
+      };
+    });
+
+    const previousLots = mode === 'replace' ? state.surplusLots : [];
+
+    setState((prev) => ({
+      ...prev,
+      surplusLots: mode === 'replace' ? newLots : [...newLots, ...prev.surplusLots],
+      surplusProducts: nextSurplusProducts,
+      surplusPrices: nextSurplusPrices,
+    }));
+
+    if (customChanged || priceChanged) {
+      void syncWorkspacePatch({
+        surplusProducts: nextSurplusProducts,
+        surplusPrices: nextSurplusPrices,
+      });
+    }
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const path = `workspaces/${workspaceId}/surplusLots`;
+      previousLots.forEach((oldLot) => {
+        const docPath = `${path}/${oldLot.id}`;
+        void deleteDoc(doc(db, docPath)).catch((err) =>
+          handleFirestoreError(err, OperationType.DELETE, docPath)
+        );
+      });
+      newLots.forEach((nextLot) => {
+        void setDoc(doc(db, path, nextLot.id), {
+          ...buildSurplusLotDocPayload(nextLot, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch((err) => handleFirestoreError(err, OperationType.CREATE, `${path}/${nextLot.id}`));
+      });
+    }
+
+    const totalKg = Math.round(newLots.reduce((s, l) => s + l.remainingKg, 0) * 100) / 100;
+    showToast(
+      mode === 'replace'
+        ? `แทนที่ของเหลือ ${newLots.length} รายการ (รวม ${totalKg.toLocaleString()} กก.) แล้ว`
+        : `เพิ่มของเหลือ ${newLots.length} รายการ (รวม ${totalKg.toLocaleString()} กก.) แล้ว`
+    );
+    return newLots.length;
   };
 
   const updateSurplusLot = (
@@ -6974,6 +6917,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     savedWeekDates,
     isCurrentWeekSaved,
     addSurplusLot,
+    addSurplusLotsBatch,
     updateSurplusLot,
     deleteSurplusLot,
     addSurplusProduct,

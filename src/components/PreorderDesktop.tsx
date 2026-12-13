@@ -207,7 +207,7 @@ export const PreorderDesktop: React.FC = () => {
                 </span>
               </div>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ตาราง 7 วัน (อา.–ส.) แยก กะ A (06:00–15:40) และ กะ B (20:00–04:00) · ยอดเหลือเมื่อวานทบสะสมวันถัดไปให้อัตโนมัติ
+                ตาราง 7 วัน (อา.–ส.) เรียงตามเวลา กะ A (06:00–15:40) → กะ B (20:00–04:00) · สต็อกเหลือทบต่อเนื่องข้ามกะอัตโนมัติ
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -409,7 +409,7 @@ export const PreorderDesktop: React.FC = () => {
                 ตารางกรอกยอดผลิต 14 กะ (เรียง อาทิตย์ → เสาร์ · กะ A เช้า → กะ B ค่ำ)
               </h2>
               <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                แต่ละวันประกอบด้วย กะ A เช้า (06:00–15:40) และ กะ B ค่ำ (20:00–04:00) · ยอดเหลือทบสะสมเฉพาะกะอัตโนมัติ
+                แต่ละวันมีรอบรับของ กะ A เช้า (06:00–15:40) และ กะ B ค่ำ (20:00–04:00) · สินค้าเหลือจากทุกกะทบขายต่อเนื่องกะถัดไปอัตโนมัติ
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">

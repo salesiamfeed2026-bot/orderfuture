@@ -1,4 +1,9 @@
-import type { ApprovalEvidenceType, ApprovalRequestType, ShiftCode } from '../types';
+import type {
+  ApprovalEvidenceType,
+  ApprovalRequestType,
+  ShiftCode,
+  SurplusCondition,
+} from '../types';
 
 export interface ProductionExtractionEntry {
   dayIndex: number;
@@ -37,6 +42,21 @@ export interface QuoteExtractionResult {
   marketRefDate?: string;
   evidenceType?: ApprovalEvidenceType;
   attachmentSummary: string;
+}
+
+export interface SurplusExtractionItem {
+  product: string;
+  remainingKg: number;
+  ageDays: number;
+  condition: SurplusCondition;
+  announcedPrice: number;
+  lotCode: string;
+  note: string;
+}
+
+export interface SurplusExtractionResult {
+  summary: string;
+  items: SurplusExtractionItem[];
 }
 
 export interface PreparedDocumentInput {
@@ -291,6 +311,42 @@ export async function analyzeQuoteDocument(params: {
   const data = (await res.json()) as QuoteExtractionResult & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || 'AI ไม่สามารถอ่านไฟล์ขอราคาได้');
+  }
+  return { result: data, prepared };
+}
+
+export async function analyzeSurplusDocument(params: {
+  products: string[];
+  announcedPrices: Record<string, number>;
+  file?: File | null;
+  pastedText?: string;
+}): Promise<{ result: SurplusExtractionResult; prepared: PreparedDocumentInput | null }> {
+  const prepared = params.file ? await prepareDocumentForAi(params.file) : null;
+  const combinedText = [prepared?.textContent, params.pastedText?.trim()]
+    .filter(Boolean)
+    .join('\n\n');
+
+  if (!prepared?.base64Data && !combinedText) {
+    throw new Error('กรุณาเลือกรูปภาพ ไฟล์ หรือวางข้อความรายการของเหลือก่อนให้ AI อ่าน');
+  }
+
+  const res = await fetch('/api/ai/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'surplus',
+      products: params.products,
+      announcedPrices: params.announcedPrices,
+      fileName: prepared?.fileName,
+      mimeType: prepared?.mimeType,
+      base64Data: prepared?.base64Data,
+      textContent: combinedText || undefined,
+    }),
+  });
+
+  const data = (await res.json()) as SurplusExtractionResult & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'AI ไม่สามารถอ่านรูปของเหลือได้');
   }
   return { result: data, prepared };
 }
