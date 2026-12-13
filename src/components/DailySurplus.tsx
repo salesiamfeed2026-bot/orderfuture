@@ -328,7 +328,9 @@ export const DailySurplus: React.FC = () => {
         showToast(`AI อ่านพบของเหลือ ${normalizedItems.length} รายการ`);
       }
     } catch (err) {
-      setAiSurplusError(err instanceof Error ? err.message : 'ไม่สามารถอ่านรูปภาพด้วย AI ได้');
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถอ่านรูปภาพด้วย AI ได้';
+      setAiSurplusError(msg);
+      showToast(msg);
     } finally {
       setAiSurplusLoading(false);
     }
@@ -790,8 +792,14 @@ export const DailySurplus: React.FC = () => {
                   />
 
                   {aiSurplusError && (
-                    <div className="rounded-md bg-light-error-container text-light-on-error-container px-3 py-2 font-label text-label-sm">
-                      {aiSurplusError}
+                    <div
+                      role="alert"
+                      className="rounded-md bg-light-error-container text-light-on-error-container px-3 py-2 font-label text-label-sm flex items-start gap-2"
+                    >
+                      <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
+                        error
+                      </span>
+                      <span>{aiSurplusError}</span>
                     </div>
                   )}
 

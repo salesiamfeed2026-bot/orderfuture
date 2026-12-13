@@ -146,7 +146,7 @@ async function compressImageDataUrl(dataUrl: string): Promise<{ mimeType: string
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const maxDim = 1600;
+      const maxDim = 1280;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         const scale = Math.min(maxDim / width, maxDim / height);
@@ -163,7 +163,7 @@ async function compressImageDataUrl(dataUrl: string): Promise<{ mimeType: string
         return;
       }
       ctx.drawImage(img, 0, 0, width, height);
-      const outUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const outUrl = canvas.toDataURL('image/jpeg', 0.8);
       const base64Data = outUrl.split(',')[1] || '';
       resolve({ mimeType: 'image/jpeg', base64Data, previewDataUrl: outUrl });
     };
@@ -178,6 +178,26 @@ async function compressImageDataUrl(dataUrl: string): Promise<{ mimeType: string
     };
     img.src = dataUrl;
   });
+}
+
+async function parseAnalyzeResponse<T>(res: Response, fallbackMsg: string): Promise<T> {
+  const rawText = await res.text();
+  let parsed: (T & { error?: string }) | null = null;
+  try {
+    parsed = rawText ? (JSON.parse(rawText) as T & { error?: string }) : null;
+  } catch {
+    parsed = null;
+  }
+  if (!res.ok) {
+    if (res.status === 413) {
+      throw new Error('ไฟล์มีขนาดใหญ่เกินไป กรุณาครอปภาพหรือลดขนาดไฟล์แล้วลองใหม่');
+    }
+    throw new Error(parsed?.error || `${fallbackMsg} (HTTP ${res.status})`);
+  }
+  if (!parsed) {
+    throw new Error(fallbackMsg);
+  }
+  return parsed;
 }
 
 export async function prepareDocumentForAi(file: File): Promise<PreparedDocumentInput> {
@@ -215,7 +235,7 @@ export async function prepareDocumentForAi(file: File): Promise<PreparedDocument
     };
   }
 
-  if (mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(lowerName)) {
+  if (mime.startsWith('image/') || /\.(png|jpe?g|jfif|webp|gif|heic|bmp|avif|tiff?)$/i.test(lowerName)) {
     const rawDataUrl = await readFileAsDataUrl(file);
     const compressed = await compressImageDataUrl(rawDataUrl);
     return {
@@ -272,10 +292,10 @@ export async function analyzeProductionDocument(params: {
     }),
   });
 
-  const data = (await res.json()) as ProductionExtractionResult & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || 'AI ไม่สามารถอ่านเอกสารผลิตได้');
-  }
+  const data = await parseAnalyzeResponse<ProductionExtractionResult>(
+    res,
+    'AI ไม่สามารถอ่านเอกสารผลิตได้'
+  );
   return { result: data, prepared };
 }
 
@@ -308,10 +328,10 @@ export async function analyzeQuoteDocument(params: {
     }),
   });
 
-  const data = (await res.json()) as QuoteExtractionResult & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || 'AI ไม่สามารถอ่านไฟล์ขอราคาได้');
-  }
+  const data = await parseAnalyzeResponse<QuoteExtractionResult>(
+    res,
+    'AI ไม่สามารถอ่านไฟล์ขอราคาได้'
+  );
   return { result: data, prepared };
 }
 
@@ -344,9 +364,9 @@ export async function analyzeSurplusDocument(params: {
     }),
   });
 
-  const data = (await res.json()) as SurplusExtractionResult & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || 'AI ไม่สามารถอ่านรูปของเหลือได้');
-  }
+  const data = await parseAnalyzeResponse<SurplusExtractionResult>(
+    res,
+    'AI ไม่สามารถอ่านรูปของเหลือได้'
+  );
   return { result: data, prepared };
 }

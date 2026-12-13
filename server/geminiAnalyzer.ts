@@ -96,8 +96,9 @@ function buildContentParts(payload: AnalyzeDocumentPayload, promptText: string) 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
   if (payload.base64Data && payload.mimeType) {
-    const cleanMime = String(payload.mimeType).trim().toLowerCase();
-    if (ALLOWED_INLINE_MIMES.has(cleanMime) && payload.base64Data.length <= 14_000_000) {
+    const rawMime = String(payload.mimeType).trim().toLowerCase();
+    const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    if (ALLOWED_INLINE_MIMES.has(rawMime) && payload.base64Data.length <= 14_000_000) {
       parts.push({
         inlineData: {
           mimeType: cleanMime,
@@ -117,6 +118,22 @@ function buildContentParts(payload: AnalyzeDocumentPayload, promptText: string) 
 
   parts.push({ text: combinedText });
   return { parts };
+}
+
+function safeParseGeminiJson<T>(rawText: string | undefined): T {
+  const trimmed = (rawText ?? '').trim();
+  if (!trimmed) {
+    throw new Error('AI ไม่ส่งข้อมูลกลับมา กรุณาลองกดอ่านใหม่อีกครั้ง');
+  }
+  const cleaned = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    throw new Error('รูปแบบข้อมูลที่ AI ส่งกลับอ่านไม่ได้ กรุณาลองใหม่อีกครั้ง');
+  }
 }
 
 export async function analyzeDocumentWithGemini(
@@ -181,8 +198,7 @@ export async function analyzeDocumentWithGemini(
       },
     });
 
-    const raw = (response.text ?? '{}').trim();
-    const parsed = JSON.parse(raw) as Partial<ProductionExtractionResult>;
+    const parsed = safeParseGeminiJson<Partial<ProductionExtractionResult>>(response.text);
     const entries = Array.isArray(parsed.entries)
       ? parsed.entries
           .map((e) => {
@@ -284,8 +300,7 @@ export async function analyzeDocumentWithGemini(
       },
     });
 
-    const sRaw = (surplusResponse.text ?? '{}').trim();
-    const sParsed = JSON.parse(sRaw) as Partial<SurplusExtractionResult>;
+    const sParsed = safeParseGeminiJson<Partial<SurplusExtractionResult>>(surplusResponse.text);
     const normalizeCondition = (rawCond: unknown): SurplusExtractionItem['condition'] => {
       const txt = String(rawCond || '').trim();
       if (txt.includes('รีบ') || txt.includes('ตกเกรด') || txt.includes('เร่ง') || txt.includes('ช้ำ')) {
@@ -410,8 +425,7 @@ export async function analyzeDocumentWithGemini(
     },
   });
 
-  const qRaw = (quoteResponse.text ?? '{}').trim();
-  const qParsed = JSON.parse(qRaw) as Partial<QuoteExtractionResult>;
+  const qParsed = safeParseGeminiJson<Partial<QuoteExtractionResult>>(quoteResponse.text);
   const normalizedItems: QuoteExtractionItem[] = Array.isArray(qParsed.priceItems)
     ? qParsed.priceItems
         .slice(0, 10)

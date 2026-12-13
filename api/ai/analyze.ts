@@ -17,7 +17,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
   try {
     const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body) as AnalyzeDocumentPayload;
-    if (!body || (body.mode !== 'production' && body.mode !== 'quote')) {
+    if (!body || (body.mode !== 'production' && body.mode !== 'quote' && body.mode !== 'surplus')) {
       res.status(400).json({ error: 'Invalid analyze mode' });
       return;
     }
@@ -30,6 +30,14 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   } catch (err) {
     console.error('Vercel Gemini API analyze error:', err);
     const rawMsg = err instanceof Error ? err.message : 'ไม่สามารถวิเคราะห์เอกสารได้';
-    res.status(500).json({ error: rawMsg });
+    const status =
+      rawMsg.includes('GEMINI_API_KEY')
+        ? 500
+        : rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429')
+          ? 429
+          : rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('API_KEY_INVALID')
+            ? 403
+            : 500;
+    res.status(status).json({ error: rawMsg });
   }
 }
