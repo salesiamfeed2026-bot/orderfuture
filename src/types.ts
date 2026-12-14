@@ -8,7 +8,7 @@ export type ScreenId =
   | 'settings';
 
 export type PreorderTabId = 'prod' | 'deduct' | 'reserve' | 'audit' | 'docs';
-export type SurplusTabId = 'stock' | 'bids' | 'analyze';
+export type SurplusTabId = 'stock' | 'bids' | 'boss' | 'analyze';
 export type ShiftCode = 'A' | 'B';
 export type ReservationStatus = 'จอง' | 'คอนเฟิร์ม' | 'ยกเลิก';
 export type SurplusCondition = 'ปกติ' | 'ดี' | 'พอใช้' | 'ควรรีบขาย';

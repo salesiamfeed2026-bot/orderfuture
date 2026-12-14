@@ -15,7 +15,7 @@ import {
   prepareDocumentForAi,
   type SurplusExtractionItem,
 } from '../utils/aiDocumentClient';
-import { exportElementToPng } from '../utils/pdfExport';
+import { exportElementToPdf, exportElementToPng } from '../utils/pdfExport';
 import { getWeekdayColor } from '../utils/weekdayColors';
 
 const CORE_SURPLUS_DEFAULTS = ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
@@ -154,6 +154,12 @@ export const DailySurplus: React.FC = () => {
   const [shareCustomPrices, setShareCustomPrices] = useState<Record<string, string>>({});
   const [isExportingSharePng, setIsExportingSharePng] = useState(false);
   const shareCardRef = useRef<HTMLDivElement | null>(null);
+
+  // Boss executive summary state
+  const [bossSearch, setBossSearch] = useState('');
+  const [bossSort, setBossSort] = useState<'value-desc' | 'pct-desc' | 'kg-desc'>('value-desc');
+  const [isExportingBossFile, setIsExportingBossFile] = useState<'png' | 'pdf' | null>(null);
+  const bossReportRef = useRef<HTMLDivElement | null>(null);
 
   // Add bid form (single or multi-item bundle)
   const [bidCustomer, setBidCustomer] = useState('');
@@ -556,6 +562,7 @@ export const DailySurplus: React.FC = () => {
   const tabs: { id: SurplusTabId; label: string; icon: string }[] = [
     { id: 'stock', label: 'สรุปของเหลือ', icon: 'inventory' },
     { id: 'bids', label: 'ข้อเสนอลูกค้า', icon: 'request_quote' },
+    { id: 'boss', label: 'สรุปให้หัวหน้า', icon: 'assignment' },
     { id: 'analyze', label: 'ควรขายใคร', icon: 'analytics' },
   ];
 
@@ -746,6 +753,238 @@ export const DailySurplus: React.FC = () => {
       showToast('ไม่สามารถสร้างรูปภาพได้ กรุณาลองใหม่อีกครั้ง');
     } finally {
       setIsExportingSharePng(false);
+    }
+  };
+
+  const bossCustomerSummaries = useMemo(() => {
+    const highestOfferByProduct: Record<string, { maxPrice: number; topCustomer: string }> = {};
+    optimalSurplusPlan.bidEvaluations.forEach((ev) => {
+      ev.bid.items.forEach((it) => {
+        const prod = it.product.trim();
+        if (!prod || it.pricePerKg <= 0) return;
+        const cur = highestOfferByProduct[prod];
+        if (!cur || it.pricePerKg > cur.maxPrice) {
+          highestOfferByProduct[prod] = {
+            maxPrice: it.pricePerKg,
+            topCustomer: ev.bid.customer,
+          };
+        }
+      });
+    });
+
+    const recPriceByProduct: Record<string, number> = {};
+    state.surplusLots.forEach((lot) => {
+      if (lot.remainingKg > 0 && recPriceByProduct[lot.product] === undefined) {
+        recPriceByProduct[lot.product] = getRecommendedSurplusPrice(lot, state.discountRules);
+      }
+    });
+
+    const allocatedLookup = new Map<string, number>();
+    optimalSurplusPlan.productComparisons.forEach((pc) => {
+      pc.offers.forEach((off) => {
+        if (off.allocatedKg > 0) {
+          allocatedLookup.set(`${pc.product}::${off.bidIds.join('_')}`, off.allocatedKg);
+        }
+      });
+    });
+
+    const rows = optimalSurplusPlan.bidEvaluations.map((ev) => {
+      const { bid } = ev;
+      const mergedItemsMap = new Map<string, { product: string; kg: number; valueSum: number }>();
+      bid.items.forEach((it) => {
+        const prod = it.product.trim();
+        if (!prod || it.kg <= 0) return;
+        const prev = mergedItemsMap.get(prod);
+        if (prev) {
+          prev.kg += it.kg;
+          prev.valueSum += it.kg * it.pricePerKg;
+        } else {
+          mergedItemsMap.set(prod, {
+            product: prod,
+            kg: it.kg,
+            valueSum: it.kg * it.pricePerKg,
+          });
+        }
+      });
+
+      const items = Array.from(mergedItemsMap.values()).map((m) => {
+        const offeredPrice = Math.round((m.valueSum / (m.kg || 1)) * 100) / 100;
+        const normalPrice = getReferencePrice(m.product);
+        const recPrice = recPriceByProduct[m.product] ?? normalPrice;
+        const stockKg = availableByProduct[m.product] || 0;
+        const diffNormalBaht = Math.round((offeredPrice - normalPrice) * 100) / 100;
+        const diffNormalPct =
+          normalPrice > 0 ? ((offeredPrice - normalPrice) / normalPrice) * 100 : 0;
+        const bestInfo = highestOfferByProduct[m.product];
+        const bestPrice = bestInfo ? bestInfo.maxPrice : offeredPrice;
+        const topCustomer = bestInfo ? bestInfo.topCustomer : bid.customer;
+        const isHighest = offeredPrice >= bestPrice;
+        const allocatedKg = allocatedLookup.get(`${m.product}::${ev.bidIds.join('_')}`) || 0;
+        const lineTotal = Math.round(m.valueSum);
+        return {
+          product: m.product,
+          kg: Math.round(m.kg * 100) / 100,
+          offeredPrice,
+          normalPrice,
+          recPrice,
+          stockKg: Math.round(stockKg * 100) / 100,
+          diffNormalBaht,
+          diffNormalPct,
+          bestPrice,
+          topCustomer,
+          isHighest,
+          allocatedKg: Math.round(allocatedKg * 100) / 100,
+          lineTotal,
+        };
+      });
+
+      const totalKg = Math.round(items.reduce((s, it) => s + it.kg, 0) * 100) / 100;
+      const totalOfferBaht = items.reduce((s, it) => s + it.lineTotal, 0);
+      const totalNormalBaht = Math.round(
+        items.reduce((s, it) => s + it.kg * it.normalPrice, 0)
+      );
+      const diffTotalBaht = totalOfferBaht - totalNormalBaht;
+      const diffTotalPct =
+        totalNormalBaht > 0 ? ((totalOfferBaht - totalNormalBaht) / totalNormalBaht) * 100 : 0;
+      const allocatedTotalKg =
+        Math.round(items.reduce((s, it) => s + it.allocatedKg, 0) * 100) / 100;
+
+      return {
+        bid,
+        bidIds: ev.bidIds,
+        accepted: ev.accepted,
+        statusLabel: ev.statusLabel,
+        reasonDetail: ev.reasonDetail,
+        items,
+        totalKg,
+        totalOfferBaht,
+        totalNormalBaht,
+        diffTotalBaht,
+        diffTotalPct,
+        allocatedTotalKg,
+      };
+    });
+
+    const q = bossSearch.trim().toLowerCase();
+    const filtered = q
+      ? rows.filter(
+          (r) =>
+            r.bid.customer.toLowerCase().includes(q) ||
+            r.items.some((it) => it.product.toLowerCase().includes(q))
+        )
+      : rows;
+
+    return [...filtered].sort((a, b) => {
+      if (bossSort === 'pct-desc') return b.diffTotalPct - a.diffTotalPct;
+      if (bossSort === 'kg-desc') return b.totalKg - a.totalKg;
+      return b.totalOfferBaht - a.totalOfferBaht;
+    });
+  }, [
+    optimalSurplusPlan.bidEvaluations,
+    optimalSurplusPlan.productComparisons,
+    state.surplusLots,
+    state.discountRules,
+    availableByProduct,
+    bossSearch,
+    bossSort,
+  ]);
+
+  const bossTotals = useMemo(() => {
+    const customerCount = bossCustomerSummaries.length;
+    const totalBills = bossCustomerSummaries.reduce((s, c) => s + c.bidIds.length, 0);
+    const totalKg =
+      Math.round(bossCustomerSummaries.reduce((s, c) => s + c.totalKg, 0) * 100) / 100;
+    const totalOfferBaht = bossCustomerSummaries.reduce((s, c) => s + c.totalOfferBaht, 0);
+    const totalNormalBaht = bossCustomerSummaries.reduce((s, c) => s + c.totalNormalBaht, 0);
+    const diffBaht = totalOfferBaht - totalNormalBaht;
+    const diffPct = totalNormalBaht > 0 ? (diffBaht / totalNormalBaht) * 100 : 0;
+    return {
+      customerCount,
+      totalBills,
+      totalKg,
+      totalOfferBaht,
+      totalNormalBaht,
+      diffBaht,
+      diffPct,
+    };
+  }, [bossCustomerSummaries]);
+
+  const bossSummaryText = useMemo(() => {
+    if (bossCustomerSummaries.length === 0) return '';
+    const todayStr = new Date().toLocaleDateString('th-TH', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    const lines: string[] = [
+      `📊 สรุปข้อเสนอลูกค้าของเหลือ (${todayStr})`,
+      `ลูกค้าเสนอราคา ${bossTotals.customerCount} ราย (${bossTotals.totalBills} บิล) · รวม ${formatKgDisplay(bossTotals.totalKg)} กก. · มูลค่ารวม ${bossTotals.totalOfferBaht.toLocaleString()} บ. (${bossTotals.diffPct >= 0 ? '+' : ''}${bossTotals.diffPct.toFixed(1)}% เทียบราคาปกติ)`,
+      '',
+    ];
+    bossCustomerSummaries.forEach((c, idx) => {
+      lines.push(
+        `${idx + 1}. คุณ${c.bid.customer.replace(/^คุณ/, '')} [${c.bid.isBundle ? 'รับทั้งชุด' : 'แยกขายได้'} · ${c.statusLabel}] — รวม ${formatKgDisplay(c.totalKg)} กก. (${c.totalOfferBaht.toLocaleString()} บ., ${c.diffTotalPct >= 0 ? '+' : ''}${c.diffTotalPct.toFixed(1)}%)`
+      );
+      c.items.forEach((it) => {
+        const bestTag = it.isHighest
+          ? 'ราคาสูงสุด'
+          : `ต่ำกว่าสูงสุด ${Math.round((it.bestPrice - it.offeredPrice) * 100) / 100} บ.`;
+        lines.push(
+          `   • ${it.product}: ${formatKgDisplay(it.kg)} กก. @ ${it.offeredPrice.toLocaleString()} บ. (ปกติ ${it.normalPrice.toLocaleString()} บ. · ${bestTag}) = ${it.lineTotal.toLocaleString()} บ.`
+        );
+      });
+      if (c.bid.note) {
+        lines.push(`   หมายเหตุ: ${c.bid.note}`);
+      }
+    });
+    return lines.join('\n');
+  }, [bossCustomerSummaries, bossTotals]);
+
+  const handleCopyBossSummaryText = async () => {
+    if (!bossSummaryText) {
+      showToast('ยังไม่มีข้อเสนอลูกค้าให้คัดลอก');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(bossSummaryText);
+      showToast(`คัดลอกสรุปข้อเสนอ ${bossCustomerSummaries.length} รายส่งหัวหน้าแล้ว`);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = bossSummaryText;
+      el.style.position = 'fixed';
+      el.style.left = '-9999px';
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      showToast(`คัดลอกสรุปข้อเสนอ ${bossCustomerSummaries.length} รายส่งหัวหน้าแล้ว`);
+    }
+  };
+
+  const handleExportBossReport = async (format: 'png' | 'pdf') => {
+    if (!bossReportRef.current || bossCustomerSummaries.length === 0) {
+      showToast('ยังไม่มีข้อเสนอลูกค้าสำหรับส่งออก');
+      return;
+    }
+    setIsExportingBossFile(format);
+    try {
+      const d = new Date();
+      const dateSlug = `${String(d.getDate()).padStart(2, '0')}-${String(
+        d.getMonth() + 1
+      ).padStart(2, '0')}-${d.getFullYear() + 543}`;
+      if (format === 'png') {
+        await exportElementToPng(bossReportRef.current, `สรุปข้อเสนอลูกค้า-${dateSlug}.png`);
+        showToast('บันทึกรูปสรุปข้อเสนอส่งหัวหน้า (PNG) แล้ว');
+      } else {
+        await exportElementToPdf(bossReportRef.current, `สรุปข้อเสนอลูกค้า-${dateSlug}.pdf`, {
+          orientation: 'portrait',
+        });
+        showToast('ดาวน์โหลด PDF สรุปข้อเสนอส่งหัวหน้าแล้ว');
+      }
+    } catch {
+      showToast('ไม่สามารถสร้างไฟล์สรุปได้ กรุณาลองอีกครั้ง');
+    } finally {
+      setIsExportingBossFile(null);
     }
   };
 
@@ -1778,9 +2017,23 @@ export const DailySurplus: React.FC = () => {
         {/* TAB 2: ฟอร์มเดียวบันทึกข้อเสนอลูกค้า */}
         {surplusTab === 'bids' && (
           <section aria-labelledby="tab-bids" className="flex flex-col gap-gutter-md">
-            <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-              บันทึกข้อเสนอลูกค้า
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
+                บันทึกข้อเสนอลูกค้า
+              </h2>
+              {state.surplusBids.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSurplusTab('boss')}
+                  className="min-h-[38px] px-3.5 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low hover:border-brand-red font-label text-label-sm text-brand-red dark:text-dark-primary flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    assignment
+                  </span>
+                  <span>ดูหน้าสรุปข้อเสนอส่งหัวหน้า</span>
+                </button>
+              )}
+            </div>
 
             <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
               <div className="grid grid-cols-2 gap-gutter-sm">
@@ -2293,7 +2546,494 @@ export const DailySurplus: React.FC = () => {
           </section>
         )}
 
-        {/* TAB 3: สรุปแผนปิดการขายวันนี้ ("ควรขายใคร") */}
+        {/* TAB 3 (BOSS): หน้าสรุปข้อเสนอลูกค้าแต่ละคนสำหรับหัวหน้าดู */}
+        {surplusTab === 'boss' && (
+          <section aria-labelledby="tab-boss" className="flex flex-col gap-gutter-md">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
+                  สรุปข้อเสนอลูกค้าแต่ละคน (สำหรับหัวหน้าดู)
+                </h2>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  รวมบิลลูกค้าแต่ละราย เทียบราคาปกติ ราคาแนะนำ และผู้ให้ราคาสูงสุดของแต่ละสินค้าในหน้าเดียว
+                </p>
+              </div>
+
+              {bossCustomerSummaries.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyBossSummaryText()}
+                    className="min-h-[40px] px-3.5 rounded-md bg-brand-red text-white hover:bg-light-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      content_copy
+                    </span>
+                    <span>คัดลอกส่งหัวหน้า (LINE)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExportingBossFile !== null}
+                    onClick={() => void handleExportBossReport('png')}
+                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      image
+                    </span>
+                    <span>
+                      {isExportingBossFile === 'png' ? 'กำลังสร้างรูป...' : 'บันทึกรูป (PNG)'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExportingBossFile !== null}
+                    onClick={() => void handleExportBossReport('pdf')}
+                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      picture_as_pdf
+                    </span>
+                    <span>{isExportingBossFile === 'pdf' ? 'กำลังสร้าง PDF...' : 'PDF'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* 4-Column Executive KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-sm">
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  ลูกค้าที่เสนอราคา
+                </span>
+                <p className="font-mono text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums mt-0.5">
+                  {bossTotals.customerCount} ราย{' '}
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    ({bossTotals.totalBills} บิล)
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  จำนวนขอซื้อรวม
+                </span>
+                <p className="font-mono text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums mt-0.5">
+                  {formatKgDisplay(bossTotals.totalKg)} กก.
+                </p>
+              </div>
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  มูลค่าข้อเสนอรวม
+                </span>
+                <p className="font-mono text-title-lg text-brand-red dark:text-dark-primary tabular-nums mt-0.5">
+                  {bossTotals.totalOfferBaht.toLocaleString()} บ.
+                </p>
+              </div>
+              <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+                <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant block">
+                  เทียบราคาปกติรวม
+                </span>
+                <p
+                  className={`font-mono text-title-lg tabular-nums mt-0.5 ${
+                    bossTotals.diffPct >= 0
+                      ? 'text-success dark:text-success-container'
+                      : bossTotals.diffPct <= -15
+                        ? 'text-light-error dark:text-dark-error'
+                        : 'text-warning dark:text-warning-container'
+                  }`}
+                >
+                  {bossTotals.diffPct >= 0 ? '+' : ''}
+                  {bossTotals.diffPct.toFixed(1)}%
+                </p>
+              </div>
+            </div>
+
+            {/* Search & Sort Controls */}
+            {state.surplusBids.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="relative flex-1 min-w-[220px] sm:max-w-xs">
+                  <span
+                    className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    search
+                  </span>
+                  <input
+                    type="text"
+                    value={bossSearch}
+                    onChange={(e) => setBossSearch(e.target.value)}
+                    placeholder="ค้นหาชื่อลูกค้า หรือ สินค้า..."
+                    className="w-full min-h-[40px] pl-9 pr-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="เรียงลำดับลูกค้า"
+                  className="flex items-center gap-1 p-1 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                >
+                  {(
+                    [
+                      { id: 'value-desc', label: 'มูลค่าสูงสุด' },
+                      { id: 'pct-desc', label: 'ราคาดีสุดเทียบปกติ' },
+                      { id: 'kg-desc', label: 'น้ำหนักมากสุด' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBossSort(opt.id)}
+                      className={`px-3 py-1.5 rounded-sm font-label text-label-sm whitespace-nowrap transition-colors ${
+                        bossSort === opt.id
+                          ? 'bg-white dark:bg-dark-surface-container-high text-brand-red dark:text-dark-primary shadow-sm'
+                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Per-Customer Detailed Offer Breakdown */}
+            {bossCustomerSummaries.length === 0 ? (
+              <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg text-center flex flex-col items-center gap-2">
+                <span
+                  className="material-symbols-outlined text-[32px] text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                  aria-hidden="true"
+                >
+                  assignment
+                </span>
+                <p className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
+                  {state.surplusBids.length === 0
+                    ? 'ยังไม่มีข้อเสนอลูกค้าสำหรับสรุปให้หัวหน้า'
+                    : 'ไม่พบลูกค้าหรือสินค้าที่ค้นหา'}
+                </p>
+                <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {state.surplusBids.length === 0
+                    ? 'ไปที่แท็บ ข้อเสนอลูกค้า เพื่อบันทึกข้อเสนอของลูกค้าแต่ละรายก่อน'
+                    : 'ลองเปลี่ยนคำค้นหาใหม่'}
+                </p>
+                {state.surplusBids.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSurplusTab('bids')}
+                    className="mt-1 min-h-[40px] px-4 rounded-md bg-brand-red text-white font-label text-label-md"
+                  >
+                    ไปลงข้อเสนอลูกค้า
+                  </button>
+                )}
+              </article>
+            ) : (
+              <div className="flex flex-col gap-gutter-md">
+                {bossCustomerSummaries.map((cust, custIdx) => {
+                  const statusColor = cust.accepted
+                    ? 'text-success dark:text-success-container'
+                    : cust.statusLabel === 'สต็อกไม่พอ'
+                      ? 'text-light-error dark:text-dark-error'
+                      : 'text-warning dark:text-warning-container';
+                  const diffCls =
+                    cust.diffTotalPct >= 0
+                      ? 'text-success dark:text-success-container'
+                      : cust.diffTotalPct <= -15
+                        ? 'text-light-error dark:text-dark-error'
+                        : 'text-warning dark:text-warning-container';
+
+                  return (
+                    <article
+                      key={cust.bidIds.join('_')}
+                      className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-3"
+                    >
+                      {/* Customer Summary Header */}
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span className="font-mono text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                              {String(custIdx + 1).padStart(2, '0')}.
+                            </span>
+                            <h3 className="font-headline text-title-lg text-light-on-surface dark:text-dark-on-surface">
+                              {cust.bid.customer}
+                            </h3>
+                            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              · {cust.bid.isBundle ? 'รับทั้งชุด' : 'แยกขายรายตัวได้'}
+                            </span>
+                            <span className={`font-label text-label-sm ${statusColor}`}>
+                              · {cust.statusLabel}
+                            </span>
+                          </div>
+                          <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 tabular-nums">
+                            ขอซื้อ {cust.items.length} รายการ · รวม{' '}
+                            {formatKgDisplay(cust.totalKg)} กก. · มูลค่าตามราคาปกติ{' '}
+                            {cust.totalNormalBaht.toLocaleString()} บ.
+                            {cust.bid.note ? ` · โน้ต: ${cust.bid.note}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="text-right shrink-0 tabular-nums">
+                          <div className="font-mono text-title-lg text-light-on-surface dark:text-dark-on-surface">
+                            {cust.totalOfferBaht.toLocaleString()} บาท
+                          </div>
+                          <div className={`font-mono text-label-sm ${diffCls}`}>
+                            {cust.diffTotalBaht >= 0 ? '+' : ''}
+                            {cust.diffTotalBaht.toLocaleString()} บ. (
+                            {cust.diffTotalPct >= 0 ? '+' : ''}
+                            {cust.diffTotalPct.toFixed(1)}% เทียบปกติ)
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Itemized Table */}
+                      <div className="overflow-x-auto border-t border-light-outline-variant dark:border-dark-outline-variant pt-2">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              <th className="py-1.5 pr-3">สินค้า (เหลือคลัง)</th>
+                              <th className="py-1.5 pr-3 text-right">ขอซื้อ (กก.)</th>
+                              <th className="py-1.5 pr-3 text-right">เสนอ (บ./กก.)</th>
+                              <th className="py-1.5 pr-3 text-right">ปกติ / แนะนำ</th>
+                              <th className="py-1.5 pr-3 text-right">เทียบราคาปกติ</th>
+                              <th className="py-1.5 pr-3">เทียบเจ้าอื่น</th>
+                              <th className="py-1.5 text-right">รวมเป็นเงิน</th>
+                            </tr>
+                          </thead>
+                          <tbody className="font-body text-body-md divide-y divide-light-outline-variant/60 dark:divide-dark-outline-variant/60 tabular-nums">
+                            {cust.items.map((it) => {
+                              const overStock = it.kg > it.stockKg;
+                              const itemDiffCls =
+                                it.diffNormalPct >= 0
+                                  ? 'text-success dark:text-success-container'
+                                  : it.diffNormalPct <= -15
+                                    ? 'text-light-error dark:text-dark-error'
+                                    : 'text-warning dark:text-warning-container';
+                              return (
+                                <tr key={`${cust.bidIds.join('_')}-${it.product}`}>
+                                  <td className="py-2 pr-3 font-medium text-light-on-surface dark:text-dark-on-surface">
+                                    <div>{it.product}</div>
+                                    <div
+                                      className={`font-label text-[11px] font-normal ${
+                                        it.stockKg <= 0
+                                          ? 'text-light-error dark:text-dark-error'
+                                          : overStock
+                                            ? 'text-warning dark:text-warning-container'
+                                            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                                      }`}
+                                    >
+                                      {it.stockKg <= 0
+                                        ? 'ไม่มีสต็อกในคลัง'
+                                        : `คลังเหลือ ${formatKgDisplay(it.stockKg)} กก.${
+                                            overStock ? ' (ขอเกินสต็อก)' : ''
+                                          }`}
+                                    </div>
+                                  </td>
+                                  <td className="py-2 pr-3 text-right font-mono">
+                                    {formatKgDisplay(it.kg)}
+                                  </td>
+                                  <td className="py-2 pr-3 text-right font-mono font-semibold text-light-on-surface dark:text-dark-on-surface">
+                                    {it.offeredPrice.toLocaleString()} บ.
+                                  </td>
+                                  <td className="py-2 pr-3 text-right font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                    {it.normalPrice.toLocaleString()} / {it.recPrice.toLocaleString()} บ.
+                                  </td>
+                                  <td className={`py-2 pr-3 text-right font-mono text-label-sm ${itemDiffCls}`}>
+                                    {it.diffNormalBaht >= 0 ? '+' : ''}
+                                    {it.diffNormalBaht.toLocaleString()} บ. (
+                                    {it.diffNormalPct >= 0 ? '+' : ''}
+                                    {it.diffNormalPct.toFixed(1)}%)
+                                  </td>
+                                  <td className="py-2 pr-3 font-label text-label-sm">
+                                    {it.isHighest ? (
+                                      <span className="text-success dark:text-success-container">
+                                        เสนอสูงสุด
+                                      </span>
+                                    ) : (
+                                      <span className="text-light-error dark:text-dark-error">
+                                        ต่ำกว่าสูงสุด {Math.round((it.bestPrice - it.offeredPrice) * 100) / 100} บ. ({it.topCustomer} @ {it.bestPrice})
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 text-right font-mono text-light-on-surface dark:text-dark-on-surface">
+                                    {it.lineTotal.toLocaleString()} บ.
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Footer Decision / Action Row */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant/70 dark:border-dark-outline-variant/70">
+                        <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          ประเมิน: {cust.reasonDetail}
+                          {cust.allocatedTotalKg > 0
+                            ? ` · แผนแนะนำขาย ${formatKgDisplay(cust.allocatedTotalKg)} กก.`
+                            : ''}
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openBidEditorFromAnalysis(cust.bid.id)}
+                            className="min-h-[32px] px-3 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm text-light-on-surface dark:text-dark-on-surface whitespace-nowrap"
+                          >
+                            แก้ไขข้อเสนอ
+                          </button>
+                          {cust.statusLabel !== 'สต็อกไม่พอ' && (
+                            <button
+                              type="button"
+                              onClick={() => executeSurplusBid(cust.bidIds)}
+                              className="min-h-[32px] px-3 rounded-sm bg-brand-red text-white hover:bg-light-primary font-label text-label-sm whitespace-nowrap"
+                            >
+                              อนุมัติขายรายนี้
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Offscreen Light-Mode Executive Report Card for Crisp PNG & PDF Export */}
+            <div className="fixed left-[-12000px] top-0 pointer-events-none">
+              <div
+                ref={bossReportRef}
+                style={{
+                  width: '820px',
+                  backgroundColor: '#ffffff',
+                  color: '#0f172a',
+                  fontFamily: '"Noto Sans Thai", "Prompt", sans-serif',
+                }}
+                className="p-6 bg-white text-slate-900"
+              >
+                <div
+                  style={{ borderTop: '4px solid #C91E24' }}
+                  className="border border-slate-200 rounded-md p-4 flex items-center justify-between gap-4 bg-white"
+                >
+                  <div>
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      SIAM FEED &amp; FOOD · สรุปข้อเสนอลูกค้าของเหลือรายวัน
+                    </div>
+                    <div className="text-[20px] font-bold text-slate-900 mt-0.5">
+                      รายงานสรุปข้อเสนอราคาลูกค้าแต่ละราย (เสนอผู้บริหาร)
+                    </div>
+                  </div>
+                  <div className="text-right text-[12px] text-slate-600 tabular-nums">
+                    <div>
+                      ลูกค้า {bossTotals.customerCount} ราย · {bossTotals.totalBills} บิล
+                    </div>
+                    <div>ออกรายงานเมื่อ {new Date().toLocaleDateString('th-TH')}</div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-3 mt-3 tabular-nums">
+                  <div className="border border-slate-200 rounded-md p-3 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">ลูกค้าที่เสนอซื้อ</div>
+                    <div className="text-[17px] font-bold text-slate-900">
+                      {bossTotals.customerCount} ราย ({bossTotals.totalBills} บิล)
+                    </div>
+                  </div>
+                  <div className="border border-slate-200 rounded-md p-3 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">ปริมาณขอซื้อรวม</div>
+                    <div className="text-[17px] font-bold text-slate-900">
+                      {formatKgDisplay(bossTotals.totalKg)} กก.
+                    </div>
+                  </div>
+                  <div className="border border-slate-200 rounded-md p-3 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">มูลค่าเสนอรวม</div>
+                    <div className="text-[17px] font-bold text-[#C91E24]">
+                      {bossTotals.totalOfferBaht.toLocaleString()} บ.
+                    </div>
+                  </div>
+                  <div className="border border-slate-200 rounded-md p-3 bg-slate-50">
+                    <div className="text-[11px] text-slate-500">เทียบราคาปกติรวม</div>
+                    <div className="text-[17px] font-bold text-slate-900">
+                      {bossTotals.diffPct >= 0 ? '+' : ''}
+                      {bossTotals.diffPct.toFixed(1)}%
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3 mt-4">
+                  {bossCustomerSummaries.map((cust, custIdx) => (
+                    <div
+                      key={`print-${cust.bidIds.join('_')}`}
+                      className="border border-slate-300 rounded-md overflow-hidden bg-white"
+                    >
+                      <div className="px-3.5 py-2 bg-slate-100 border-b border-slate-300 flex items-center justify-between gap-3 tabular-nums">
+                        <div className="font-bold text-[14px] text-slate-900">
+                          {custIdx + 1}. {cust.bid.customer}{' '}
+                          <span className="text-[11.5px] font-normal text-slate-600">
+                            · {cust.bid.isBundle ? 'รับทั้งชุด' : 'แยกขายได้'} · {cust.statusLabel}
+                          </span>
+                        </div>
+                        <div className="text-[13px] font-bold text-[#C91E24]">
+                          {formatKgDisplay(cust.totalKg)} กก. ·{' '}
+                          {cust.totalOfferBaht.toLocaleString()} บ. (
+                          {cust.diffTotalPct >= 0 ? '+' : ''}
+                          {cust.diffTotalPct.toFixed(1)}%)
+                        </div>
+                      </div>
+                      <table className="w-full border-collapse text-[12px] tabular-nums">
+                        <thead>
+                          <tr className="bg-slate-50 text-slate-700 border-b border-slate-200">
+                            <th className="px-3 py-1.5 text-left font-bold">สินค้า</th>
+                            <th className="px-3 py-1.5 text-right font-bold">ขอซื้อ (กก.)</th>
+                            <th className="px-3 py-1.5 text-right font-bold">เสนอ (บ./กก.)</th>
+                            <th className="px-3 py-1.5 text-right font-bold">ปกติ / แนะนำ</th>
+                            <th className="px-3 py-1.5 text-right font-bold">เทียบปกติ</th>
+                            <th className="px-3 py-1.5 text-left font-bold">เทียบคู่แข่ง</th>
+                            <th className="px-3 py-1.5 text-right font-bold">รวม (บ.)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cust.items.map((it) => (
+                            <tr
+                              key={`print-${cust.bidIds.join('_')}-${it.product}`}
+                              className="border-b border-slate-100"
+                            >
+                              <td className="px-3 py-1.5 font-semibold text-slate-900">
+                                {it.product}
+                              </td>
+                              <td className="px-3 py-1.5 text-right">
+                                {formatKgDisplay(it.kg)}
+                              </td>
+                              <td className="px-3 py-1.5 text-right font-bold text-slate-900">
+                                {it.offeredPrice.toLocaleString()}
+                              </td>
+                              <td className="px-3 py-1.5 text-right text-slate-600">
+                                {it.normalPrice} / {it.recPrice}
+                              </td>
+                              <td className="px-3 py-1.5 text-right">
+                                {it.diffNormalPct >= 0 ? '+' : ''}
+                                {it.diffNormalPct.toFixed(1)}%
+                              </td>
+                              <td className="px-3 py-1.5">
+                                {it.isHighest
+                                  ? 'ราคาสูงสุด'
+                                  : `ต่ำกว่าสูงสุด ${Math.round((it.bestPrice - it.offeredPrice) * 100) / 100} บ.`}
+                              </td>
+                              <td className="px-3 py-1.5 text-right font-bold">
+                                {it.lineTotal.toLocaleString()}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {cust.bid.note && (
+                        <div className="px-3 py-1.5 bg-slate-50 text-[11px] text-slate-600">
+                          หมายเหตุ: {cust.bid.note}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: สรุปแผนปิดการขายวันนี้ ("ควรขายใคร") */}
         {surplusTab === 'analyze' && (
           <section aria-labelledby="tab-analyze" className="flex flex-col gap-gutter-md">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -3235,12 +3975,12 @@ export const DailySurplus: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile Sticky Bottom 3-Tab Navigation */}
+      {/* Mobile Sticky Bottom 4-Tab Navigation */}
       <nav
         aria-label="เมนูขายของเหลือรายวัน"
         className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant"
       >
-        <div role="tablist" className="max-w-md mx-auto grid grid-cols-3 py-1.5">
+        <div role="tablist" className="max-w-md mx-auto grid grid-cols-4 py-1.5">
           {tabs.map((tab) => {
             const active = surplusTab === tab.id;
             return (
@@ -3249,16 +3989,18 @@ export const DailySurplus: React.FC = () => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSurplusTab(tab.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1 min-h-[48px] transition-colors duration-state-change ${
+                className={`flex flex-col items-center justify-center gap-0.5 py-1 min-h-[48px] px-1 transition-colors duration-state-change ${
                   active
                     ? 'text-brand-red dark:text-dark-primary'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                 }`}
               >
-                <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                   {tab.icon}
                 </span>
-                <span className="font-label text-label-sm whitespace-nowrap">{tab.label}</span>
+                <span className="font-label text-[11px] leading-tight whitespace-nowrap truncate max-w-full">
+                  {tab.label}
+                </span>
               </button>
             );
           })}
