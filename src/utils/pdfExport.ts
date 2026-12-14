@@ -41,6 +41,27 @@ async function renderLightCanvas(element: HTMLElement): Promise<HTMLCanvasElemen
 }
 
 /**
+ * Capture a clean light-mode HTML card and download it as a high-res PNG image (for LINE sharing).
+ */
+export async function exportElementToPng(
+  element: HTMLElement,
+  fileName: string
+): Promise<void> {
+  await waitForFonts();
+  const canvas = await renderLightCanvas(element);
+  const dataUrl = canvas.toDataURL('image/png');
+  const finalName = sanitizeFileName(fileName).endsWith('.png')
+    ? sanitizeFileName(fileName)
+    : `${sanitizeFileName(fileName)}.png`;
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = finalName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+/**
  * Capture a single HTML element cleanly and save as A4 PDF (used by PriceApprovalMemoModal).
  */
 export async function exportElementToPdf(

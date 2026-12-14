@@ -15,6 +15,7 @@ import {
   prepareDocumentForAi,
   type SurplusExtractionItem,
 } from '../utils/aiDocumentClient';
+import { exportElementToPng } from '../utils/pdfExport';
 import { getWeekdayColor } from '../utils/weekdayColors';
 
 const CORE_SURPLUS_DEFAULTS = ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
@@ -128,6 +129,31 @@ export const DailySurplus: React.FC = () => {
   const [aiSurplusItems, setAiSurplusItems] = useState<SurplusExtractionItem[]>([]);
   const [aiSurplusDragActive, setAiSurplusDragActive] = useState(false);
   const aiSurplusInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Customer summary & price share modal state
+  const [showShareSummaryModal, setShowShareSummaryModal] = useState(false);
+  const [sharePreviewMode, setSharePreviewMode] = useState<'text' | 'image'>('text');
+  const [sharePriceMode, setSharePriceMode] = useState<'recommended' | 'announced' | 'hide'>(
+    'recommended'
+  );
+  const [shareShowKg, setShareShowKg] = useState(true);
+  const [shareGroupSameProduct, setShareGroupSameProduct] = useState(true);
+  const [shareShowCondition, setShareShowCondition] = useState(false);
+  const [shareHeaderTitle, setShareHeaderTitle] = useState(() => {
+    const todayStr = new Date().toLocaleDateString('th-TH', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    return `รายการของเหลือพร้อมส่งวันนี้ (${todayStr})`;
+  });
+  const [shareFooterNote, setShareFooterNote] = useState(
+    'สนใจรายการไหนทักแจ้งจำนวนได้เลยครับ'
+  );
+  const [shareExcludedKeys, setShareExcludedKeys] = useState<Record<string, boolean>>({});
+  const [shareCustomPrices, setShareCustomPrices] = useState<Record<string, string>>({});
+  const [isExportingSharePng, setIsExportingSharePng] = useState(false);
+  const shareCardRef = useRef<HTMLDivElement | null>(null);
 
   // Add bid form (single or multi-item bundle)
   const [bidCustomer, setBidCustomer] = useState('');
@@ -545,6 +571,183 @@ export const DailySurplus: React.FC = () => {
       (l) => l.product.toLowerCase().includes(q) || l.lotCode.toLowerCase().includes(q)
     );
   }, [state.surplusLots, lotSearch]);
+
+  const formatKgDisplay = (val: number): string => {
+    const rounded = Math.round((Number(val) || 0) * 100) / 100;
+    return rounded.toLocaleString();
+  };
+
+  const shareSummaryRows = useMemo(() => {
+    const availableLots = state.surplusLots.filter((l) => l.remainingKg > 0);
+    if (!shareGroupSameProduct) {
+      return availableLots.map((lot) => {
+        const recommendedPrice = getRecommendedSurplusPrice(lot, state.discountRules);
+        return {
+          key: lot.id,
+          product: lot.product,
+          subtitle: `ล็อต ${lot.lotCode}`,
+          remainingKg: Math.round(lot.remainingKg * 100) / 100,
+          recommendedPrice,
+          announcedPrice: Math.round(lot.announcedPrice),
+          conditionLabel: lot.condition,
+        };
+      });
+    }
+
+    const grouped = new Map<
+      string,
+      {
+        product: string;
+        remainingKg: number;
+        weightedRecSum: number;
+        weightedAnnSum: number;
+        conditions: Set<SurplusCondition>;
+        lotCount: number;
+      }
+    >();
+
+    availableLots.forEach((lot) => {
+      const rec = getRecommendedSurplusPrice(lot, state.discountRules);
+      const existing = grouped.get(lot.product);
+      if (existing) {
+        existing.remainingKg += lot.remainingKg;
+        existing.weightedRecSum += lot.remainingKg * rec;
+        existing.weightedAnnSum += lot.remainingKg * lot.announcedPrice;
+        existing.conditions.add(lot.condition);
+        existing.lotCount += 1;
+      } else {
+        grouped.set(lot.product, {
+          product: lot.product,
+          remainingKg: lot.remainingKg,
+          weightedRecSum: lot.remainingKg * rec,
+          weightedAnnSum: lot.remainingKg * lot.announcedPrice,
+          conditions: new Set([lot.condition]),
+          lotCount: 1,
+        });
+      }
+    });
+
+    return Array.from(grouped.entries()).map(([product, g]) => {
+      const safeKg = g.remainingKg > 0 ? g.remainingKg : 1;
+      return {
+        key: `group:${product}`,
+        product,
+        subtitle: g.lotCount > 1 ? `รวม ${g.lotCount} ล็อต` : '',
+        remainingKg: Math.round(g.remainingKg * 100) / 100,
+        recommendedPrice: Math.round(g.weightedRecSum / safeKg),
+        announcedPrice: Math.round(g.weightedAnnSum / safeKg),
+        conditionLabel: Array.from(g.conditions).join('/'),
+      };
+    });
+  }, [state.surplusLots, state.discountRules, shareGroupSameProduct]);
+
+  const activeShareRows = useMemo(
+    () =>
+      shareSummaryRows
+        .filter((row) => !shareExcludedKeys[row.key])
+        .map((row) => {
+          const customRaw = shareCustomPrices[row.key];
+          const customNum = customRaw !== undefined ? Number(customRaw) : NaN;
+          const basePrice =
+            sharePriceMode === 'announced' ? row.announcedPrice : row.recommendedPrice;
+          const effectivePrice =
+            sharePriceMode === 'hide'
+              ? null
+              : Number.isFinite(customNum) && customNum > 0
+                ? Math.round(customNum)
+                : basePrice;
+          return {
+            ...row,
+            basePrice,
+            effectivePrice,
+          };
+        }),
+    [shareSummaryRows, shareExcludedKeys, shareCustomPrices, sharePriceMode]
+  );
+
+  const activeShareTotalKg = useMemo(
+    () =>
+      Math.round(activeShareRows.reduce((sum, r) => sum + r.remainingKg, 0) * 100) / 100,
+    [activeShareRows]
+  );
+
+  const shareSummaryText = useMemo(() => {
+    if (activeShareRows.length === 0) return '';
+    const lines: string[] = [];
+    if (shareHeaderTitle.trim()) {
+      lines.push(shareHeaderTitle.trim());
+    }
+    activeShareRows.forEach((row, idx) => {
+      const parts: string[] = [];
+      if (shareShowKg) {
+        parts.push(`เหลือ ${formatKgDisplay(row.remainingKg)} กก.`);
+      }
+      if (row.effectivePrice !== null) {
+        parts.push(`${row.effectivePrice.toLocaleString()} บ./กก.`);
+      }
+      if (shareShowCondition && row.conditionLabel && row.conditionLabel !== 'ปกติ') {
+        parts.push(`(${row.conditionLabel})`);
+      }
+      const detail = parts.length > 0 ? ` — ${parts.join(' · ')}` : '';
+      lines.push(`${idx + 1}. ${row.product}${detail}`);
+    });
+    const totalLine = shareShowKg
+      ? `รวม ${activeShareRows.length} รายการ (${formatKgDisplay(activeShareTotalKg)} กก.)`
+      : `รวม ${activeShareRows.length} รายการ`;
+    lines.push(totalLine);
+    if (shareFooterNote.trim()) {
+      lines.push(shareFooterNote.trim());
+    }
+    return lines.join('\n');
+  }, [
+    activeShareRows,
+    activeShareTotalKg,
+    shareHeaderTitle,
+    shareFooterNote,
+    shareShowKg,
+    shareShowCondition,
+  ]);
+
+  const handleCopyShareText = async () => {
+    if (!shareSummaryText) {
+      showToast('กรุณาเลือกสินค้าอย่างน้อย 1 รายการก่อนคัดลอก');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(shareSummaryText);
+      showToast(`คัดลอกสรุปของเหลือ ${activeShareRows.length} รายการแล้ว`);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = shareSummaryText;
+      el.style.position = 'fixed';
+      el.style.left = '-9999px';
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      showToast(`คัดลอกสรุปของเหลือ ${activeShareRows.length} รายการแล้ว`);
+    }
+  };
+
+  const handleDownloadSharePng = async () => {
+    if (!shareCardRef.current || activeShareRows.length === 0) {
+      showToast('กรุณาเลือกสินค้าอย่างน้อย 1 รายการก่อนบันทึกรูป');
+      return;
+    }
+    setIsExportingSharePng(true);
+    try {
+      const d = new Date();
+      const dateSlug = `${String(d.getDate()).padStart(2, '0')}-${String(
+        d.getMonth() + 1
+      ).padStart(2, '0')}-${d.getFullYear() + 543}`;
+      await exportElementToPng(shareCardRef.current, `สรุปของเหลือ-${dateSlug}.png`);
+      showToast('บันทึกรูปภาพสรุปของเหลือส่ง LINE แล้ว');
+    } catch {
+      showToast('ไม่สามารถสร้างรูปภาพได้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setIsExportingSharePng(false);
+    }
+  };
 
   const sortedBidProductOptions = useMemo(() => {
     return [...productOptions].sort((a, b) => {
@@ -1319,20 +1522,36 @@ export const DailySurplus: React.FC = () => {
                 </div>
 
                 {state.surplusLots.length > 0 && (
-                  <div className="relative w-full sm:w-64">
-                    <span
-                      className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShareExcludedKeys({});
+                        setShowShareSummaryModal(true);
+                      }}
+                      disabled={shareSummaryRows.length === 0}
+                      className="min-h-[40px] px-3.5 rounded-md bg-brand-red text-white hover:bg-light-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 transition-colors"
                     >
-                      search
-                    </span>
-                    <input
-                      type="text"
-                      value={lotSearch}
-                      onChange={(e) => setLotSearch(e.target.value)}
-                      placeholder="ค้นหาสินค้าหรือรหัสล็อต..."
-                      className="w-full min-h-[40px] pl-9 pr-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
-                    />
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        share
+                      </span>
+                      <span>สรุปของเหลือ &amp; ราคาส่งลูกค้า</span>
+                    </button>
+                    <div className="relative flex-1 sm:flex-initial sm:w-60">
+                      <span
+                        className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      >
+                        search
+                      </span>
+                      <input
+                        type="text"
+                        value={lotSearch}
+                        onChange={(e) => setLotSearch(e.target.value)}
+                        placeholder="ค้นหาสินค้าหรือรหัสล็อต..."
+                        className="w-full min-h-[40px] pl-9 pr-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -2575,6 +2794,431 @@ export const DailySurplus: React.FC = () => {
           </section>
         )}
       </main>
+
+      {/* Customer Summary & Price Share Modal */}
+      {showShareSummaryModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-surplus-modal-title"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-3 sm:p-5"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowShareSummaryModal(false);
+            }
+          }}
+        >
+          <div className="w-full max-w-3xl max-h-[92vh] rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant flex flex-col overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-3 px-gutter-md py-3 border-b border-light-outline-variant dark:border-dark-outline-variant">
+              <div className="min-w-0">
+                <h2
+                  id="share-surplus-modal-title"
+                  className="font-headline text-title-lg text-light-on-surface dark:text-dark-on-surface truncate"
+                >
+                  สรุปของเหลือ &amp; ราคาส่งลูกค้า
+                </h2>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+                  เลือก {activeShareRows.length} / {shareSummaryRows.length} รายการ · รวม{' '}
+                  {formatKgDisplay(activeShareTotalKg)} กก.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShareSummaryModal(false)}
+                aria-label="ปิดหน้าต่างสรุปส่งลูกค้า"
+                className="w-9 h-9 rounded-md flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors shrink-0"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto p-gutter-md flex flex-col gap-gutter-md">
+              {/* Price Mode & Display Controls */}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    เลือกราคาที่จะแสดงให้ลูกค้า:
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="เลือกรูปแบบราคาส่งลูกค้า"
+                    className="flex items-center gap-1 p-1 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                  >
+                    {(
+                      [
+                        { id: 'recommended', label: 'ราคาแนะนำขาย' },
+                        { id: 'announced', label: 'ราคาปกติ' },
+                        { id: 'hide', label: 'ไม่แสดงราคา' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setSharePriceMode(opt.id);
+                          setShareCustomPrices({});
+                        }}
+                        className={`px-3 py-1.5 rounded-sm font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                          sharePriceMode === opt.id
+                            ? 'bg-brand-red text-white'
+                            : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                  <label className="flex items-center gap-2 cursor-pointer select-none font-label text-label-sm">
+                    <input
+                      type="checkbox"
+                      checked={shareShowKg}
+                      onChange={(e) => setShareShowKg(e.target.checked)}
+                      className="w-4 h-4 rounded-sm text-brand-red focus:ring-brand-red border-light-outline"
+                    />
+                    <span>แสดงน้ำหนักที่เหลือ (กก.)</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer select-none font-label text-label-sm">
+                    <input
+                      type="checkbox"
+                      checked={shareGroupSameProduct}
+                      onChange={(e) => setShareGroupSameProduct(e.target.checked)}
+                      className="w-4 h-4 rounded-sm text-brand-red focus:ring-brand-red border-light-outline"
+                    />
+                    <span>รวมรายการชื่อสินค้าเดียวกัน</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer select-none font-label text-label-sm">
+                    <input
+                      type="checkbox"
+                      checked={shareShowCondition}
+                      onChange={(e) => setShareShowCondition(e.target.checked)}
+                      className="w-4 h-4 rounded-sm text-brand-red focus:ring-brand-red border-light-outline"
+                    />
+                    <span>แสดงหมายเหตุสภาพ</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={shareHeaderTitle}
+                    onChange={(e) => setShareHeaderTitle(e.target.value)}
+                    placeholder="หัวข้อข้อความ เช่น รายการของเหลือพร้อมส่งวันนี้"
+                    className="min-h-[38px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                  <input
+                    type="text"
+                    value={shareFooterNote}
+                    onChange={(e) => setShareFooterNote(e.target.value)}
+                    placeholder="ข้อความท้ายรายการ เช่น สนใจรายการไหนทักแจ้งได้เลยครับ"
+                    className="min-h-[38px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                  />
+                </div>
+              </div>
+
+              {/* Select Items & Optional Price Override */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    เลือกสินค้าและปรับราคาที่ต้องการส่ง ({activeShareRows.length} รายการ)
+                  </span>
+                  <div className="flex items-center gap-3 font-label text-label-sm">
+                    <button
+                      type="button"
+                      onClick={() => setShareExcludedKeys({})}
+                      className="text-brand-red dark:text-dark-primary hover:underline whitespace-nowrap"
+                    >
+                      เลือกทั้งหมด
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allOff: Record<string, boolean> = {};
+                        shareSummaryRows.forEach((r) => {
+                          allOff[r.key] = true;
+                        });
+                        setShareExcludedKeys(allOff);
+                      }}
+                      className="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline whitespace-nowrap"
+                    >
+                      ล้างทั้งหมด
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto rounded-md border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
+                  {shareSummaryRows.map((row) => {
+                    const checked = !shareExcludedKeys[row.key];
+                    const basePrice =
+                      sharePriceMode === 'announced'
+                        ? row.announcedPrice
+                        : row.recommendedPrice;
+                    const priceInputVal =
+                      shareCustomPrices[row.key] !== undefined
+                        ? shareCustomPrices[row.key]
+                        : String(basePrice);
+
+                    return (
+                      <div
+                        key={row.key}
+                        className={`flex items-center justify-between gap-2 px-3 py-1.5 ${
+                          checked ? '' : 'opacity-50'
+                        }`}
+                      >
+                        <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setShareExcludedKeys((prev) => ({
+                                ...prev,
+                                [row.key]: !e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 rounded-sm text-brand-red focus:ring-brand-red border-light-outline shrink-0"
+                          />
+                          <span className="font-body text-body-md truncate text-light-on-surface dark:text-dark-on-surface">
+                            {row.product}
+                          </span>
+                          {row.subtitle && (
+                            <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0 hidden sm:inline">
+                              {row.subtitle}
+                            </span>
+                          )}
+                        </label>
+
+                        <div className="flex items-center gap-2.5 shrink-0 font-mono text-mono-sm tabular-nums">
+                          <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            {formatKgDisplay(row.remainingKg)} กก.
+                          </span>
+                          {sharePriceMode !== 'hide' && (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={1}
+                                max={10000}
+                                disabled={!checked}
+                                aria-label={`ราคาขายส่งลูกค้า ${row.product}`}
+                                value={priceInputVal}
+                                onChange={(e) =>
+                                  setShareCustomPrices((prev) => ({
+                                    ...prev,
+                                    [row.key]: e.target.value,
+                                  }))
+                                }
+                                className="w-16 min-h-[30px] px-1.5 rounded-sm bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant text-right tabular-nums"
+                              />
+                              <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                                บ.
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Preview Switcher: Text vs Image Card */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    ตัวอย่างที่จะส่งให้ลูกค้า:
+                  </span>
+                  <div
+                    role="tablist"
+                    className="flex items-center gap-1 p-1 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sharePreviewMode === 'text'}
+                      onClick={() => setSharePreviewMode('text')}
+                      className={`px-3 py-1 rounded-sm font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                        sharePreviewMode === 'text'
+                          ? 'bg-white dark:bg-dark-surface-container-high text-brand-red dark:text-dark-primary shadow-sm'
+                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                      }`}
+                    >
+                      ข้อความส่ง LINE
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sharePreviewMode === 'image'}
+                      onClick={() => setSharePreviewMode('image')}
+                      className={`px-3 py-1 rounded-sm font-label text-label-sm whitespace-nowrap shrink-0 transition-colors ${
+                        sharePreviewMode === 'image'
+                          ? 'bg-white dark:bg-dark-surface-container-high text-brand-red dark:text-dark-primary shadow-sm'
+                          : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                      }`}
+                    >
+                      รูปภาพตารางส่ง LINE
+                    </button>
+                  </div>
+                </div>
+
+                {sharePreviewMode === 'text' && (
+                  <textarea
+                    readOnly
+                    rows={8}
+                    value={shareSummaryText || 'กรุณาเลือกสินค้าอย่างน้อย 1 รายการ'}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full p-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md leading-relaxed tabular-nums"
+                  />
+                )}
+
+                {/* Always render capture card when image tab active, or offscreen when on text tab so "บันทึกรูป" works anytime */}
+                <div
+                  className={
+                    sharePreviewMode === 'image'
+                      ? 'rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-slate-100 dark:bg-dark-surface-container p-3 overflow-auto flex justify-center'
+                      : 'fixed left-[-12000px] top-0 pointer-events-none'
+                  }
+                >
+                  <div
+                    ref={shareCardRef}
+                    style={{
+                      width: '540px',
+                      backgroundColor: '#ffffff',
+                      color: '#0f172a',
+                      fontFamily: '"Noto Sans Thai", "Prompt", sans-serif',
+                    }}
+                    className="rounded-lg border border-slate-200 overflow-hidden bg-white text-slate-900 shrink-0"
+                  >
+                    <div
+                      style={{ backgroundColor: '#C91E24', color: '#ffffff' }}
+                      className="px-5 py-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold opacity-90">
+                          SIAM FEED &amp; FOOD · ของเหลือพร้อมขายวันนี้
+                        </div>
+                        <div className="text-[17px] font-bold leading-snug mt-0.5">
+                          {shareHeaderTitle.trim() || 'รายการของเหลือพร้อมส่งวันนี้'}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-[14px] font-bold">
+                          {activeShareRows.length} รายการ
+                        </div>
+                        {shareShowKg && (
+                          <div className="text-[12px] opacity-90">
+                            รวม {formatKgDisplay(activeShareTotalKg)} กก.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {activeShareRows.length === 0 ? (
+                      <div className="p-6 text-center text-[13px] text-slate-500">
+                        กรุณาเลือกสินค้าอย่างน้อย 1 รายการ
+                      </div>
+                    ) : (
+                      <table className="w-full border-collapse text-[13px] tabular-nums">
+                        <thead>
+                          <tr style={{ backgroundColor: '#FFF3F2', color: '#0f172a' }}>
+                            <th className="border-b border-slate-200 px-3 py-2 text-center w-10 font-bold">
+                              #
+                            </th>
+                            <th className="border-b border-slate-200 px-3 py-2 text-left font-bold">
+                              รายการสินค้า
+                            </th>
+                            {shareShowKg && (
+                              <th className="border-b border-slate-200 px-3 py-2 text-right font-bold">
+                                คงเหลือ (กก.)
+                              </th>
+                            )}
+                            {sharePriceMode !== 'hide' && (
+                              <th className="border-b border-slate-200 px-3 py-2 text-right font-bold">
+                                ราคา (บ./กก.)
+                              </th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activeShareRows.map((row, idx) => (
+                            <tr
+                              key={row.key}
+                              style={{
+                                backgroundColor: idx % 2 === 1 ? '#f8fafc' : '#ffffff',
+                              }}
+                            >
+                              <td className="border-b border-slate-100 px-3 py-2 text-center text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="border-b border-slate-100 px-3 py-2 font-semibold text-slate-900">
+                                {row.product}
+                                {shareShowCondition &&
+                                  row.conditionLabel &&
+                                  row.conditionLabel !== 'ปกติ' && (
+                                    <span className="ml-1.5 text-[11px] font-normal text-rose-700">
+                                      ({row.conditionLabel})
+                                    </span>
+                                  )}
+                              </td>
+                              {shareShowKg && (
+                                <td className="border-b border-slate-100 px-3 py-2 text-right font-mono font-semibold text-slate-800">
+                                  {formatKgDisplay(row.remainingKg)}
+                                </td>
+                              )}
+                              {sharePriceMode !== 'hide' && (
+                                <td className="border-b border-slate-100 px-3 py-2 text-right font-mono font-bold text-[#C91E24]">
+                                  {row.effectivePrice?.toLocaleString()} บ.
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+
+                    <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 text-[11.5px] text-slate-600">
+                      <span>{shareFooterNote.trim() || 'สนใจรายการไหนทักแจ้งจำนวนได้เลยครับ'}</span>
+                      <span className="tabular-nums shrink-0">
+                        {new Date().toLocaleDateString('th-TH')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer Actions */}
+            <div className="px-gutter-md py-3 border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={activeShareRows.length === 0}
+                onClick={() => void handleCopyShareText()}
+                className="min-h-[44px] px-4 rounded-md bg-brand-red text-white hover:bg-light-primary font-label text-label-md flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  content_copy
+                </span>
+                <span>คัดลอกข้อความส่ง LINE</span>
+              </button>
+              <button
+                type="button"
+                disabled={activeShareRows.length === 0 || isExportingSharePng}
+                onClick={() => void handleDownloadSharePng()}
+                className="min-h-[44px] px-4 rounded-md bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red text-light-on-surface dark:text-dark-on-surface font-label text-label-md flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  image
+                </span>
+                <span>
+                  {isExportingSharePng ? 'กำลังบันทึกรูป...' : 'บันทึกรูปตารางส่ง LINE (PNG)'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Sticky Bottom 3-Tab Navigation */}
       <nav
