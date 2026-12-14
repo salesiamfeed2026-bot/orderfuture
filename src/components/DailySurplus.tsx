@@ -823,15 +823,30 @@ export const DailySurplus: React.FC = () => {
 
           <div className="flex items-center gap-gutter-xs shrink-0">
             {toastMessage && (
-              <span className="px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+              <span className="hidden lg:inline-block px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
                 {toastMessage}
               </span>
             )}
             <button
               type="button"
+              onClick={() => {
+                setShareExcludedKeys({});
+                setShowShareSummaryModal(true);
+              }}
+              disabled={shareSummaryRows.length === 0}
+              className="min-h-[38px] px-3 rounded-lg bg-brand-red text-white hover:bg-light-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 transition-colors"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                share
+              </span>
+              <span className="hidden sm:inline">สรุปของเหลือส่งลูกค้า</span>
+              <span className="sm:hidden">ส่งลูกค้า</span>
+            </button>
+            <button
+              type="button"
               onClick={toggleTheme}
               aria-label="สลับโหมดสว่างหรือมืด"
-              className="w-10 h-10 rounded-lg flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+              className="w-10 h-10 rounded-lg flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
             >
               <span className="material-symbols-outlined text-[22px]">
                 {isDark ? 'light_mode' : 'dark_mode'}
