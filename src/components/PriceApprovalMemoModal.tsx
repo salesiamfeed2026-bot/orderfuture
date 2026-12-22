@@ -4,6 +4,7 @@ import type { ApprovalRequest, ApprovalStatus } from '../types';
 import { getLocalApprovalAttachment } from '../utils/aiDocumentClient';
 import { exportElementToPdf } from '../utils/pdfExport';
 import type { ApprovalDecisionInput } from '../store/useAppStore';
+import { CuteIcon } from './CuteIcons';
 
 interface PriceApprovalMemoModalProps {
   request: ApprovalRequest;
@@ -203,45 +204,43 @@ export const PriceApprovalMemoModal: React.FC<PriceApprovalMemoModalProps> = ({
             <button
               type="button"
               onClick={() => void handleCopyForLine()}
-              className="min-h-[38px] px-3 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-label text-label-sm flex items-center gap-1.5"
+              className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-label text-label-sm flex items-center gap-1.5"
             >
-              <span className="material-symbols-outlined text-[18px]">content_copy</span>
+              <CuteIcon name="copy" size={17} />
               <span>{copiedLine ? 'คัดลอกแล้ว' : 'คัดลอกส่ง LINE'}</span>
             </button>
             <button
               type="button"
               disabled={isDownloadingPdf}
               onClick={() => void handleDownloadPdf()}
-              className="min-h-[38px] px-3 rounded-md bg-[#C91E24] hover:bg-[#AF101A] text-white font-label text-label-sm flex items-center gap-1.5 disabled:opacity-60"
+              className="min-h-[38px] px-3 rounded-xl cta-animated-gradient text-white font-label text-label-sm font-bold flex items-center gap-1.5 disabled:opacity-60"
             >
-              <span className="material-symbols-outlined text-[18px]">
-                {isDownloadingPdf ? 'hourglass_top' : 'download'}
-              </span>
+              <CuteIcon name={isDownloadingPdf ? 'hourglass' : 'download'} size={17} />
               <span>{isDownloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
             </button>
             <button
               type="button"
               onClick={handlePrintPdf}
-              className="min-h-[38px] px-3 rounded-md bg-white/15 hover:bg-white/25 text-white font-label text-label-sm flex items-center gap-1.5"
+              className="min-h-[38px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white font-label text-label-sm flex items-center gap-1.5"
             >
-              <span className="material-symbols-outlined text-[18px]">print</span>
+              <CuteIcon name="print" size={17} />
               <span>พิมพ์</span>
             </button>
             <button
               type="button"
               onClick={() => setShowDecisionEditor((v) => !v)}
-              className="min-h-[38px] px-3 rounded-md bg-white/15 hover:bg-white/25 text-white font-label text-label-sm flex items-center gap-1"
+              className="min-h-[38px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white font-label text-label-sm flex items-center gap-1.5"
             >
-              <span className="material-symbols-outlined text-[18px]">edit_document</span>
+              <CuteIcon name="doc" size={17} />
               <span>ส่วนที่ 05 อนุมัติ</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="ปิดหน้าต่างบันทึกข้อความ"
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
+              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center"
             >
-              <span className="material-symbols-outlined text-[20px]">close</span>
+              <CuteIcon name="close" size={19} />
             </button>
           </div>
         </div>

@@ -168,6 +168,63 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidDailyControlPlan(data) {
+      return data.keys().hasAll([
+        'workspaceOwnerId',
+        'dayKey',
+        'shiftBDate',
+        'shiftADate',
+        'supplyMode',
+        'planning',
+        'usageMeat',
+        'plannedTrucks',
+        'actualTrucks',
+        'cutting',
+        'dispatchB',
+        'dispatchA',
+        'subCustomers',
+        'yieldConfig',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'workspaceOwnerId',
+        'dayKey',
+        'shiftBDate',
+        'shiftADate',
+        'supplyMode',
+        'planning',
+        'usageMeat',
+        'plannedTrucks',
+        'actualTrucks',
+        'liveCatch',
+        'cutting',
+        'dispatchB',
+        'dispatchA',
+        'subCustomers',
+        'yieldConfig',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.workspaceOwnerId) &&
+      data.dayKey is string && data.dayKey.size() == 10 && data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.shiftBDate is string && data.shiftBDate.size() == 10 && data.shiftBDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.shiftADate is string && data.shiftADate.size() == 10 && data.shiftADate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.supplyMode in ['plan', 'actual'] &&
+      data.planning is map &&
+      data.usageMeat is map &&
+      data.plannedTrucks is list && data.plannedTrucks.size() <= 80 &&
+      data.actualTrucks is list && data.actualTrucks.size() <= 80 &&
+      (!('liveCatch' in data) || (data.liveCatch is list && data.liveCatch.size() <= 40)) &&
+      data.cutting is map &&
+      data.dispatchB is map &&
+      data.dispatchA is map &&
+      data.subCustomers is list && data.subCustomers.size() <= 200 &&
+      data.yieldConfig is map &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     function isValidMember(data) {
       return data.keys().hasAll([
         'uid',
@@ -681,6 +738,51 @@ service cloud.firestore {
           );
 
         allow delete: if isValidId(workspaceId) && isValidId(weekId) && (isAdmin() || isWorkspaceOwner(workspaceId));
+      }
+
+      // Daily Live-Bird Control Plans (Planning vs Actual Trucks, Cutting 7->13 SKU, 5-Channel Dispatch)
+      match /dailyPlans/{dayKey} {
+        allow get: if isValidId(workspaceId) && isValidId(dayKey) && canAccessWorkspace(workspaceId);
+        allow list: if isValidId(workspaceId) &&
+          canAccessWorkspace(workspaceId) &&
+          existing().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
+
+        allow create: if isValidId(workspaceId) && isValidId(dayKey) &&
+          isVerifiedUser() &&
+          isValidDailyControlPlan(incoming()) &&
+          incoming().dayKey == dayKey &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canAccessWorkspace(workspaceId) &&
+          incoming().workspaceOwnerId == get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId;
+
+        allow update: if isValidId(workspaceId) && isValidId(dayKey) &&
+          isVerifiedUser() &&
+          isValidDailyControlPlan(incoming()) &&
+          incoming().workspaceOwnerId == existing().workspaceOwnerId &&
+          incoming().dayKey == existing().dayKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canAccessWorkspace(workspaceId) && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'shiftBDate',
+              'shiftADate',
+              'supplyMode',
+              'planning',
+              'usageMeat',
+              'plannedTrucks',
+              'actualTrucks',
+              'cutting',
+              'dispatchB',
+              'dispatchA',
+              'subCustomers',
+              'yieldConfig',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(workspaceId) && isValidId(dayKey) && (isAdmin() || isWorkspaceOwner(workspaceId));
       }
 
       // Team Members

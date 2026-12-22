@@ -42,7 +42,9 @@ import {
 import { PriceApprovalMemoModal } from './PriceApprovalMemoModal';
 import { ReservationEditModal } from './ReservationEditModal';
 import { SignedNumberInput } from './SignedNumberInput';
+import { motion } from 'motion/react';
 import { ExcelScheduleSheet } from './ExcelScheduleSheet';
+import { CuteIcon, mapLegacyIcon } from './CuteIcons';
 import { exportCustomerSummaryPdf, exportProductionSummaryPdf } from '../utils/pdfExport';
 import {
   buildProductionSummaryLineText,
@@ -1140,21 +1142,26 @@ export const PreorderHub: React.FC = () => {
   const isWideExcelView = preorderTab === 'reserve' && reserveMode === 'single';
 
   return (
-    <div className="min-h-screen flex flex-col pb-24 md:pb-10 bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Clean White Day / Black Night Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface no-print">
-        <div className="px-page-margin md:px-gutter-xl py-3 flex items-center justify-between gap-gutter-sm">
-          <div className="flex items-center gap-gutter-sm min-w-0">
-            <button
+    <div className="min-h-screen flex flex-col pb-24 md:pb-10 text-light-on-background dark:text-dark-on-background">
+      {/* Vivid Frosted Glass Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-lg no-print">
+        <div className="px-3.5 md:px-5 py-3 flex items-center justify-between gap-gutter-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.08, x: -2 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => setScreen('home')}
               aria-label="กลับหน้าแรก"
-              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
+              className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
             >
-              <span className="material-symbols-outlined text-[22px]">arrow_back</span>
-            </button>
+              <CuteIcon name="arrow-back" size={20} />
+            </motion.button>
+            <div className="w-10 h-10 rounded-2xl glass-card-rose items-center justify-center shrink-0 hidden sm:flex">
+              <CuteIcon name="calendar" size={24} ambient />
+            </div>
             <div className="min-w-0">
-              <h1 className="font-headline text-title-lg leading-tight truncate">
+              <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-rose-600 via-fuchsia-600 to-sky-600 dark:from-rose-300 dark:via-fuchsia-300 dark:to-sky-300 bg-clip-text text-transparent">
                 ขายล่วงหน้า
               </h1>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
@@ -1167,72 +1174,74 @@ export const PreorderHub: React.FC = () => {
           {/* Desktop Center Workspace Nav Tabs (md+) */}
           <nav
             aria-label="เมนูโมดูลขายล่วงหน้า"
-            className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant"
+            className="hidden md:flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 dark:bg-black/25 border border-white/60 dark:border-white/10"
           >
             {tabs.map((tab) => {
               const active = preorderTab === tab.id;
               const showPendingBadge = tab.id === 'reserve' && pendingOrdersCount > 0;
               return (
-                <button
+                <motion.button
                   key={`${tab.id}-top`}
                   type="button"
+                  whileHover={{ scale: 1.04, y: -1 }}
+                  whileTap={{ scale: 0.94 }}
                   onClick={() => setPreorderTab(tab.id)}
-                  className={`px-3 py-1.5 min-h-[36px] rounded-md font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  className={`px-3 py-1.5 min-h-[38px] rounded-xl font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
                     active
-                      ? 'bg-white dark:bg-[#1B1F27] text-brand-red dark:text-dark-primary font-semibold shadow-xs'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                      ? 'jewel-selected-shine cta-animated-gradient text-white shadow-md'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-white/60 dark:hover:bg-white/10'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
-                    {tab.icon}
-                  </span>
+                  <CuteIcon name={mapLegacyIcon(tab.icon)} size={18} ambient={active} />
                   <span>{tab.label}</span>
                   {showPendingBadge && (
-                    <span className="font-mono text-[11px] font-semibold text-brand-red tabular-nums">
+                    <span className={`font-mono text-[11px] font-bold tabular-nums ${active ? 'text-amber-100' : 'text-rose-600 dark:text-rose-300'}`}>
                       ({pendingOrdersCount})
                     </span>
                   )}
-                </button>
+                </motion.button>
               );
             })}
           </nav>
 
-          <div className="flex items-center gap-gutter-xs shrink-0">
-            <button
+          <div className="flex items-center gap-2 shrink-0">
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.05, y: -1 }}
+              whileTap={{ scale: 0.94 }}
               onClick={() => setScreen('customer-confirm')}
               aria-label="สรุปลูกค้าทั้งหมดและยืนยันยอด"
-              className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-brand-red text-white font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap hover:bg-light-primary transition-colors"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-2xl cta-animated-gradient text-white font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap shadow-md"
             >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                fact_check
-              </span>
+              <CuteIcon name="fact-check" size={18} />
               <span>สรุปลูกค้า ({customerList.length})</span>
-            </button>
+            </motion.button>
             {toastMessage && (
-              <span className="hidden lg:inline-block px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+              <span className="hidden lg:inline-block px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
                 {toastMessage}
               </span>
             )}
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => setScreen('preorder-desktop')}
               aria-label="มุมมองตารางคอมพิวเตอร์"
               title="ตาราง 14 กะ (คอมพิวเตอร์)"
-              className="hidden sm:flex w-10 h-10 rounded-full items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+              className="hidden sm:flex w-10 h-10 rounded-2xl glass-card-violet items-center justify-center"
             >
-              <span className="material-symbols-outlined text-[22px]">desktop_windows</span>
-            </button>
-            <button
+              <CuteIcon name="table" size={20} />
+            </motion.button>
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.1, rotate: 10 }}
+              whileTap={{ scale: 0.9 }}
               onClick={toggleTheme}
               aria-label="สลับโหมดสว่างหรือมืด"
-              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+              className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center"
             >
-              <span className="material-symbols-outlined text-[22px]">
-                {isDark ? 'light_mode' : 'dark_mode'}
-              </span>
-            </button>
+              <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+            </motion.button>
           </div>
         </div>
       </header>
@@ -1245,7 +1254,7 @@ export const PreorderHub: React.FC = () => {
         {/* Quick Pre-order Week Switcher */}
         <section
           aria-label="สลับสัปดาห์ขายล่วงหน้า"
-          className="rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant px-4 py-2.5 flex flex-col gap-2 no-print"
+          className="rounded-lg bg-light-surface dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-4 py-2.5 flex flex-col gap-2 no-print"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
@@ -1333,9 +1342,7 @@ export const PreorderHub: React.FC = () => {
                       : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    auto_awesome
-                  </span>
+                  <CuteIcon name="sparkles" size={17} />
                   <span>AI อ่านไฟล์/รูป</span>
                 </button>
                 <button
@@ -1343,9 +1350,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={() => setShowAddProd((v) => !v)}
                   className="px-3 py-1.5 min-h-[36px] rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-label text-label-sm flex items-center gap-1 whitespace-nowrap"
                 >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    add
-                  </span>
+                  <CuteIcon name="plus" size={17} />
                   <span>เพิ่มสินค้า</span>
                 </button>
               </div>
@@ -1356,9 +1361,7 @@ export const PreorderHub: React.FC = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="font-title text-title-md flex items-center gap-1.5">
-                      <span className="material-symbols-outlined text-[20px] text-brand-red">
-                        document_scanner
-                      </span>
+                      <CuteIcon name="scanner" size={20} />
                       <span>AI อ่านยอดผลิตจากรูป / Excel / PDF / ข้อความ</span>
                     </h3>
                     <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -1371,7 +1374,7 @@ export const PreorderHub: React.FC = () => {
                     className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-light-surface-container"
                     aria-label="ปิดกล่อง AI อ่านยอดผลิต"
                   >
-                    <span className="material-symbols-outlined text-[18px]">close</span>
+                    <CuteIcon name="close" size={17} />
                   </button>
                 </div>
 
@@ -1381,7 +1384,7 @@ export const PreorderHub: React.FC = () => {
                     onClick={() => aiProdInputRef.current?.click()}
                     className="min-h-[42px] px-3.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5"
                   >
-                    <span className="material-symbols-outlined text-[18px]">upload_file</span>
+                    <CuteIcon name="upload" size={18} />
                     <span>{aiProdFile ? aiProdFile.name : 'เลือกไฟล์ / รูปภาพ (JPG, PNG, PDF, Excel, CSV)'}</span>
                   </button>
                   {aiProdFile && (
@@ -1427,9 +1430,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={() => void handleAnalyzeProductionWithAi()}
                   className="min-h-[44px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg disabled:opacity-60 flex items-center justify-center gap-2"
                 >
-                  <span className="material-symbols-outlined text-[20px]">
-                    {aiProdLoading ? 'hourglass_top' : 'auto_awesome'}
-                  </span>
+                  <CuteIcon name={aiProdLoading ? 'hourglass' : 'sparkles'} size={20} ambient={aiProdLoading} />
                   <span>{aiProdLoading ? 'กำลังให้ AI อ่านตารางผลิต...' : 'ให้ AI อ่านยอดผลิต'}</span>
                 </button>
 
@@ -1475,7 +1476,7 @@ export const PreorderHub: React.FC = () => {
                             aria-label="ลบแถวนี้"
                             className="col-span-2 text-right text-light-error dark:text-dark-error"
                           >
-                            <span className="material-symbols-outlined text-[16px]">close</span>
+                            <CuteIcon name="close" size={14} />
                           </button>
                         </div>
                       ))}
@@ -1571,9 +1572,7 @@ export const PreorderHub: React.FC = () => {
 
               {isSelectedDayHoliday && (
                 <div className="rounded-md bg-warning-container/80 dark:bg-dark-surface-container border border-amber-500/40 px-3 py-2 font-body text-[12px] text-on-warning-container dark:text-dark-on-surface flex items-start gap-2">
-                  <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
-                    event_busy
-                  </span>
+                  <CuteIcon name="warning" size={18} className="mt-0.5" />
                   <span>
                     {selectedSaleDay === 0
                       ? `หยุดวันอาทิตย์ (${formatSaleDayDate(state.weekStartDate, 0)}) → ปิดผลิต กะเช้า (06:00) • เริ่มผลิตใหม่ ${formatSaleDayDate(state.weekStartDate, 0)} กะค่ำ (20:00)`
@@ -1632,16 +1631,7 @@ export const PreorderHub: React.FC = () => {
             {/* Holiday / Closed Controls Bar */}
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`material-symbols-outlined text-[20px] shrink-0 ${
-                    isActiveShiftClosed
-                      ? 'text-light-error dark:text-dark-error'
-                      : 'text-success dark:text-success-container'
-                  }`}
-                  aria-hidden="true"
-                >
-                  {isActiveShiftClosed ? 'event_busy' : 'storefront'}
-                </span>
+                <CuteIcon name={isActiveShiftClosed ? 'warning' : 'store'} size={20} />
                 <span className="font-label text-label-sm truncate">
                   {formatTeamShiftBadge(activeShiftId, selectedShift, activeProdShift.shortLabel, state.weekStartDate)}:{' '}
                   {isActiveShiftClosed ? 'ปิดวันหยุด (0 กก.)' : 'เปิดผลิตปกติ'}
@@ -1674,9 +1664,7 @@ export const PreorderHub: React.FC = () => {
             {isActiveShiftClosed && (
               <div className="rounded-md bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
-                    block
-                  </span>
+                  <CuteIcon name="warning" size={20} />
                   <span className="font-body text-label-sm">
                     {selectedShift === 'B' &&
                     selectedSaleDay < 6 &&
@@ -1816,9 +1804,7 @@ export const PreorderHub: React.FC = () => {
                 onClick={() => setShowAddChan((v) => !v)}
                 className="px-3 py-1.5 min-h-[36px] rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-label text-label-sm flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                  add
-                </span>
+                <CuteIcon name="plus" size={16} />
                 <span>เพิ่มช่องหัก</span>
               </button>
             </div>
@@ -1875,9 +1861,7 @@ export const PreorderHub: React.FC = () => {
             {/* Sale Day Formula Banner */}
             <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="material-symbols-outlined text-[20px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">
-                  info
-                </span>
+                <CuteIcon name="info" size={20} />
                 <span className="font-body text-body-md truncate">
                   หักช่องทางวัน {formatSaleDayDate(state.weekStartDate, selectedSaleDay)} · ของเหลือจากทุกกะทบขายต่อกะถัดไปอัตโนมัติ
                 </span>
@@ -2095,9 +2079,7 @@ export const PreorderHub: React.FC = () => {
                       : 'bg-light-error-container text-light-on-error-container'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    {saleDayInfo.isSaleDayClosed ? 'storefront' : 'event_busy'}
-                  </span>
+                  <CuteIcon name={saleDayInfo.isSaleDayClosed ? 'store' : 'warning'} size={17} />
                   <span>
                     {saleDayInfo.isSaleDayClosed ? 'เปิดขายวันนี้' : 'ตั้งเป็นวันหยุด'}
                   </span>
@@ -2109,9 +2091,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={() => setShowNewPendingForm((v) => !v)}
                   className="px-3 py-1.5 min-h-[36px] rounded-full bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    {showNewPendingForm ? 'close' : 'add'}
-                  </span>
+                  <CuteIcon name={showNewPendingForm ? 'close' : 'plus'} size={17} />
                   <span>{showNewPendingForm ? 'ปิดฟอร์ม' : 'รับออเดอร์เข้าคิว'}</span>
                 </button>
               )}
@@ -2459,9 +2439,7 @@ export const PreorderHub: React.FC = () => {
                                 onClick={handleAddPendingDraftItem}
                                 className="col-span-2 sm:col-span-1 min-h-[42px] px-3 rounded-md bg-light-surface-container-high dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-primary dark:text-dark-primary flex items-center justify-center gap-1"
                               >
-                                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                                  add
-                                </span>
+                                <CuteIcon name="plus" size={16} />
                                 <span>{poOrderType === 'daily' ? 'เพิ่มวัน/รายการ' : 'เพิ่มสินค้า'}</span>
                               </button>
                             </div>
@@ -2491,7 +2469,7 @@ export const PreorderHub: React.FC = () => {
                                       }
                                       className="text-light-error dark:text-dark-error shrink-0"
                                     >
-                                      <span className="material-symbols-outlined text-[16px]">close</span>
+                                      <CuteIcon name="close" size={14} />
                                     </button>
                                   </div>
                                 ))}
@@ -2536,9 +2514,7 @@ export const PreorderHub: React.FC = () => {
                       {queueFilter !== 'done' ? (
                         displayedRanked.length === 0 ? (
                           <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg text-center flex flex-col items-center gap-2">
-                            <span className="material-symbols-outlined text-[32px] text-success dark:text-success-container">
-                              task_alt
-                            </span>
+                            <CuteIcon name="check" size={32} ambient />
                             <p className="font-title text-title-md">ไม่มีออเดอร์ค้างลงยอดในหมวดนี้</p>
                             <p className="font-body text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
                               กด "รับออเดอร์เข้าคิว" ด้านบนเมื่อมีลูกค้าสั่งจองเข้ามาใหม่
@@ -2752,12 +2728,7 @@ export const PreorderHub: React.FC = () => {
                                         onClick={() => commitPendingOrderToSchedule(order.id)}
                                         className="px-3.5 py-1.5 min-h-[36px] rounded-sm bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1 hover:bg-light-primary"
                                       >
-                                        <span
-                                          className="material-symbols-outlined text-[16px]"
-                                          aria-hidden="true"
-                                        >
-                                          event_available
-                                        </span>
+                                        <CuteIcon name="check" size={16} />
                                         <span>ลงยอดเข้าตารางทันที</span>
                                       </button>
                                     </div>
@@ -2843,7 +2814,7 @@ export const PreorderHub: React.FC = () => {
 
             {/* Reserve Form (only visible for single/weekly modes) */}
             {reserveMode !== 'queue' && (
-            <article className="max-w-4xl w-full rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+            <article className="max-w-4xl w-full rounded-lg bg-light-surface dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-title text-title-md">
                   {reserveMode === 'single' ? 'เพิ่มรายการจองรายรอบ' : 'กระจายยอดเหมาทั้งสัปดาห์'}
@@ -2868,9 +2839,7 @@ export const PreorderHub: React.FC = () => {
                   {isBothPickupSlotsClosed && (
                     <div className="rounded-md bg-light-error-container text-light-on-error-container px-3 py-2 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
-                          event_busy
-                        </span>
+                        <CuteIcon name="warning" size={20} />
                         <span className="font-label text-label-sm">
                           วัน{DAYS_FULL[selectedSaleDay]}ปิดวันหยุดทั้งรอบเช้าและรอบค่ำ ไม่สามารถจองได้
                         </span>
@@ -3092,9 +3061,7 @@ export const PreorderHub: React.FC = () => {
                       }`}
                     >
                       <div className="flex items-start gap-2">
-                        <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">
-                          {newBookingMoveAdvice.isCoveredByCarryover ? 'check_circle' : 'swap_horiz'}
-                        </span>
+                        <CuteIcon name={newBookingMoveAdvice.isCoveredByCarryover ? 'check' : 'swap'} size={20} className="mt-0.5" />
                         <div className="flex flex-col gap-0.5 min-w-0">
                           <span className="font-label text-label-sm font-semibold">
                             {newBookingMoveAdvice.headline}
@@ -3293,9 +3260,7 @@ export const PreorderHub: React.FC = () => {
                       onClick={handleAddDraftItem}
                       className="min-h-[36px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-primary dark:text-dark-primary flex items-center gap-1 disabled:opacity-45"
                     >
-                      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                        add_shopping_cart
-                      </span>
+                      <CuteIcon name="dispatch" size={17} />
                       <span>+ เพิ่มรายการลงบิล</span>
                     </button>
                   </div>
@@ -3336,7 +3301,7 @@ export const PreorderHub: React.FC = () => {
                               }
                               className="text-light-error dark:text-dark-error"
                             >
-                              <span className="material-symbols-outlined text-[16px]">close</span>
+                              <CuteIcon name="close" size={14} />
                             </button>
                           </div>
                         </div>
@@ -3362,9 +3327,7 @@ export const PreorderHub: React.FC = () => {
               ) : (
                 <>
                   <div className="rounded-md bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container px-3 py-2 flex items-start gap-2">
-                    <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">
-                      splitscreen
-                    </span>
+                    <CuteIcon name="split" size={20} className="mt-0.5" />
                     <span className="font-body text-label-sm">
                       ลูกค้าสั่งเหมารายสัปดาห์โดยไม่ระบุวัน (เช่น 20 ตัน) ระบบช่วยกระจายลงตาราง 14 กะให้อัตโนมัติ และปรับตัวเลขรายกะเองได้ก่อนบันทึก
                     </span>
@@ -3502,13 +3465,7 @@ export const PreorderHub: React.FC = () => {
                           : 'bg-success-container text-on-success-container'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">
-                      {openTargetShiftsCount === 0
-                        ? 'event_busy'
-                        : allocatedSumKg > weeklyAvailableForProduct
-                          ? 'warning'
-                          : 'check_circle'}
-                    </span>
+                    <CuteIcon name={openTargetShiftsCount === 0 ? 'warning' : allocatedSumKg > weeklyAvailableForProduct ? 'warning' : 'check'} size={20} className="mt-0.5" />
                     <div className="font-label text-label-sm tabular-nums">
                       <div>
                         ยอดกระจายรวม {allocatedSumKg.toLocaleString()} กก. (
@@ -3637,9 +3594,7 @@ export const PreorderHub: React.FC = () => {
                     }}
                     className="min-h-[38px] px-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm flex items-center gap-1 whitespace-nowrap"
                   >
-                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      fact_check
-                    </span>
+                    <CuteIcon name="fact-check" size={17} />
                     <span>ดูใบสรุปคอนเฟิร์ม</span>
                   </button>
                 </div>
@@ -3735,9 +3690,7 @@ export const PreorderHub: React.FC = () => {
                           }
                           className="text-left font-label text-label-sm text-light-primary dark:text-dark-primary flex items-center gap-1"
                         >
-                          <span className="material-symbols-outlined text-[18px]">
-                            {isExpanded ? 'expand_less' : 'expand_more'}
-                          </span>
+                          <CuteIcon name={isExpanded ? 'chevron-up' : 'chevron-down'} size={18} />
                           <span>
                             {isExpanded
                               ? 'ซ่อนรายละเอียดที่กระจายรายกะ'
@@ -3775,9 +3728,7 @@ export const PreorderHub: React.FC = () => {
                             }}
                             className="px-3 py-1.5 min-h-[36px] rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-sm flex items-center gap-1"
                           >
-                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                              fact_check
-                            </span>
+                            <CuteIcon name="fact-check" size={17} />
                             <span>ส่งสรุป/คอนเฟิร์ม</span>
                           </button>
                           <button
@@ -4141,9 +4092,7 @@ export const PreorderHub: React.FC = () => {
                                 : 'bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container'
                             }`}
                           >
-                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                              swap_horiz
-                            </span>
+                            <CuteIcon name="swap" size={16} />
                             <span>โยก/แบ่งรอบ</span>
                           </button>
                           <button
@@ -4154,9 +4103,7 @@ export const PreorderHub: React.FC = () => {
                             }}
                             className="px-3 py-1.5 min-h-[36px] rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-sm flex items-center gap-1"
                           >
-                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                              fact_check
-                            </span>
+                            <CuteIcon name="fact-check" size={16} />
                             <span>ส่งสรุป</span>
                           </button>
                           <button
@@ -4178,9 +4125,7 @@ export const PreorderHub: React.FC = () => {
                             }}
                             className="px-3 py-1.5 min-h-[36px] rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-sm flex items-center gap-1"
                           >
-                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                              edit
-                            </span>
+                            <CuteIcon name="edit" size={15} />
                             <span>แก้ไขยอด / วันกะ</span>
                           </button>
                           {item.status !== 'คอนเฟิร์ม' && (
@@ -4224,9 +4169,7 @@ export const PreorderHub: React.FC = () => {
                 className="rounded-lg bg-light-error-container dark:bg-dark-error-container border-2 border-light-error dark:border-dark-error p-gutter-md flex flex-col gap-2"
               >
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[20px] text-light-error dark:text-dark-error">
-                    warning
-                  </span>
+                  <CuteIcon name="warning" size={20} />
                   <h3 className="font-title text-title-md text-light-on-error-container dark:text-dark-on-error-container">
                     พบจุดที่ยอดติดลบในสัปดาห์ ({weeklyDeficitItems.length} รายการ)
                   </h3>
@@ -4559,9 +4502,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={() => void handleDownloadProductionSummaryPdf()}
                   className="min-h-[46px] px-3 rounded-md bg-brand-red text-light-on-primary-container flex items-center justify-center gap-2 font-label text-label-lg disabled:opacity-45"
                 >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    {isDownloadingProdPdf ? 'hourglass_top' : 'picture_as_pdf'}
-                  </span>
+                  <CuteIcon name={isDownloadingProdPdf ? 'hourglass' : 'pdf'} size={18} />
                   <span>
                     {isDownloadingProdPdf
                       ? 'กำลังสร้าง PDF รวม...'
@@ -4573,9 +4514,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={() => void handleCopyProductionSummaryText()}
                   className="min-h-[46px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center justify-center gap-2 font-label text-label-lg transition-colors"
                 >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    content_copy
-                  </span>
+                  <CuteIcon name="copy" size={18} />
                   <span>คัดลอกสรุปส่ง LINE ฝ่ายผลิต</span>
                 </button>
               </div>
@@ -4655,9 +4594,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={handleCopySummaryText}
                   className="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center gap-2 font-label text-label-lg hover:border-brand-red transition-colors duration-state-change disabled:opacity-45"
                 >
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                    content_copy
-                  </span>
+                  <CuteIcon name="copy" size={20} />
                   <span>คัดลอกข้อความ</span>
                 </button>
                 <button
@@ -4669,9 +4606,7 @@ export const PreorderHub: React.FC = () => {
                   }}
                   className="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center gap-2 font-label text-label-lg hover:border-brand-red transition-colors duration-state-change disabled:opacity-45"
                 >
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                    image
-                  </span>
+                  <CuteIcon name="image" size={20} />
                   <span>รูปภาพ (LINE)</span>
                 </button>
                 <button
@@ -4683,9 +4618,7 @@ export const PreorderHub: React.FC = () => {
                   }}
                   className="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center gap-2 font-label text-label-lg hover:border-brand-red transition-colors duration-state-change disabled:opacity-45"
                 >
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                    link
-                  </span>
+                  <CuteIcon name="link" size={20} />
                   <span>เปิดลิงก์ยืนยัน</span>
                 </button>
                 <button
@@ -4694,9 +4627,7 @@ export const PreorderHub: React.FC = () => {
                   onClick={handleCopyConfirmLink}
                   className="min-h-[48px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center gap-2 font-label text-label-lg hover:border-brand-red transition-colors duration-state-change disabled:opacity-45"
                 >
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                    share
-                  </span>
+                  <CuteIcon name="share" size={20} />
                   <span>คัดลอกลิงก์</span>
                 </button>
               </div>
@@ -4707,9 +4638,7 @@ export const PreorderHub: React.FC = () => {
                 onClick={() => void handleDownloadDocsCustomerPdf()}
                 className="min-h-[44px] px-3 rounded-md bg-brand-red text-light-on-primary-container flex items-center justify-center gap-2 font-label text-label-lg disabled:opacity-45"
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  {isDownloadingDocsPdf ? 'hourglass_top' : 'picture_as_pdf'}
-                </span>
+                <CuteIcon name={isDownloadingDocsPdf ? 'hourglass' : 'pdf'} size={18} />
                 <span>{isDownloadingDocsPdf ? 'กำลังสร้างไฟล์ PDF...' : 'ดาวน์โหลดไฟล์ PDF'}</span>
               </button>
 
@@ -4752,7 +4681,7 @@ export const PreorderHub: React.FC = () => {
                     onClick={() => appFileInputRef.current?.click()}
                     className="min-h-[36px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1"
                   >
-                    <span className="material-symbols-outlined text-[16px]">attach_file</span>
+                    <CuteIcon name="attach" size={16} />
                     <span>{appAttachmentFile ? appAttachmentFile.name : 'เลือกไฟล์แนบ'}</span>
                   </button>
                   <input
@@ -4776,9 +4705,7 @@ export const PreorderHub: React.FC = () => {
                         onClick={() => void handleAnalyzeQuoteWithAi()}
                         className="px-2.5 py-1 rounded-sm bg-brand-red text-light-on-primary font-label text-[11px] flex items-center gap-1 disabled:opacity-60"
                       >
-                        <span className="material-symbols-outlined text-[14px]">
-                          {appAiLoading ? 'hourglass_top' : 'auto_awesome'}
-                        </span>
+                        <CuteIcon name={appAiLoading ? 'hourglass' : 'sparkles'} size={15} ambient={appAiLoading} />
                         <span>{appAiLoading ? 'กำลังอ่าน...' : 'ให้ AI อ่านกรอกใบ S&F-SPA'}</span>
                       </button>
                       <button
@@ -4875,7 +4802,7 @@ export const PreorderHub: React.FC = () => {
                     }
                     className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] text-light-primary dark:text-dark-primary flex items-center gap-1"
                   >
-                    <span className="material-symbols-outlined text-[14px]">add</span>
+                    <CuteIcon name="plus" size={15} />
                     <span>เพิ่มรายการสินค้า</span>
                   </button>
                 </div>
@@ -4994,7 +4921,7 @@ export const PreorderHub: React.FC = () => {
                             aria-label="ลบรายการสินค้านี้"
                             className="w-8 h-8 rounded-full flex items-center justify-center text-light-error dark:text-dark-error"
                           >
-                            <span className="material-symbols-outlined text-[16px]">close</span>
+                            <CuteIcon name="close" size={15} />
                           </button>
                         )}
                       </div>
@@ -5260,7 +5187,7 @@ export const PreorderHub: React.FC = () => {
                               <div className="mt-1 flex flex-wrap items-center gap-2 text-label-sm">
                                 {req.attachmentName && (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high font-label text-[11px]">
-                                    <span className="material-symbols-outlined text-[14px]">attach_file</span>
+                                    <CuteIcon name="attach" size={14} />
                                     <span>{req.attachmentName}</span>
                                   </span>
                                 )}
@@ -5303,9 +5230,7 @@ export const PreorderHub: React.FC = () => {
                             onClick={() => setActiveMemoRequestId(req.id)}
                             className="px-3 py-1.5 min-h-[34px] rounded-sm bg-brand-red text-white font-label text-label-sm flex items-center gap-1.5"
                           >
-                            <span className="material-symbols-outlined text-[16px]">
-                              description
-                            </span>
+                            <CuteIcon name="doc" size={17} />
                             <span>ดูบันทึกข้อความ / พิมพ์ PDF ส่งคุณนรินทร์</span>
                           </button>
 
@@ -5376,7 +5301,7 @@ export const PreorderHub: React.FC = () => {
                       className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-light-surface-container"
                       aria-label="ปิดหน้าต่างไฟล์แนบ"
                     >
-                      <span className="material-symbols-outlined text-[18px]">close</span>
+                      <CuteIcon name="close" size={17} />
                     </button>
                   </div>
                   {previewAttachmentModal.summary && (
@@ -5413,35 +5338,34 @@ export const PreorderHub: React.FC = () => {
       {/* Sticky Bottom 5-Tab Navigation (Mobile only — Desktop uses top workspace bar) */}
       <nav
         aria-label="เมนูโมดูลขายล่วงหน้า"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant no-print"
+        className="md:hidden fixed bottom-2 inset-x-2 z-30 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-2xl no-print"
       >
         <div role="tablist" className="max-w-md mx-auto grid grid-cols-5 py-1.5">
           {tabs.map((tab) => {
             const active = preorderTab === tab.id;
             const showPendingBadge = tab.id === 'reserve' && pendingOrdersCount > 0;
             return (
-              <button
+              <motion.button
                 key={tab.id}
                 role="tab"
                 id={`tab-${tab.id}`}
                 aria-selected={active}
+                whileTap={{ scale: 0.9 }}
                 onClick={() => setPreorderTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1 min-h-[48px] transition-colors duration-state-change ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[50px] rounded-2xl transition-all ${
                   active
-                    ? 'text-brand-red dark:text-dark-primary'
+                    ? 'bg-gradient-to-br from-rose-500/20 via-fuchsia-500/20 to-sky-500/20 text-rose-700 dark:text-rose-200 font-bold'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                 }`}
               >
-                <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-                  {tab.icon}
-                </span>
+                <CuteIcon name={mapLegacyIcon(tab.icon)} size={21} ambient={active} />
                 {showPendingBadge && (
-                  <span className="absolute top-1 right-1/4 translate-x-2 min-w-[18px] h-[18px] px-1 rounded-full bg-brand-red text-light-on-primary-container font-mono text-[10px] leading-[18px] text-center tabular-nums">
+                  <span className="absolute top-1 right-1/4 translate-x-2 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white font-mono text-[10px] leading-[18px] text-center tabular-nums shadow-xs">
                     {pendingOrdersCount}
                   </span>
                 )}
                 <span className="font-label text-label-sm whitespace-nowrap">{tab.label}</span>
-              </button>
+              </motion.button>
             );
           })}
         </div>

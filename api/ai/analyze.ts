@@ -17,7 +17,15 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
   try {
     const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body) as AnalyzeDocumentPayload;
-    if (!body || (body.mode !== 'production' && body.mode !== 'quote' && body.mode !== 'surplus')) {
+    if (
+      !body ||
+      (body.mode !== 'production' &&
+        body.mode !== 'quote' &&
+        body.mode !== 'surplus' &&
+        body.mode !== 'trucks' &&
+        body.mode !== 'planning' &&
+        body.mode !== 'queue')
+    ) {
       res.status(400).json({ error: 'Invalid analyze mode' });
       return;
     }

@@ -1,6 +1,7 @@
 import type {
   ApprovalEvidenceType,
   ApprovalRequestType,
+  ChickenType,
   ShiftCode,
   SurplusCondition,
 } from '../types';
@@ -57,6 +58,99 @@ export interface SurplusExtractionItem {
 export interface SurplusExtractionResult {
   summary: string;
   items: SurplusExtractionItem[];
+}
+
+export interface ExtractedTruckItem {
+  chickenType: ChickenType;
+  dateLabel: string;
+  shift: ShiftCode;
+  truckNo: string;
+  truckType: string;
+  farm: string;
+  birds: number;
+  boxes: number;
+  avgWeightKg: number;
+  totalWeightKg: number;
+  catchingTeam: string;
+  note: string;
+}
+
+export interface TruckExtractionResult {
+  summary: string;
+  trucks: ExtractedTruckItem[];
+}
+
+export interface ExtractedPlanningDay {
+  dateLabel: string;
+  dayIndex: number;
+  shift: ShiftCode;
+  broilerBirds: number;
+  broilerAvgKg: number;
+  gradeCKg: number;
+  caponBirds: number;
+  caponAvgKg: number;
+  caponWholeSaleBirds: number;
+  roastBirds: number;
+  roastAvgKg: number;
+  roastWholeSaleBirds: number;
+  inloonBirds: number;
+  inloonAvgKg: number;
+  inloonWholeSaleBirds: number;
+  usageBB: number;
+  usageBIL: number;
+  usageFL: number;
+  usageWing: number;
+  usageFrame: number;
+  usageOffal: number;
+  usageFeet: number;
+  remBB?: number;
+  remBIL?: number;
+  remFL?: number;
+  remWing?: number;
+  remFrame?: number;
+  remOffal?: number;
+  remFeet?: number;
+}
+
+export interface PlanningExtractionResult {
+  summary: string;
+  days: ExtractedPlanningDay[];
+}
+
+export interface ExtractedQueueTruckItem {
+  shift: ShiftCode;
+  chickenType: ChickenType;
+  queueTime: string;
+  weighTime: string;
+  slaughterTime: string;
+  truckPlate: string;
+  truckType: string;
+  lotNo: string;
+  farm: string;
+  batchCode: string;
+  ageDays: number;
+  sex: string;
+  birds: number;
+  avgWeightKg: number;
+  isExternalContract: boolean;
+  note: string;
+}
+
+export interface ExtractedLiveCatchItem {
+  chickenType: string;
+  birds: number;
+  avgWeightKg: number;
+  farm: string;
+  sex: string;
+  customer: string;
+  note: string;
+}
+
+export interface QueueExtractionResult {
+  dateLabel: string;
+  summary: string;
+  trucks: ExtractedQueueTruckItem[];
+  liveCatch: ExtractedLiveCatchItem[];
 }
 
 export interface PreparedDocumentInput {
@@ -146,7 +240,7 @@ async function compressImageDataUrl(dataUrl: string): Promise<{ mimeType: string
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const maxDim = 1280;
+      const maxDim = 1800;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         const scale = Math.min(maxDim / width, maxDim / height);
@@ -163,7 +257,7 @@ async function compressImageDataUrl(dataUrl: string): Promise<{ mimeType: string
         return;
       }
       ctx.drawImage(img, 0, 0, width, height);
-      const outUrl = canvas.toDataURL('image/jpeg', 0.8);
+      const outUrl = canvas.toDataURL('image/jpeg', 0.85);
       const base64Data = outUrl.split(',')[1] || '';
       resolve({ mimeType: 'image/jpeg', base64Data, previewDataUrl: outUrl });
     };
@@ -370,3 +464,102 @@ export async function analyzeSurplusDocument(params: {
   );
   return { result: data, prepared };
 }
+
+export async function analyzeTruckLineMessages(params: {
+  file?: File | null;
+  pastedText?: string;
+}): Promise<{ result: TruckExtractionResult; prepared: PreparedDocumentInput | null }> {
+  const prepared = params.file ? await prepareDocumentForAi(params.file) : null;
+  const combinedText = [prepared?.textContent, params.pastedText?.trim()]
+    .filter(Boolean)
+    .join('\n\n');
+
+  if (!prepared?.base64Data && !combinedText) {
+    throw new Error('กรุณาวางข้อความแชท LINE หรือแนบรูปภาพหน้าจอยอดรถไก่ก่อนให้ AI อ่าน');
+  }
+
+  const res = await fetch('/api/ai/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'trucks',
+      fileName: prepared?.fileName,
+      mimeType: prepared?.mimeType,
+      base64Data: prepared?.base64Data,
+      textContent: combinedText || undefined,
+    }),
+  });
+
+  const data = await parseAnalyzeResponse<TruckExtractionResult>(
+    res,
+    'AI ไม่สามารถอ่านข้อมูลรถไก่จากข้อความ/รูปภาพได้'
+  );
+  return { result: data, prepared };
+}
+
+export async function analyzePlanningDocument(params: {
+  weekStartDate: string;
+  file?: File | null;
+  pastedText?: string;
+}): Promise<{ result: PlanningExtractionResult; prepared: PreparedDocumentInput | null }> {
+  const prepared = params.file ? await prepareDocumentForAi(params.file) : null;
+  const combinedText = [prepared?.textContent, params.pastedText?.trim()]
+    .filter(Boolean)
+    .join('\n\n');
+
+  if (!prepared?.base64Data && !combinedText) {
+    throw new Error('กรุณาแนบไฟล์ Excel/รูปภาพ Planning หรือวางข้อความตารางก่อนให้ AI อ่าน');
+  }
+
+  const res = await fetch('/api/ai/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'planning',
+      weekStartDate: params.weekStartDate,
+      fileName: prepared?.fileName,
+      mimeType: prepared?.mimeType,
+      base64Data: prepared?.base64Data,
+      textContent: combinedText || undefined,
+    }),
+  });
+
+  const data = await parseAnalyzeResponse<PlanningExtractionResult>(
+    res,
+    'AI ไม่สามารถอ่านไฟล์ Planning ได้'
+  );
+  return { result: data, prepared };
+}
+
+export async function analyzeQueueSheet(params: {
+  file?: File | null;
+  pastedText?: string;
+}): Promise<{ result: QueueExtractionResult; prepared: PreparedDocumentInput | null }> {
+  const prepared = params.file ? await prepareDocumentForAi(params.file) : null;
+  const combinedText = [prepared?.textContent, params.pastedText?.trim()]
+    .filter(Boolean)
+    .join('\n\n');
+
+  if (!prepared?.base64Data && !combinedText) {
+    throw new Error('กรุณาแนบรูปภาพหรือไฟล์ Excel คิวไก่เข้าเชือดก่อนให้ AI อ่าน');
+  }
+
+  const res = await fetch('/api/ai/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'queue',
+      fileName: prepared?.fileName,
+      mimeType: prepared?.mimeType,
+      base64Data: prepared?.base64Data,
+      textContent: combinedText || undefined,
+    }),
+  });
+
+  const data = await parseAnalyzeResponse<QueueExtractionResult>(
+    res,
+    'AI ไม่สามารถอ่านตารางคิวไก่เข้าเชือดได้'
+  );
+  return { result: data, prepared };
+}
+

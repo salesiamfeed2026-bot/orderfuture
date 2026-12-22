@@ -18,7 +18,15 @@ async function startServer() {
   app.post('/api/ai/analyze', async (req, res) => {
     try {
       const body = req.body as AnalyzeDocumentPayload;
-      if (!body || (body.mode !== 'production' && body.mode !== 'quote' && body.mode !== 'surplus')) {
+      if (
+        !body ||
+        (body.mode !== 'production' &&
+          body.mode !== 'quote' &&
+          body.mode !== 'surplus' &&
+          body.mode !== 'trucks' &&
+          body.mode !== 'planning' &&
+          body.mode !== 'queue')
+      ) {
         res.status(400).json({ error: 'Invalid analyze mode' });
         return;
       }

@@ -1292,6 +1292,7 @@ interface AppContextValue {
   authReady: boolean;
   cloudStatus: CloudSyncStatus;
   workspaceId: string | null;
+  workspaceOwnerId: string | null;
   isWorkspaceOwner: boolean;
   activeTeamLinkHash: string;
   teamPasscodeHint: string;
@@ -1959,7 +1960,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // ignore
     }
-    return true;
+    return false;
   });
 
   useEffect(() => {
@@ -6858,6 +6859,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     authReady,
     cloudStatus,
     workspaceId,
+    workspaceOwnerId,
     isWorkspaceOwner: isWorkspaceOwnerUser,
     activeTeamLinkHash,
     teamPasscodeHint,

@@ -225,7 +225,7 @@ export const ExcelScheduleSheet: React.FC<ExcelScheduleSheetProps> = ({
       : 'bg-[#E9D5FF] text-[#581C87] dark:bg-[#6B21A8] dark:text-[#F3E8FF]';
 
     return (
-      <div className="min-w-0 flex flex-col border border-light-outline-variant dark:border-dark-outline-variant rounded-lg overflow-hidden bg-white dark:bg-[#111318]">
+      <div className="min-w-0 flex flex-col border border-light-outline-variant dark:border-dark-outline-variant rounded-lg overflow-hidden bg-light-surface dark:bg-dark-surface-container-low">
         {/* Sheet Section Header — Clean unboxed metadata */}
         <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
           <div className="flex items-center gap-2 min-w-0">

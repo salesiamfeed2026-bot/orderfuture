@@ -12,6 +12,7 @@ import {
 import type { ReservationItem, ShiftCode } from '../types';
 import { isItemAnnouncedPrice } from '../utils/customerExcelSummary';
 import { getWeekdayColor } from '../utils/weekdayColors';
+import { CuteIcon } from './CuteIcons';
 
 interface ReservationEditModalProps {
   reservation: ReservationItem | null;
@@ -194,7 +195,7 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
               aria-label="ปิดหน้าต่างแก้ไข"
               className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
             >
-              <span className="material-symbols-outlined text-[20px]">close</span>
+              <CuteIcon name="close" size={19} />
             </button>
           </div>
         </div>

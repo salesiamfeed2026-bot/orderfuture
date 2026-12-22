@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useDailyControlPlans } from '../hooks/useDailyControlPlans';
 import {
   DAYS_SHORT,
   SALE_DAY_ORDER,
@@ -6,10 +8,43 @@ import {
   formatSaleDayDate,
   formatSaleDayNumMonth,
   formatThaiDayDate,
-  formatThaiWeekRange,
   useAppStore,
 } from '../store/useAppStore';
-import { getWeekdayColor } from '../utils/weekdayColors';
+import { computeTruckComparison } from '../utils/dailyControlEngine';
+import { CuteIcon, type CuteIconName } from './CuteIcons';
+import {
+  AnimatedNumber,
+  AnimatedProgressBar,
+  CruisingTruckStrip,
+  EASE_SETTLE,
+  JewelWeekdayButton,
+  SpotlightCard,
+  StaggerGroup,
+  StaggerItem,
+} from './MotionUI';
+
+const BUFFER_STORAGE_KEY = 'siam_poultry_safety_buffer_pct_v1';
+const BUFFER_OPTIONS = [0, 3, 5, 8, 10, 15] as const;
+
+function readBufferPct(): number {
+  try {
+    const raw = localStorage.getItem(BUFFER_STORAGE_KEY);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= 0 && num <= 30) return num;
+  } catch {
+    // ignore storage errors
+  }
+  return 5;
+}
+
+function addDaysIso(baseIso: string, delta: number): string {
+  const parts = baseIso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return baseIso;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + delta));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    d.getUTCDate()
+  ).padStart(2, '0')}`;
+}
 
 export const HomeView: React.FC = () => {
   const {
@@ -17,11 +52,7 @@ export const HomeView: React.FC = () => {
     setScreen,
     setPreorderTab,
     setPreorderReserveMode,
-    isDark,
-    toggleTheme,
-    lockApp,
     user,
-    cloudStatus,
     authError,
     isSigningInGoogle,
     clearAuthError,
@@ -35,19 +66,63 @@ export const HomeView: React.FC = () => {
     pendingOrdersTotalKg,
     prioritizedPendingOrders,
   } = useAppStore();
+  const { getPlan } = useDailyControlPlans();
 
   const todayIdx = new Date().getDay();
   const [selectedSummaryDay, setSelectedSummaryDay] = useState<number>(
     todayIdx === 0 || todayIdx === 6 ? 1 : todayIdx
   );
+  const [safetyBufferPct, setSafetyBufferPct] = useState<number>(() => readBufferPct());
+
+  const handleSetBuffer = (pct: number) => {
+    setSafetyBufferPct(pct);
+    try {
+      localStorage.setItem(BUFFER_STORAGE_KEY, String(pct));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const todayLabel = formatActualTodayThaiDate();
-  const weekRangeLabel = formatThaiWeekRange(state.weekStartDate);
   const topPending = prioritizedPendingOrders[0];
 
   const daySummary = useMemo(
     () => getSaleDayInfo(selectedSummaryDay),
     [getSaleDayInfo, selectedSummaryDay]
   );
+
+  const selectedDayIso = useMemo(
+    () => addDaysIso(state.weekStartDate, selectedSummaryDay),
+    [state.weekStartDate, selectedSummaryDay]
+  );
+  const selectedDailyPlan = useMemo(
+    () => getPlan(selectedDayIso),
+    [getPlan, selectedDayIso]
+  );
+  const queueStats = useMemo(() => {
+    const comp = computeTruckComparison(
+      selectedDailyPlan.plannedTrucks,
+      selectedDailyPlan.actualTrucks,
+      selectedDailyPlan.yieldConfig
+    );
+    const internalPlanCount = selectedDailyPlan.plannedTrucks.filter(
+      (t) => !t.isExternalContract
+    ).length;
+    const planOnlyCount = comp.rows.filter(
+      (r) => r.status === 'plan-only' && !r.planned?.isExternalContract
+    ).length;
+    const actualOnlyCount = comp.rows.filter((r) => r.status === 'actual-only').length;
+    const matchedCount = comp.rows.filter((r) => r.status === 'matched').length;
+    return {
+      comp,
+      internalPlanCount,
+      actualCount: selectedDailyPlan.actualTrucks.length,
+      planOnlyCount,
+      actualOnlyCount,
+      matchedCount,
+      liveCatchCount: (selectedDailyPlan.liveCatch || []).length,
+    };
+  }, [selectedDailyPlan]);
 
   const deficitDays = useMemo(() => {
     const list: { dayIndex: number; dayShort: string; deficitKg: number }[] = [];
@@ -75,497 +150,766 @@ export const HomeView: React.FC = () => {
   };
 
   const isWeeklyShortfall = totalRemainingPreorderSignedKg < 0;
+  const isTodaySaturday = todayIdx === 6;
+
+  const dailyAdvice = useMemo(() => {
+    const { comp, internalPlanCount, actualCount, planOnlyCount, actualOnlyCount } = queueStats;
+    if (internalPlanCount === 0 && actualCount === 0) {
+      return {
+        label: 'ยังไม่ลงข้อมูลคิว/รถวันนี้',
+        sub: 'กดเข้าไปอัปโหลดคิวไก่หรือวางข้อความ LINE',
+        tone: 'slate' as const,
+      };
+    }
+    if (actualCount === 0) {
+      return {
+        label: `มีคิว ${internalPlanCount} คัน · รอรถจริง`,
+        sub: 'อัปเดตข้อความ LINE เพื่อเช็กว่าไก่มาตรงแพลนไหม',
+        tone: 'sky' as const,
+      };
+    }
+    if (comp.diffPct < -5) {
+      return {
+        label: `ขาดแพลน ${Math.abs(comp.diffPct).toFixed(1)}% · ต้องปรับยอดด่วน`,
+        sub: `ขาด ${Math.abs(Math.round(comp.diffWeightKg)).toLocaleString()} กก. · รอรถ ${planOnlyCount} คัน`,
+        tone: 'rose' as const,
+      };
+    }
+    if (comp.diffPct < -1) {
+      return {
+        label: `ขาดเล็กน้อย ${Math.abs(comp.diffPct).toFixed(1)}%`,
+        sub: 'ใช้ของเหลือที่กันสำรองไว้ช่วยโปะยอดจอง',
+        tone: 'amber' as const,
+      };
+    }
+    if (comp.diffPct > 3) {
+      return {
+        label: `เกินแพลน +${comp.diffPct.toFixed(1)}% · รีบขายเพิ่ม`,
+        sub: `เกิน +${Math.round(comp.diffWeightKg).toLocaleString()} กก. · รถเพิ่ม ${actualOnlyCount} คัน`,
+        tone: 'emerald' as const,
+      };
+    }
+    return {
+      label: 'ไก่มาตามแพลนปกติ',
+      sub: `ตรงคิว ${queueStats.matchedCount}/${internalPlanCount} คัน · ขายได้ตามแผน`,
+      tone: 'emerald' as const,
+    };
+  }, [queueStats]);
+
+  const saturdaySteps: { num: string; title: string; desc: string; icon: CuteIconName; onClick: () => void }[] = [
+    {
+      num: '1',
+      title: 'รับไฟล์แพลนนิ่ง & คิวไก่',
+      desc: 'อัปโหลดรูปหรือ Excel แพลนนิ่งกับตารางคิวไก่',
+      icon: 'upload',
+      onClick: () => setScreen('daily-control'),
+    },
+    {
+      num: '2',
+      title: 'หักศูนย์กระจายสินค้า',
+      desc: 'หักยอดศูนย์และช่องทางออก เพื่อดูยอดผลิตสุทธิ',
+      icon: 'remove-cart',
+      onClick: () => {
+        setPreorderTab('deduct');
+        setScreen('preorder-hub');
+      },
+    },
+    {
+      num: '3',
+      title: 'หักยอดลูกค้า & ดูเหลือขาย',
+      desc: 'เช็กตารางทั้งสัปดาห์ว่าเหลือขายได้เท่าไหร่',
+      icon: 'table',
+      onClick: () => setScreen('preorder-desktop'),
+    },
+    {
+      num: '4',
+      title: `หยอดลูกค้าล่วงหน้า (กัน ${safetyBufferPct}%)`,
+      desc: 'ลงยอดจองล่วงหน้า พร้อมเผื่อของเหลือกันไก่ไม่ตรงแพลน',
+      icon: 'calendar',
+      onClick: () => {
+        setPreorderTab('reserve');
+        setPreorderReserveMode('single');
+        setScreen('preorder-hub');
+      },
+    },
+  ];
+
+  const dailySteps: { num: string; title: string; desc: string; icon: CuteIconName; onClick: () => void }[] = [
+    {
+      num: '1',
+      title: 'เช็คคิวไก่เข้าเชือด',
+      desc:
+        queueStats.internalPlanCount > 0
+          ? `ในคิว ${queueStats.internalPlanCount} คัน · รอรถ ${queueStats.planOnlyCount} · เพิ่ม ${queueStats.actualOnlyCount}`
+          : 'ตรวจสอบว่ามีลด เพิ่ม หรือแก้ไขคิวไก่และจับไก่ขนไหม',
+      icon: 'truck',
+      onClick: () => setScreen('daily-control'),
+    },
+    {
+      num: '2',
+      title: 'เทียบแพลน & แนวทางจัดการ',
+      desc: `${dailyAdvice.label} — ${dailyAdvice.sub}`,
+      icon: 'analytics',
+      onClick: () => setScreen('daily-control'),
+    },
+    {
+      num: '3',
+      title: 'ขายของเหลือรายวัน',
+      desc:
+        totalSurplusRemainingKg > 0
+          ? `เหลือรอขาย ${totalSurplusRemainingKg.toLocaleString()} กก. · กดส่งราคาให้ลูกค้า`
+          : 'อัปเดตของเหลือ ส่งราคาลูกค้า และสรุปข้อเสนอส่งหัวหน้า',
+      icon: 'sell',
+      onClick: () => setScreen('daily-surplus'),
+    },
+  ];
+
+  const adviceTextClass = {
+    slate: 'text-slate-600 dark:text-slate-300',
+    sky: 'text-sky-700 dark:text-sky-300',
+    rose: 'text-rose-600 dark:text-rose-300',
+    amber: 'text-amber-700 dark:text-amber-300',
+    emerald: 'text-emerald-700 dark:text-emerald-300',
+  }[dailyAdvice.tone];
 
   return (
-    <div className="min-h-screen bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background flex flex-col">
-      {/* Clean White Day / Black Night Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
-        <div className="flex items-center gap-gutter-sm min-w-0">
-          <span className="material-symbols-outlined text-[26px] text-brand-red shrink-0" aria-hidden="true">
-            storefront
-          </span>
-          <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight truncate">
-              ระบบขายไก่สด
-            </h1>
-            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-              วันนี้ {todayLabel} • ขายล่วงหน้ารอบ {weekRangeLabel}
-            </p>
+    <StaggerGroup className="w-full max-w-[1400px] mx-auto px-4 md:px-8 py-6 md:py-8 flex flex-col gap-6">
+      {/* Header with Cute Mascot & Animated Safety Buffer Pill */}
+      <StaggerItem>
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <motion.div
+              whileHover={{ rotate: [0, -8, 8, 0], scale: 1.08 }}
+              whileTap={{ scale: 0.9 }}
+              className="w-12 h-12 rounded-2xl glass-card-amber flex items-center justify-center shrink-0"
+            >
+              <CuteIcon name="chicken" size={32} ambient />
+            </motion.div>
+            <div>
+              <h1 className="font-display text-[25px] md:text-[31px] font-bold bg-gradient-to-r from-slate-900 via-rose-700 to-sky-700 dark:from-white dark:via-rose-200 dark:to-emerald-200 bg-clip-text text-transparent leading-tight text-balance">
+                {isTodaySaturday ? 'วันเสาร์ · เตรียมแพลนสัปดาห์ใหม่' : 'ภาพรวมงานขายไก่สด'}
+              </h1>
+              <p className="font-body text-[14px] text-slate-600 dark:text-slate-300 mt-0.5">
+                วันนี้ {todayLabel} · รอบสัปดาห์ อา. {formatThaiDayDate(state.weekStartDate, 0)} – ส.{' '}
+                {formatSaleDayDate(state.weekStartDate, 6)}
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="flex items-center gap-gutter-xs shrink-0">
-          <button
-            type="button"
-            disabled={isSigningInGoogle}
-            onClick={() => {
-              if (!user) {
-                void signInWithGoogle();
-              } else {
-                setScreen('settings');
-              }
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red disabled:opacity-60 font-label text-label-sm whitespace-nowrap transition-colors"
-            title={user ? `ซิงก์แล้ว: ${user.email}` : 'กดเพื่อเชื่อมต่อซิงก์ข้ามเครื่อง'}
-          >
-            <span className="material-symbols-outlined text-[16px] text-brand-red" aria-hidden="true">
-              {isSigningInGoogle
-                ? 'hourglass_top'
-                : cloudStatus === 'synced'
-                  ? 'cloud_done'
-                  : 'cloud_upload'}
-            </span>
-            <span className="sm:hidden">
-              {isSigningInGoogle
-                ? 'กำลังเชื่อม...'
-                : cloudStatus === 'synced'
-                  ? 'ซิงก์แล้ว'
-                  : 'Google'}
-            </span>
-            <span className="hidden sm:inline">
-              {isSigningInGoogle
-                ? 'กำลังเปิด Google...'
-                : cloudStatus === 'synced'
-                  ? 'ซิงก์ข้ามเครื่องแล้ว'
-                  : 'ซิงก์ Google'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setScreen('settings')}
-            aria-label="ตั้งค่าระบบ"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[22px]">settings</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[22px]">
-              {isDark ? 'light_mode' : 'dark_mode'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={lockApp}
-            aria-label="ล็อกหน้าจอ"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[22px]">lock</span>
-          </button>
-        </div>
-      </header>
 
-      <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg flex flex-col gap-gutter-lg max-w-md md:max-w-3xl mx-auto w-full">
-        {authError && (
-          <section
-            role="alert"
-            className="rounded-lg bg-light-error-container dark:bg-dark-error-container border border-light-error dark:border-dark-error p-gutter-md flex items-start justify-between gap-gutter-sm"
-          >
-            <div className="flex items-start gap-2 min-w-0">
-              <span className="material-symbols-outlined text-[20px] text-light-error dark:text-dark-error shrink-0">
-                error
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Sliding Safety Buffer Glass Pill */}
+            <div className="glass-card rounded-2xl px-2.5 py-1.5 flex items-center gap-2">
+              <span className="font-label text-[12px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap pl-1">
+                เผื่อของเหลือ
               </span>
-              <div className="flex flex-col gap-2 min-w-0">
-                <p className="font-body text-body-md text-light-on-error-container dark:text-dark-on-error-container break-words">
-                  {authError}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={isSigningInGoogle}
-                    onClick={() => void signInWithGoogle()}
-                    className="px-3 py-1 rounded-md bg-brand-red text-light-on-primary font-label text-label-sm"
-                  >
-                    ลองเข้าสู่ระบบใหม่
-                  </button>
-                  <button
-                    type="button"
-                    onClick={clearAuthError}
-                    className="px-3 py-1 rounded-md bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-label text-label-sm"
-                  >
-                    ปิดแจ้งเตือน
-                  </button>
-                </div>
+              <div
+                className="flex items-center gap-0.5 p-0.5 rounded-xl bg-white/60 dark:bg-white/8"
+                role="group"
+                aria-label="เปอร์เซ็นต์กันสำรองเผื่อไก่เข้าไม่ตรงแพลน"
+              >
+                {BUFFER_OPTIONS.map((pct) => {
+                  const active = safetyBufferPct === pct;
+                  return (
+                    <motion.button
+                      key={pct}
+                      type="button"
+                      whileTap={{ scale: 0.9 }}
+                      onClick={() => handleSetBuffer(pct)}
+                      className={`relative h-7 px-2.5 rounded-lg font-mono text-[12px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'text-white'
+                          : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="buffer-active-pill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+                          className="absolute inset-0 rounded-lg cta-animated-gradient shadow-[0_4px_14px_-4px_rgba(225,29,72,0.75)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="relative z-10">{pct}%</span>
+                    </motion.button>
+                  );
+                })}
               </div>
             </div>
-          </section>
+
+            {!user && (
+              <motion.button
+                type="button"
+                whileHover={{ y: -2, scale: 1.03 }}
+                whileTap={{ scale: 0.95 }}
+                disabled={isSigningInGoogle}
+                onClick={() => void signInWithGoogle()}
+                className="glass-card-sky h-10 px-4 rounded-2xl text-sky-800 dark:text-sky-200 font-label text-[13.5px] font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                <CuteIcon name="cloud-upload" size={22} ambient={isSigningInGoogle} />
+                <span>ซิงก์บัญชี Google</span>
+              </motion.button>
+            )}
+          </div>
+        </header>
+      </StaggerItem>
+
+      {/* Adorable Live Cruising Poultry Truck Strip */}
+      <StaggerItem>
+        <CruisingTruckStrip onOpenDaily={() => setScreen('daily-control')} />
+      </StaggerItem>
+
+      {/* Alerts / Toast */}
+      <AnimatePresence>
+        {authError && (
+          <motion.section
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            role="alert"
+            className="glass-card-rose rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5">
+              <CuteIcon name="warning" size={24} ambient />
+              <p className="font-body text-[13.5px] text-rose-800 dark:text-rose-100">{authError}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSigningInGoogle}
+                onClick={() => void signInWithGoogle()}
+                className="h-8 px-3 rounded-xl bg-brand-red text-white font-label text-[12.5px] font-semibold whitespace-nowrap"
+              >
+                ลองใหม่
+              </button>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                className="glass-control h-8 px-3 rounded-xl font-label text-[12.5px] whitespace-nowrap"
+              >
+                ปิด
+              </button>
+            </div>
+          </motion.section>
         )}
 
         {toastMessage && !authError && (
-          <div className="rounded-md bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 font-label text-label-sm text-center">
-            {toastMessage}
-          </div>
+          <motion.div
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="glass-card-emerald rounded-2xl px-4 py-2.5 font-label text-[13.5px] text-emerald-800 dark:text-emerald-200 font-semibold flex items-center gap-2"
+          >
+            <CuteIcon name="sparkles" size={22} ambient />
+            <span>{toastMessage}</span>
+          </motion.div>
         )}
+      </AnimatePresence>
 
-        {/* Today's Quick Status */}
-        <section className="grid grid-cols-2 gap-gutter-md">
-          <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-1">
-            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              ยอดผลิตสัปดาห์นี้
-            </span>
-            <span className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface tabular-nums">
-              {totalWeeklyProductionKg.toLocaleString()} กก.
-            </span>
-            <span
-              className={`font-label text-label-sm tabular-nums ${
-                isWeeklyShortfall || deficitDays.length > 0
-                  ? 'text-light-error dark:text-dark-error'
-                  : 'text-success dark:text-success-container'
+      {/* 4 Vivid Jewel Glass KPI Cards with Cute Animated Icons & Rolling Counters */}
+      <StaggerItem>
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <SpotlightCard
+            glowColor="rgba(14, 165, 233, 0.28)"
+            className="glass-card-sky rounded-3xl p-5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-[13px] font-semibold text-sky-900 dark:text-sky-200">
+                ผลิตสัปดาห์นี้
+              </span>
+              <CuteIcon name="factory" size={30} ambient />
+            </div>
+            <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
+              <AnimatedNumber value={totalWeeklyProductionKg} />
+              <span className="text-[13px] font-semibold ml-1.5 text-sky-700 dark:text-sky-300">กก.</span>
+            </p>
+            <p className="font-label text-[12px] text-sky-800/80 dark:text-sky-200/80 mt-2">
+              รวม 14 กะ (เช้า + ค่ำ)
+            </p>
+          </SpotlightCard>
+
+          <SpotlightCard
+            glowColor={isWeeklyShortfall ? 'rgba(225, 29, 72, 0.30)' : 'rgba(16, 185, 129, 0.28)'}
+            className={`${isWeeklyShortfall ? 'glass-card-rose' : 'glass-card-emerald'} rounded-3xl p-5`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`font-label text-[13px] font-semibold ${
+                  isWeeklyShortfall
+                    ? 'text-rose-900 dark:text-rose-200'
+                    : 'text-emerald-900 dark:text-emerald-200'
+                }`}
+              >
+                {isWeeklyShortfall ? 'ขาดผลิตสะสม' : 'คงเหลือพร้อมขาย'}
+              </span>
+              <CuteIcon name={isWeeklyShortfall ? 'error' : 'check'} size={30} ambient />
+            </div>
+            <p
+              className={`font-mono text-[27px] font-bold mt-2 leading-none ${
+                isWeeklyShortfall
+                  ? 'text-rose-700 dark:text-rose-300'
+                  : 'text-emerald-900 dark:text-emerald-200'
               }`}
             >
-              {isWeeklyShortfall
-                ? `ขาดผลิต ${totalRemainingPreorderSignedKg.toLocaleString()} กก.`
-                : deficitDays.length > 0
-                  ? `มี ${deficitDays.length} วันยอดติดลบ`
-                  : `เหลือพร้อมขาย ${totalRemainingPreorderSignedKg.toLocaleString()} กก.`}
-            </span>
-          </article>
-          <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-1">
-            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              ของเหลือรอขายวันนี้
-            </span>
-            <span className="font-headline text-headline-md text-light-primary dark:text-dark-primary tabular-nums">
-              {totalSurplusRemainingKg.toLocaleString()} กก.
-            </span>
-            <span className="font-label text-label-sm text-warning dark:text-warning-container">
-              {state.surplusBids.length > 0
-                ? `มี ${state.surplusBids.length} ข้อเสนอใหม่`
-                : 'ยังไม่มีข้อเสนอใหม่'}
-            </span>
-          </article>
-        </section>
+              <AnimatedNumber value={totalRemainingPreorderSignedKg} />
+              <span className="text-[13px] font-semibold ml-1.5 opacity-80">กก.</span>
+            </p>
+            <p className="font-label text-[12px] text-slate-700/80 dark:text-slate-200/80 mt-2">
+              {deficitDays.length > 0 ? `มี ${deficitDays.length} วันยอดติดลบ` : `เผื่อสำรองไว้ ${safetyBufferPct}%`}
+            </p>
+          </SpotlightCard>
 
-        {/* Negative Stock Alert Banner (if any day has deficit) */}
-        {deficitDays.length > 0 && (
-          <button
+          <SpotlightCard
+            onClick={() => setScreen('daily-surplus')}
+            glowColor="rgba(245, 158, 11, 0.30)"
+            className="glass-card-amber rounded-3xl p-5 h-full"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-[13px] font-semibold text-amber-900 dark:text-amber-200">
+                ของเหลือรอขาย
+              </span>
+              <CuteIcon name="sell" size={30} ambient />
+            </div>
+            <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
+              <AnimatedNumber value={totalSurplusRemainingKg} />
+              <span className="text-[13px] font-semibold ml-1.5 text-amber-700 dark:text-amber-300">กก.</span>
+            </p>
+            <p className="font-label text-[12px] text-amber-900/80 dark:text-amber-200/80 mt-2">
+              {state.surplusBids.length > 0
+                ? `มี ${state.surplusBids.length} ข้อเสนอลูกค้า`
+                : 'ยังไม่มีข้อเสนอใหม่'}
+            </p>
+          </SpotlightCard>
+
+          <SpotlightCard
+            onClick={handleOpenPendingQueue}
+            glowColor="rgba(139, 92, 246, 0.30)"
+            className="glass-card-violet rounded-3xl p-5 h-full"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-[13px] font-semibold text-violet-900 dark:text-violet-200">
+                ออเดอร์รอลงยอด
+              </span>
+              <CuteIcon name="inbox" size={30} ambient />
+            </div>
+            <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
+              <AnimatedNumber value={pendingOrdersCount} />
+              <span className="text-[13px] font-semibold ml-1.5 text-violet-700 dark:text-violet-300">รายการ</span>
+            </p>
+            <p className="font-label text-[12px] text-violet-900/80 dark:text-violet-200/80 mt-2 tabular-nums">
+              รวม <AnimatedNumber value={pendingOrdersTotalKg} /> กก. · กดเปิดคิว
+            </p>
+          </SpotlightCard>
+        </section>
+      </StaggerItem>
+
+      {/* TWO VIVID WORKFLOW BOARDS: Saturday (4 Steps) & Daily (3 Steps) */}
+      <StaggerItem>
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch" aria-label="ขั้นตอนงานหลักและงานรายวัน">
+          {/* LEFT: งานทุกวันเสาร์ (4 ขั้นตอน) */}
+          <div className="glass-card-sky rounded-3xl p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-label text-[12px] font-bold text-sky-700 dark:text-sky-300">
+                  ทำทุกวันเสาร์ · วางแผนทั้งสัปดาห์
+                </p>
+                <h2 className="font-display text-[21px] font-bold text-slate-900 dark:text-white leading-snug mt-0.5">
+                  งานหลัก (4 ขั้นตอน)
+                </h2>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-white/75 dark:bg-sky-500/20 border border-sky-200/90 dark:border-sky-400/35 flex items-center justify-center shadow-sm shrink-0">
+                <CuteIcon name="calendar" size={30} ambient />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 flex-1">
+              {saturdaySteps.map((step) => (
+                <motion.button
+                  key={step.num}
+                  type="button"
+                  whileHover={{ x: 6, scale: 1.01 }}
+                  whileTap={{ scale: 0.975 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                  onClick={step.onClick}
+                  className="group w-full p-3 rounded-2xl bg-white/65 dark:bg-white/[0.06] hover:bg-white/95 dark:hover:bg-white/12 border border-white/80 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-sky-500/12 dark:bg-sky-400/18 flex items-center justify-center shrink-0">
+                    <CuteIcon name={step.icon} size={26} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-label text-[14.5px] font-bold text-slate-900 dark:text-white leading-tight truncate">
+                      {step.num}. {step.title}
+                    </p>
+                    <p className="font-body text-[12.5px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                      {step.desc}
+                    </p>
+                  </div>
+                  <span className="text-sky-600 dark:text-sky-300 shrink-0">
+                    <CuteIcon name="chevron" size={20} />
+                  </span>
+                </motion.button>
+              ))}
+            </div>
+          </div>
+
+          {/* RIGHT: งานรายวัน (3 ขั้นตอน) */}
+          <div className="glass-card-rose rounded-3xl p-5 flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-label text-[12px] font-bold text-rose-700 dark:text-rose-300">
+                  ทำทุกวัน · เช็กคิวและปิดยอดเหลือ
+                </p>
+                <h2 className="font-display text-[21px] font-bold text-slate-900 dark:text-white leading-snug mt-0.5">
+                  งานรายวัน (3 ขั้นตอน)
+                </h2>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-white/75 dark:bg-rose-500/20 border border-rose-200/90 dark:border-rose-400/35 flex items-center justify-center shadow-sm shrink-0">
+                <CuteIcon name="truck" size={32} ambient />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 flex-1">
+              {dailySteps.map((step, idx) => (
+                <motion.button
+                  key={step.num}
+                  type="button"
+                  whileHover={{ x: 6, scale: 1.01 }}
+                  whileTap={{ scale: 0.975 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                  onClick={step.onClick}
+                  className="group w-full p-3 rounded-2xl bg-white/65 dark:bg-white/[0.06] hover:bg-white/95 dark:hover:bg-white/12 border border-white/80 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-rose-500/12 dark:bg-rose-400/18 flex items-center justify-center shrink-0">
+                    <CuteIcon name={step.icon} size={26} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-label text-[14.5px] font-bold text-slate-900 dark:text-white leading-tight truncate">
+                      {step.num}. {step.title}
+                    </p>
+                    <p
+                      className={`font-body text-[12.5px] truncate mt-0.5 ${
+                        idx === 1 ? adviceTextClass : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {step.desc}
+                    </p>
+                  </div>
+                  <span className="text-rose-600 dark:text-rose-300 shrink-0">
+                    <CuteIcon name="chevron" size={20} />
+                  </span>
+                </motion.button>
+              ))}
+            </div>
+
+            <div className="pt-3 border-t border-rose-200/70 dark:border-white/12 text-[12.5px] text-slate-700 dark:text-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-label flex items-center gap-1.5">
+                <CuteIcon name="truck" size={20} />
+                <span>
+                  คิววัน{DAYS_SHORT[selectedSummaryDay]} ({formatSaleDayNumMonth(state.weekStartDate, selectedSummaryDay)}):{' '}
+                  <strong className="font-mono tabular-nums">
+                    {queueStats.internalPlanCount} คิว · {queueStats.actualCount} จริง
+                    {queueStats.liveCatchCount > 0 ? ` · จับขน ${queueStats.liveCatchCount}` : ''}
+                  </strong>
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setScreen('daily-control')}
+                className="font-label font-bold text-brand-red dark:text-rose-300 hover:underline whitespace-nowrap shrink-0"
+              >
+                เปิดเช็กคิว →
+              </button>
+            </div>
+          </div>
+        </section>
+      </StaggerItem>
+
+      {/* Alert Banner when any day has deficit */}
+      {deficitDays.length > 0 && (
+        <StaggerItem>
+          <motion.button
             type="button"
+            whileHover={{ y: -2, scale: 1.006 }}
+            whileTap={{ scale: 0.99 }}
             onClick={() => {
               setPreorderTab('audit');
               setScreen('preorder-hub');
             }}
-            className="text-left rounded-lg bg-light-error-container dark:bg-dark-error-container border border-light-error dark:border-dark-error px-gutter-md py-gutter-sm flex items-center justify-between gap-2"
+            className="glass-shimmer glass-card-rose w-full text-left rounded-2xl px-5 py-3.5 flex items-center justify-between gap-3"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="material-symbols-outlined text-[20px] text-light-error dark:text-dark-error shrink-0">
-                warning
-              </span>
-              <p className="font-label text-label-sm text-light-on-error-container dark:text-dark-on-error-container truncate">
-                พบยอดติดลบในวันขาย:{' '}
+            <div className="flex items-center gap-3 min-w-0">
+              <CuteIcon name="warning" size={26} ambient />
+              <p className="font-label text-[13.5px] font-bold text-rose-900 dark:text-rose-100 truncate">
+                แจ้งเตือนยอดติดลบ:{' '}
                 {deficitDays
                   .map(
                     (d) =>
                       `${formatSaleDayDate(state.weekStartDate, d.dayIndex)} (${d.deficitKg.toLocaleString()} กก.)`
                   )
-                  .join(', ')}
+                  .join(' · ')}
               </p>
             </div>
-            <span className="font-label text-label-sm text-light-error dark:text-dark-error whitespace-nowrap shrink-0 underline">
-              ตรวจ/แก้
+            <span className="px-3.5 py-1.5 rounded-xl cta-animated-gradient text-white font-label text-[12.5px] font-bold whitespace-nowrap shrink-0 shadow-sm">
+              แก้ยอดเลย
             </span>
-          </button>
-        )}
+          </motion.button>
+        </StaggerItem>
+      )}
 
-        {/* Full-Day Summary Card (อา.–ส.) */}
-        <section className="rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
-                สรุปยอดประจำวัน — {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)}
-              </h2>
-              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                กะ A เช้า (06:00–15:40) เหลือสะสม {daySummary.currAShiftStock.totalSignedRemainingKg.toLocaleString()} กก. · กะ B ค่ำ (20:00–04:00) เหลือสะสม {daySummary.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()} กก.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPreorderTab('reserve');
-                setPreorderReserveMode('single');
-                setScreen('preorder-hub');
-              }}
-              className="px-3 py-1.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high hover:border-brand-red border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm whitespace-nowrap shrink-0"
-            >
-              จัดการวันขายนี้ →
-            </button>
-          </div>
-
-          {/* 7-Day Selector with Real Dates + 7 Thai Weekday Colors */}
-          <div className="grid grid-cols-7 gap-1" role="group" aria-label="เลือกวันขายดูสรุปทั้งวัน">
-            {SALE_DAY_ORDER.map((idx) => {
-              const label = DAYS_SHORT[idx];
-              const dateText = formatSaleDayNumMonth(state.weekStartDate, idx);
-              const dInfo = getSaleDayInfo(idx);
-              const isSelected = selectedSummaryDay === idx;
-              const dayColor = getWeekdayColor(idx);
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setSelectedSummaryDay(idx)}
-                  className={`min-h-[54px] px-0.5 py-1 rounded-md border font-label text-label-sm flex flex-col items-center justify-center transition-colors ${
-                    isSelected
-                      ? dayColor.pickerActiveClass
-                      : `${dayColor.pickerIdleClass} ${dInfo.isSaleDayClosed ? 'opacity-55' : ''}`
-                  }`}
-                >
-                  <span className={`leading-tight ${dInfo.isSaleDayClosed ? 'line-through' : ''}`}>
-                    {label}
-                  </span>
-                  <span className="text-[9px] leading-tight opacity-90 whitespace-nowrap">
-                    {dateText}
-                  </span>
-                  <span className="text-[10px] leading-tight font-mono opacity-95 tabular-nums">
-                    {dInfo.isSaleDayClosed
-                      ? 'หยุด'
-                      : dInfo.hasDeficit
-                        ? 'ติดลบ'
-                        : `${dInfo.totalReservedKg.toLocaleString()}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Daily KPI Row */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 tabular-nums">
-            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
-              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ผลิตวันนี้ (A + B)
-              </span>
-              <span className="font-mono text-title-md">
-                {daySummary.totalSourceKg.toLocaleString()} กก.
-              </span>
-              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                A {daySummary.currAShiftStock.totalSourceKg.toLocaleString()} · B {daySummary.tonightBShiftStock.totalSourceKg.toLocaleString()}
-              </span>
-            </div>
-            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
-              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                หักช่องทาง / ทบจากเมื่อวาน
-              </span>
-              <span className="font-mono text-title-md">
-                {daySummary.totalDeductedKg.toLocaleString()} กก.
-              </span>
-              <span className="block font-mono text-[11px] text-light-primary dark:text-dark-primary">
-                ทบเมื่อวาน {daySummary.currAShiftStock.totalPrevCarryoverKg.toLocaleString()} กก.
-              </span>
-            </div>
-            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
-              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ขายลูกค้า ({daySummary.reservationsCount} บิล)
-              </span>
-              <span className="font-mono text-title-md text-light-primary dark:text-dark-primary">
-                {daySummary.totalReservedKg.toLocaleString()} กก.
-              </span>
-              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                {daySummary.totalReservedBaht.toLocaleString()} บ. (ค้าง {daySummary.unpaidReservedBaht.toLocaleString()})
-              </span>
-            </div>
-            <div className="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container p-2.5">
-              <span className="block font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                เหลือสะสมสิ้นวัน (หลัง กะ B)
-              </span>
-              <span
-                className={`font-mono text-title-md ${
-                  daySummary.hasDeficit || daySummary.totalSignedRemainingKg < 0
-                    ? 'text-light-error dark:text-dark-error'
-                    : 'text-success dark:text-success-container'
-                }`}
+      {/* Main Content Grid */}
+      <StaggerItem>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* LEFT (8 cols): Luminous Daily Summary + Bouncy Jewel 7-Weekday Selector */}
+          <section className="xl:col-span-8 glass-card rounded-3xl overflow-hidden">
+            <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10">
+              <div>
+                <h2 className="font-display text-[19px] font-bold text-slate-900 dark:text-white">
+                  เหลือขายจริง — {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)}
+                </h2>
+                <p className="font-label text-[12.5px] text-slate-600 dark:text-slate-300">
+                  คำนวณหลังหักศูนย์ &amp; ลูกค้าแล้ว · กันสำรองเผื่อไก่เข้าไม่ตรงแพลน {safetyBufferPct}%
+                </p>
+              </div>
+              <motion.button
+                type="button"
+                whileHover={{ y: -2, scale: 1.04 }}
+                whileTap={{ scale: 0.94 }}
+                onClick={() => {
+                  setPreorderTab('reserve');
+                  setPreorderReserveMode('single');
+                  setScreen('preorder-hub');
+                }}
+                className="cta-animated-gradient h-10 px-4 rounded-2xl text-white font-label text-[13px] font-bold whitespace-nowrap shrink-0 shadow-[0_10px_24px_-8px_rgba(225,29,72,0.72)]"
               >
-                {daySummary.totalSignedRemainingKg.toLocaleString()} กก.
-              </span>
-              <span className="block font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                หลัง A {daySummary.currAShiftStock.totalSignedRemainingKg.toLocaleString()} · สิ้น B {daySummary.tonightBShiftStock.totalSignedRemainingKg.toLocaleString()}
-              </span>
+                หยอดลูกค้าวันนี้ →
+              </motion.button>
             </div>
-          </div>
 
-          {/* Per-Product Breakdown Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 tabular-nums">
-            {daySummary.rows.map((row) => {
-              const hasAnyDeficit = row.currACumulativeKg < 0 || row.currBCumulativeKg < 0;
-              return (
-                <div
-                  key={row.product}
-                  className={`rounded-sm px-2.5 py-1.5 border text-label-sm ${
-                    hasAnyDeficit
-                      ? 'bg-light-error-container/50 border-light-error text-light-on-error-container'
-                      : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-label truncate">{row.product}</span>
-                    <span
-                      className={`font-mono text-[11px] whitespace-nowrap ${
-                        hasAnyDeficit
-                          ? 'text-light-error dark:text-dark-error font-semibold'
-                          : 'text-success dark:text-success-container'
+            {/* GORGEOUS GLOSSY BOUNCY 7-WEEKDAY BUTTONS */}
+            <div
+              className="p-3.5 grid grid-cols-7 gap-2 border-b border-slate-200/70 dark:border-white/10 bg-white/35 dark:bg-white/[0.02]"
+              role="group"
+              aria-label="เลือกวันขาย"
+            >
+              {SALE_DAY_ORDER.map((idx) => {
+                const dInfo = getSaleDayInfo(idx);
+                return (
+                  <JewelWeekdayButton
+                    key={idx}
+                    dayIndex={idx}
+                    label={DAYS_SHORT[idx]}
+                    dateText={formatSaleDayNumMonth(state.weekStartDate, idx)}
+                    subText={
+                      dInfo.isSaleDayClosed
+                        ? 'หยุด'
+                        : dInfo.hasDeficit
+                          ? 'ขาด!'
+                          : dInfo.totalReservedKg.toLocaleString()
+                    }
+                    isSelected={selectedSummaryDay === idx}
+                    isClosed={dInfo.isSaleDayClosed}
+                    onClick={() => setSelectedSummaryDay(idx)}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Product Cards with Smooth Day Transition & Progress Gauges */}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={selectedSummaryDay}
+                initial={{ opacity: 0, y: 14, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -10, scale: 0.985 }}
+                transition={{ duration: 0.25, ease: EASE_SETTLE }}
+                className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"
+              >
+                {daySummary.rows.map((row, idx) => {
+                  const isDeficit = row.currACumulativeKg < 0 || row.currBCumulativeKg < 0;
+                  const bufferKg = Math.round(Math.max(0, row.netSupplyKg) * (safetyBufferPct / 100));
+                  const endRemainingKg = row.currBCumulativeKg;
+                  const safeToSellKg = endRemainingKg - bufferKg;
+                  const isTight = !isDeficit && safetyBufferPct > 0 && safeToSellKg < 0;
+                  const totalAvail = Math.max(1, row.netSupplyKg + Math.max(0, row.prevCarryoverKg));
+                  const ratio = isDeficit ? 1 : Math.max(0, Math.min(1, endRemainingKg / totalAvail));
+
+                  return (
+                    <motion.div
+                      key={row.product}
+                      initial={{ opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: idx * 0.04, duration: 0.3, ease: EASE_SETTLE }}
+                      whileHover={{ y: -3, scale: 1.02 }}
+                      className={`rounded-2xl p-4 flex flex-col gap-2.5 transition-shadow ${
+                        isDeficit
+                          ? 'glass-card-rose'
+                          : isTight
+                            ? 'glass-card-amber'
+                            : 'bg-white/75 dark:bg-white/[0.06] border border-white/85 dark:border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
                       }`}
                     >
-                      A {row.currACumulativeKg} · B {row.currBCumulativeKg}
-                    </span>
-                  </div>
-                  <div className="font-mono text-[11px] opacity-80">
-                    มี {row.netSupplyKg} · จอง {row.reservedKg}
-                    {row.prevCarryoverKg > 0 ? ` · ทบเข้า +${row.prevCarryoverKg}` : ''}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-[15.5px] font-bold text-slate-900 dark:text-white truncate">
+                          {row.product}
+                        </span>
+                        <span
+                          className={`font-label text-[12px] font-bold whitespace-nowrap flex items-center gap-1 ${
+                            isDeficit
+                              ? 'text-rose-600 dark:text-rose-300'
+                              : isTight
+                                ? 'text-amber-700 dark:text-amber-300'
+                                : 'text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          <CuteIcon name={isDeficit ? 'warning' : isTight ? 'sparkles' : 'check'} size={16} />
+                          <span>{isDeficit ? 'ขาดแล้ว' : isTight ? 'แตะสำรอง' : 'พอขาย'}</span>
+                        </span>
+                      </div>
 
-        {/* Pending Queue Quick Alert Strip */}
-        {pendingOrdersCount > 0 && (
-          <button
-            type="button"
-            onClick={handleOpenPendingQueue}
-            className="text-left rounded-lg bg-light-error-container/65 dark:bg-dark-surface-container-low border-2 border-brand-red px-gutter-md py-gutter-sm flex items-center justify-between gap-2 hover:bg-light-error-container/90 dark:hover:bg-dark-surface-container transition-colors"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="material-symbols-outlined text-[22px] text-brand-red shrink-0" aria-hidden="true">
-                inbox
-              </span>
-              <div className="min-w-0">
-                <p className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate tabular-nums">
-                  ออเดอร์รอลงยอด {pendingOrdersCount} ราย ({pendingOrdersTotalKg.toLocaleString()} กก.)
-                </p>
-                {topPending && (
-                  <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                    ควรลงก่อน #1: {topPending.order.customer} ({topPending.totalKg.toLocaleString()} กก.)
+                      <div className="grid grid-cols-2 gap-2 text-[12.5px] tabular-nums">
+                        <div>
+                          <span className="block text-slate-500 dark:text-slate-400">กะ A เหลือ</span>
+                          <span
+                            className={`font-mono text-[15px] font-bold ${
+                              row.currACumulativeKg < 0
+                                ? 'text-rose-600 dark:text-rose-300'
+                                : 'text-slate-900 dark:text-white'
+                            }`}
+                          >
+                            <AnimatedNumber value={row.currACumulativeKg} suffix=" กก." />
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-slate-500 dark:text-slate-400">กะ B เหลือ</span>
+                          <span
+                            className={`font-mono text-[15px] font-bold ${
+                              row.currBCumulativeKg < 0
+                                ? 'text-rose-600 dark:text-rose-300'
+                                : 'text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            <AnimatedNumber value={row.currBCumulativeKg} suffix=" กก." />
+                          </span>
+                        </div>
+                      </div>
+
+                      <AnimatedProgressBar
+                        ratio={ratio}
+                        barClassName={
+                          isDeficit
+                            ? 'bg-gradient-to-r from-rose-500 to-pink-500'
+                            : isTight
+                              ? 'bg-gradient-to-r from-amber-400 to-orange-500'
+                              : 'bg-gradient-to-r from-emerald-400 to-teal-500'
+                        }
+                      />
+
+                      {safetyBufferPct > 0 && (
+                        <div className="flex items-center justify-between gap-2 text-[12px] tabular-nums">
+                          <span className="text-slate-600 dark:text-slate-300">
+                            กันสำรอง {bufferKg.toLocaleString()} กก.
+                          </span>
+                          <span
+                            className={`font-mono font-bold ${
+                              safeToSellKg < 0
+                                ? 'text-amber-700 dark:text-amber-300'
+                                : 'text-sky-700 dark:text-sky-300'
+                            }`}
+                          >
+                            ขายปลอดภัย {Math.max(0, safeToSellKg).toLocaleString()}
+                          </span>
+                        </div>
+                      )}
+
+                      <p className="font-mono text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        สุทธิ {row.netSupplyKg.toLocaleString()} · จอง {row.reservedKg.toLocaleString()}
+                        {row.prevCarryoverKg > 0 ? ` · ทบ +${row.prevCarryoverKg.toLocaleString()}` : ''}
+                      </p>
+                    </motion.div>
+                  );
+                })}
+              </motion.div>
+            </AnimatePresence>
+          </section>
+
+          {/* RIGHT (4 cols): Pending Alert & Playful Glass Shortcuts */}
+          <aside className="xl:col-span-4 flex flex-col gap-4">
+            {pendingOrdersCount > 0 && topPending && (
+              <motion.button
+                type="button"
+                whileHover={{ y: -3, scale: 1.015 }}
+                whileTap={{ scale: 0.98 }}
+                onClick={handleOpenPendingQueue}
+                className="glass-shimmer cta-animated-gradient text-left rounded-3xl p-5 text-white shadow-[0_16px_38px_-12px_rgba(225,29,72,0.72)] flex items-center justify-between gap-3"
+              >
+                <div className="flex flex-col gap-1 min-w-0">
+                  <span className="font-label text-[12px] font-semibold text-white/90">
+                    ออเดอร์ด่วนรอลงยอด ({pendingOrdersCount} รายการ)
+                  </span>
+                  <p className="font-display text-[19px] font-bold truncate">
+                    ลงให้ {topPending.order.customer} ก่อน
                   </p>
-                )}
-              </div>
-            </div>
-            <span className="px-2.5 py-1 rounded-full bg-brand-red text-light-on-primary-container font-label text-label-sm whitespace-nowrap shrink-0">
-              เปิดคิว
-            </span>
-          </button>
-        )}
+                  <p className="font-mono text-[13px] text-white/90 tabular-nums">
+                    {topPending.totalKg.toLocaleString()} กก. · กดเปิดคิว →
+                  </p>
+                </div>
+                <div className="w-12 h-12 rounded-2xl bg-white/25 backdrop-blur-sm flex items-center justify-center shrink-0">
+                  <CuteIcon name="inbox" size={28} ambient />
+                </div>
+              </motion.button>
+            )}
 
-        {/* 2 BIG BUTTONS */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md" aria-label="เมนูหลัก">
-          <button
-            type="button"
-            onClick={() => setScreen('preorder-hub')}
-            className="text-left rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex items-center gap-gutter-lg hover:border-brand-red active:scale-[0.98] transition-all duration-state-change"
-          >
-            <div className="w-16 h-16 rounded-lg bg-brand-red text-light-on-primary-container flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[34px]" aria-hidden="true">
-                calendar_month
-              </span>
-            </div>
-            <div className="flex-1 flex flex-col gap-gutter-xs min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                  ขายล่วงหน้า
-                </h2>
-                <span
-                  className={`px-2.5 py-0.5 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums ${
-                    pendingOrdersCount > 0
-                      ? 'bg-brand-red text-light-on-primary-container'
-                      : 'bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container'
-                  }`}
+            <section className="glass-card rounded-3xl p-4 flex flex-col gap-2">
+              <h3 className="font-display text-[16.5px] font-bold text-slate-900 dark:text-white px-2 pt-1 pb-1">
+                ทางลัดที่ใช้บ่อย
+              </h3>
+              {[
+                {
+                  id: 'preorder-desktop' as const,
+                  title: 'ตารางคอมพ์ 14 กะ',
+                  desc: 'เปิดดูทั้งสัปดาห์แบบตารางกว้าง',
+                  icon: 'table' as CuteIconName,
+                },
+                {
+                  id: 'customer-confirm' as const,
+                  title: 'สรุปคอนเฟิร์มลูกค้า',
+                  desc: 'ส่งข้อความยืนยันยอดและราคา',
+                  icon: 'fact-check' as CuteIconName,
+                },
+                {
+                  id: 'settings' as const,
+                  title: 'ตั้งค่าสินค้า & ส่วนลด',
+                  desc: 'แก้ราคาประกาศ ส่วนลด และเชื่อมทีม',
+                  icon: 'settings' as CuteIconName,
+                },
+              ].map((link) => (
+                <motion.button
+                  key={link.id}
+                  type="button"
+                  whileHover={{ x: 6, scale: 1.01 }}
+                  whileTap={{ scale: 0.975 }}
+                  onClick={() => setScreen(link.id)}
+                  className="group w-full p-3 rounded-2xl hover:bg-white/75 dark:hover:bg-white/10 flex items-center gap-3 text-left transition-colors"
                 >
-                  {pendingOrdersCount > 0 ? `รอลง ${pendingOrdersCount} ราย` : '5 แท็บ'}
-                </span>
-              </div>
-              <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ยอดผลิต 14 กะ, AI อ่านตาราง, หักยอด, จองลูกค้า และเอกสาร
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setScreen('daily-surplus')}
-            className="text-left rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex items-center gap-gutter-lg hover:border-brand-red active:scale-[0.98] transition-all duration-state-change"
-          >
-            <div className="w-16 h-16 rounded-lg bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[34px]" aria-hidden="true">
-                sell
-              </span>
-            </div>
-            <div className="flex-1 flex flex-col gap-gutter-xs min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                  ขายของเหลือรายวัน
-                </h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm whitespace-nowrap shrink-0">
-                  วิเคราะห์คุ้มสุด
-                </span>
-              </div>
-              <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                ลงของเหลือตามอายุสินค้า ข้อเสนอลูกค้า และตัวช่วยตัดสินใจควรขายใคร
-              </p>
-            </div>
-          </button>
-        </section>
-
-        {/* Quick Links: Desktop Matrix, Customer Summary & Settings */}
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
-          <button
-            type="button"
-            onClick={() => setScreen('preorder-desktop')}
-            className="min-h-[48px] px-3 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center justify-center gap-2 font-label text-label-lg transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[20px] text-brand-red shrink-0" aria-hidden="true">
-              desktop_windows
-            </span>
-            <span className="truncate">ตารางคอมพ์ 14 กะ</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setScreen('customer-confirm')}
-            className="min-h-[48px] px-3 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center justify-center gap-2 font-label text-label-lg transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[20px] text-brand-red shrink-0" aria-hidden="true">
-              fact_check
-            </span>
-            <span className="truncate">สรุปคอนเฟิร์มลูกค้า</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setScreen('settings')}
-            className="min-h-[48px] px-3 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center justify-center gap-2 font-label text-label-lg transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[20px] text-brand-red shrink-0" aria-hidden="true">
-              tune
-            </span>
-            <span className="truncate">ตั้งค่าสินค้า/ส่วนลด</span>
-          </button>
-        </section>
-
-        {/* Shift Schedule Quick Reference */}
-        <section className="surface-card rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
-          <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface flex items-center gap-2">
-            <span className="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">
-              schedule
-            </span>
-            <span>ระบบบัญชีสต็อก 14 กะ (ทบต่อเนื่องทุกกะตามเวลาจริง)</span>
-          </h3>
-          <div className="grid grid-cols-1 gap-gutter-xs font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            <p>
-              <strong className="text-light-on-surface dark:text-dark-on-surface">
-                1. กะ A เช้า (06:00–15:40 น.):
-              </strong>{' '}
-              รับของเหลือจาก <strong className="text-light-on-surface dark:text-dark-on-surface">กะ B คืนก่อนหน้า</strong> + ยอดผลิตกะ A เช้านี้ • ของที่ขายไม่หมดทบไปขายต่อกะ B ค่ำวันนี้ทันที (ชำระก่อน 16:00 น. วันก่อนรับ)
-            </p>
-            <p>
-              <strong className="text-light-on-surface dark:text-dark-on-surface">
-                2. กะ B ค่ำ (20:00–04:00 น.):
-              </strong>{' '}
-              รวมของเหลือจาก <strong className="text-light-on-surface dark:text-dark-on-surface">กะ A เช้าวันนี้</strong> + ยอดผลิตกะ B ค่ำนี้ • ของที่ขายไม่หมดทบไปขายต่อกะ A เช้าวันถัดไปอัตโนมัติ
-            </p>
-            <p className="font-label text-label-sm text-light-primary dark:text-dark-primary pt-1">
-              รอบสัปดาห์นี้: อาทิตย์ {formatThaiDayDate(state.weekStartDate, 0)} – เสาร์ {formatSaleDayDate(state.weekStartDate, 6)}
-            </p>
-          </div>
-        </section>
-      </main>
-    </div>
+                  <div className="glass-control w-11 h-11 rounded-2xl flex items-center justify-center shrink-0">
+                    <CuteIcon name={link.icon} size={26} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-label text-[14px] font-bold text-slate-900 dark:text-white truncate">
+                      {link.title}
+                    </p>
+                    <p className="font-body text-[12px] text-slate-500 dark:text-slate-400 truncate">
+                      {link.desc}
+                    </p>
+                  </div>
+                  <span className="text-slate-400 group-hover:text-brand-red dark:group-hover:text-rose-300 shrink-0">
+                    <CuteIcon name="chevron" size={20} />
+                  </span>
+                </motion.button>
+              ))}
+            </section>
+          </aside>
+        </div>
+      </StaggerItem>
+    </StaggerGroup>
   );
 };

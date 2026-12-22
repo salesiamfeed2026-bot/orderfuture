@@ -15,7 +15,9 @@ import {
 import { exportCustomerSummaryPdf, exportProductionSummaryPdf } from '../utils/pdfExport';
 import { buildProductionSummaryReportData } from '../utils/productionSummaryBuilder';
 import { getWeekdayColor } from '../utils/weekdayColors';
+import { motion } from 'motion/react';
 import { ReservationEditModal } from './ReservationEditModal';
+import { CuteIcon } from './CuteIcons';
 
 interface CustomerDirectoryEntry {
   name: string;
@@ -640,20 +642,25 @@ export const CustomerConfirm: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FBF7F5] dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Compact Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <button
+    <div className="min-h-screen flex flex-col text-light-on-background dark:text-dark-on-background">
+      {/* Vivid Frosted Glass Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 px-3.5 md:px-5 py-3 flex items-center justify-between gap-2 shadow-lg">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.08, x: -2 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => setScreen('preorder-hub')}
             aria-label="กลับหน้าขายล่วงหน้า"
-            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors shrink-0"
+            className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
           >
-            <span className="material-symbols-outlined text-[21px]">arrow_back</span>
-          </button>
+            <CuteIcon name="arrow-back" size={20} />
+          </motion.button>
+          <div className="w-10 h-10 rounded-2xl glass-card-emerald flex items-center justify-center shrink-0 hidden sm:flex">
+            <CuteIcon name="fact-check" size={24} ambient />
+          </div>
           <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight truncate">
+            <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-rose-600 via-fuchsia-600 to-indigo-600 dark:from-rose-300 dark:via-fuchsia-300 dark:to-sky-300 bg-clip-text text-transparent">
               ใบสรุปลูกค้า (แบบตารางง่าย)
             </h1>
             <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
@@ -662,51 +669,56 @@ export const CustomerConfirm: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="px-2.5 py-1 rounded-full bg-[#1F1211] text-white dark:bg-white dark:text-[#111318] font-label text-xs font-bold whitespace-nowrap">
+          <span className="px-3 py-1.5 rounded-2xl cta-animated-gradient text-white font-label text-xs font-bold whitespace-nowrap shadow-sm">
             สัปดาห์ {excelSummary.weekCode || weekRangeLabel}
           </span>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.1, rotate: 10 }}
+            whileTap={{ scale: 0.9 }}
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors"
+            className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center"
           >
-            <span className="material-symbols-outlined text-[20px]">
-              {isDark ? 'light_mode' : 'dark_mode'}
-            </span>
-          </button>
+            <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+          </motion.button>
         </div>
       </header>
 
       <main className="flex-1 px-page-margin md:px-gutter-xl py-4 max-w-md md:max-w-lg mx-auto w-full flex flex-col gap-3.5">
         {/* Compact Week Navigation */}
         <div className="flex items-center justify-between gap-2 text-xs font-label">
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.05, x: -2 }}
+            whileTap={{ scale: 0.94 }}
             onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, -1))}
-            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red"
+            className="px-3 py-2 rounded-2xl glass-card-sky text-sky-900 dark:text-sky-100 font-bold"
           >
             ← สัปดาห์ก่อน
-          </button>
-          <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant font-medium truncate">
+          </motion.button>
+          <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant font-semibold truncate">
             รอบ {weekRangeLabel} {!isCurrentWeekSaved ? '· ยังไม่มีข้อมูล' : ''}
           </span>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.05, x: 2 }}
+            whileTap={{ scale: 0.94 }}
             onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, 1))}
-            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red"
+            className="px-3 py-2 rounded-2xl glass-card-sky text-sky-900 dark:text-sky-100 font-bold"
           >
             สัปดาห์หน้า →
-          </button>
+          </motion.button>
         </div>
 
         {/* Customer & Shift Selector Card */}
-        <section className="rounded-2xl bg-white dark:bg-[#111318] border border-rose-200/80 dark:border-dark-outline-variant p-3.5 flex flex-col gap-3 shadow-xs">
+        <section className="rounded-3xl glass-card-rose p-4 flex flex-col gap-3 shadow-md">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-label text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              เลือกลูกค้า
+            <span className="font-label text-xs font-bold text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
+              <CuteIcon name="store" size={18} />
+              <span>เลือกลูกค้า</span>
             </span>
-            <span className="font-label text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+            <span className="px-2.5 py-0.5 rounded-full bg-white/60 dark:bg-white/10 font-label text-xs font-bold text-rose-700 dark:text-rose-200 tabular-nums">
               {customerDirectory.length} รายในสัปดาห์นี้
             </span>
           </div>
@@ -720,7 +732,7 @@ export const CustomerConfirm: React.FC = () => {
                 setSelectedShiftTab('auto');
                 setCopiedSummaryPreview(null);
               }}
-              className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-dark-surface-container border border-rose-200 dark:border-dark-outline-variant font-title text-base font-bold"
+              className="w-full min-h-[46px] px-3.5 rounded-2xl bg-white/85 dark:bg-dark-surface-container/90 border border-white/80 dark:border-white/20 font-title text-base font-bold shadow-xs"
             >
               {customerDirectory.map((cust) => (
                 <option key={cust.name} value={cust.name}>
@@ -729,150 +741,165 @@ export const CustomerConfirm: React.FC = () => {
               ))}
             </select>
           ) : (
-            <div className="rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container px-3 py-2.5 text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <div className="rounded-2xl bg-white/60 dark:bg-dark-surface-container/60 px-3.5 py-3 text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
               ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้
             </div>
           )}
 
-          {/* Shift Switcher (กะ B / กะ A) */}
+          {/* Glossy Shift Switcher (กะ B / กะ A) */}
           <div
-            className={`grid ${hasShiftB && hasShiftA ? 'grid-cols-3' : 'grid-cols-2'} p-1 rounded-xl bg-[#FDF2F2] dark:bg-dark-surface-container gap-1`}
+            className={`grid ${hasShiftB && hasShiftA ? 'grid-cols-3' : 'grid-cols-2'} p-1.5 rounded-2xl bg-white/55 dark:bg-black/25 border border-white/60 dark:border-white/10 gap-1.5`}
           >
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.03, y: -1 }}
+              whileTap={{ scale: 0.94 }}
               onClick={() => setSelectedShiftTab('B')}
-              className={`min-h-[40px] px-2 rounded-lg font-label text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`min-h-[42px] px-2 rounded-xl font-label text-xs font-bold transition-all whitespace-nowrap ${
                 resolvedShiftTab === 'B'
-                  ? 'bg-[#1F1211] text-white dark:bg-white dark:text-[#111318] shadow-xs'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface'
+                  ? 'jewel-selected-shine bg-gradient-to-br from-violet-600 via-purple-600 to-fuchsia-600 text-white shadow-md'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-white/60 dark:hover:bg-white/10'
               }`}
             >
               กะ B (20:00–04:00)
-            </button>
-            <button
+            </motion.button>
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.03, y: -1 }}
+              whileTap={{ scale: 0.94 }}
               onClick={() => setSelectedShiftTab('A')}
-              className={`min-h-[40px] px-2 rounded-lg font-label text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`min-h-[42px] px-2 rounded-xl font-label text-xs font-bold transition-all whitespace-nowrap ${
                 resolvedShiftTab === 'A'
-                  ? 'bg-[#1F1211] text-white dark:bg-white dark:text-[#111318] shadow-xs'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface'
+                  ? 'jewel-selected-shine bg-gradient-to-br from-amber-500 via-orange-500 to-rose-500 text-white shadow-md'
+                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-white/60 dark:hover:bg-white/10'
               }`}
             >
               กะ A (06:00–15:40)
-            </button>
+            </motion.button>
             {hasShiftB && hasShiftA && (
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.03, y: -1 }}
+                whileTap={{ scale: 0.94 }}
                 onClick={() => setSelectedShiftTab('all')}
-                className={`min-h-[40px] px-2 rounded-lg font-label text-xs font-bold transition-colors whitespace-nowrap ${
+                className={`min-h-[42px] px-2 rounded-xl font-label text-xs font-bold transition-all whitespace-nowrap ${
                   resolvedShiftTab === 'all'
-                    ? 'bg-[#1F1211] text-white dark:bg-white dark:text-[#111318] shadow-xs'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface'
+                    ? 'jewel-selected-shine bg-gradient-to-br from-sky-500 via-indigo-500 to-violet-600 text-white shadow-md'
+                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-white/60 dark:hover:bg-white/10'
                 }`}
               >
                 ทั้ง 2 กะ
-              </button>
+              </motion.button>
             )}
           </div>
         </section>
 
         {/* Shareable Excel-Style Shift Card(s) */}
         {activeCustomer && visibleShiftTables.length > 0 ? (
-          <div className="flex flex-col gap-3.5">
+          <motion.div
+            key={`${activeCustomer}-${resolvedShiftTab}`}
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+            className="flex flex-col gap-3.5"
+          >
             {visibleShiftTables.map((table) => renderExcelShiftCard(table))}
-          </div>
+          </motion.div>
         ) : (
-          <div className="rounded-2xl bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant p-6 text-center text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            {activeCustomer
-              ? `${activeCustomer} ไม่มีรายการจองใน กะ ${resolvedShiftTab === 'A' ? 'A (เช้า)' : 'B (ค่ำ)'}`
-              : 'ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้'}
+          <div className="rounded-3xl glass-panel border border-white/60 dark:border-white/15 p-6 text-center text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex flex-col items-center gap-2">
+            <CuteIcon name="inbox" size={38} ambient />
+            <span>
+              {activeCustomer
+                ? `${activeCustomer} ไม่มีรายการจองใน กะ ${resolvedShiftTab === 'A' ? 'A (เช้า)' : 'B (ค่ำ)'}`
+                : 'ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้'}
+            </span>
           </div>
         )}
 
         {/* Primary 2-Button LINE Action Bar */}
         <div className="grid grid-cols-2 gap-2.5">
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.03, y: -2 }}
+            whileTap={{ scale: 0.95 }}
             disabled={!activeCustomer}
             onClick={handleCopyLineText}
-            className="min-h-[46px] px-3 rounded-xl bg-white dark:bg-[#111318] border border-rose-200 dark:border-dark-outline-variant hover:border-brand-red font-label text-sm font-bold text-[#0F172A] dark:text-dark-on-surface flex items-center justify-center gap-1.5 disabled:opacity-45"
+            className="min-h-[48px] px-3 rounded-2xl glass-card-sky font-label text-sm font-bold text-sky-900 dark:text-sky-100 flex items-center justify-center gap-2 disabled:opacity-45 shadow-sm"
           >
-            <span className="material-symbols-outlined text-[18px] text-brand-red" aria-hidden="true">
-              content_copy
-            </span>
+            <CuteIcon name="copy" size={20} />
             <span>คัดลอกส่ง LINE</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.03, y: -2 }}
+            whileTap={{ scale: 0.95 }}
             disabled={!activeCustomer || visibleShiftTables.length === 0}
             onClick={handleDownloadLineCard}
-            className="min-h-[46px] px-3 rounded-xl bg-brand-red text-white font-label text-sm font-bold hover:bg-light-primary active:scale-[0.98] transition-transform flex items-center justify-center gap-1.5 disabled:opacity-45"
+            className="min-h-[48px] px-3 rounded-2xl cta-animated-gradient text-white font-label text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-45 shadow-md"
           >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              image
-            </span>
+            <CuteIcon name="image" size={20} />
             <span>บันทึกรูปส่ง LINE</span>
-          </button>
+          </motion.button>
         </div>
 
         {/* Secondary Actions (PDF, Confirm Link, Confirm Status, All Production PDF) */}
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
             disabled={!activeCustomer || isDownloadingPdf}
             onClick={() => void handleDownloadPdf()}
-            className="px-3 py-2 rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-xs flex items-center gap-1 disabled:opacity-45"
+            className="px-3 py-2 rounded-2xl glass-card-rose font-label text-xs font-bold flex items-center gap-1.5 disabled:opacity-45"
           >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              picture_as_pdf
-            </span>
+            <CuteIcon name={isDownloadingPdf ? 'hourglass' : 'pdf'} size={18} />
             <span>{isDownloadingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลด PDF'}</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
             disabled={!activeCustomer}
             onClick={handleCopyLink}
-            className="px-3 py-2 rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-xs flex items-center gap-1 disabled:opacity-45"
+            className="px-3 py-2 rounded-2xl glass-card-violet font-label text-xs font-bold flex items-center gap-1.5 disabled:opacity-45"
           >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              link
-            </span>
+            <CuteIcon name="link" size={18} />
             <span>คัดลอกลิงก์</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
             disabled={!hasUnreadChange || activeItems.length === 0}
             onClick={() => confirmCustomerOrder(activeCustomer, pendingIds)}
-            className={`px-3 py-2 rounded-lg font-label text-xs font-semibold flex items-center gap-1 ${
+            className={`px-3 py-2 rounded-2xl font-label text-xs font-bold flex items-center gap-1.5 ${
               hasUnreadChange && activeItems.length > 0
-                ? 'bg-emerald-700 text-white hover:bg-emerald-800'
-                : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant opacity-65 cursor-not-allowed'
+                ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-md'
+                : 'glass-card-emerald opacity-70 cursor-not-allowed'
             }`}
           >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              check_circle
-            </span>
+            <CuteIcon name="check" size={18} />
             <span>
               {activeItems.length > 0 && !hasUnreadChange
                 ? confirmedLabel
                 : `กดยืนยันยอด (${pendingIds.length})`}
             </span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
             disabled={isDownloadingAllProdPdf}
             onClick={() => void handleDownloadAllProductionPdf()}
-            className="px-3 py-2 rounded-lg bg-white dark:bg-[#111318] border border-brand-red/50 text-brand-red dark:text-dark-primary font-label text-xs flex items-center gap-1 ml-auto disabled:opacity-45"
+            className="px-3 py-2 rounded-2xl glass-card-amber text-amber-900 dark:text-amber-100 font-label text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-45"
           >
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-              summarize
-            </span>
+            <CuteIcon name={isDownloadingAllProdPdf ? 'hourglass' : 'doc'} size={18} />
             <span>{isDownloadingAllProdPdf ? 'กำลังสร้าง...' : 'สรุปรวมส่งผลิต (PDF)'}</span>
-          </button>
+          </motion.button>
         </div>
 
         {copiedSummaryPreview && (
-          <pre className="rounded-xl bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant p-3 font-body text-xs whitespace-pre-wrap">
+          <pre className="rounded-2xl glass-panel border border-white/60 dark:border-white/15 p-3.5 font-body text-xs whitespace-pre-wrap shadow-sm">
             {copiedSummaryPreview}
           </pre>
         )}
@@ -880,39 +907,42 @@ export const CustomerConfirm: React.FC = () => {
         {/* Collapsible Individual Reservation Edit List */}
         {activeItems.length > 0 && (
           <div className="pt-1">
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
               onClick={() => setShowDetailedRows((prev) => !prev)}
-              className="font-label text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-brand-red flex items-center gap-1"
+              className="px-3 py-1.5 rounded-2xl glass-panel border border-white/50 dark:border-white/15 font-label text-xs font-bold text-light-on-surface dark:text-dark-on-surface flex items-center gap-1.5"
             >
-              <span className="material-symbols-outlined text-[17px]">
-                {showDetailedRows ? 'expand_less' : 'expand_more'}
-              </span>
+              <CuteIcon name={showDetailedRows ? 'chevron-up' : 'chevron-down'} size={18} />
               <span>
                 {showDetailedRows
                   ? 'ซ่อนรายการรายบิล'
                   : `ดู / แก้ไขรายบิลทั้งหมด (${activeItems.length} รายการ)`}
               </span>
-            </button>
+            </motion.button>
 
             {showDetailedRows && (
-              <div className="mt-2 flex flex-col gap-1.5">
+              <div className="mt-2.5 flex flex-col gap-2">
                 {activeItems.map((r) => (
                   <div
                     key={r.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant px-3 py-2 font-mono text-xs tabular-nums"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl glass-panel border border-white/60 dark:border-white/15 px-3.5 py-2.5 font-mono text-xs tabular-nums shadow-xs"
                   >
                     <span className="font-body">
                       กะ {r.shiftCode} · {r.shiftLabel} · <strong>{r.product}</strong>{' '}
                       {r.kg.toLocaleString()} กก. · {formatItemPriceText(r, 'full')}
                     </span>
-                    <button
+                    <motion.button
                       type="button"
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.92 }}
                       onClick={() => setEditingResId(r.id)}
-                      className="px-2.5 py-1 rounded-sm bg-light-surface-container dark:bg-dark-surface-container hover:border-brand-red border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px]"
+                      className="px-2.5 py-1 rounded-xl glass-card-sky font-label text-[11px] font-bold flex items-center gap-1"
                     >
-                      แก้ไข
-                    </button>
+                      <CuteIcon name="edit" size={14} />
+                      <span>แก้ไข</span>
+                    </motion.button>
                   </div>
                 ))}
               </div>

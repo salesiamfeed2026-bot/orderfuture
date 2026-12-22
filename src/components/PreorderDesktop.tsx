@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { CuteIcon } from './CuteIcons';
 import {
   DAYS_FULL,
   SALE_DAY_ORDER,
@@ -137,19 +139,24 @@ export const PreorderDesktop: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Clean White Day / Black Night Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-md">
-        <div className="flex items-center gap-gutter-md min-w-0">
-          <button
+      {/* Vivid Frosted Glass Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 px-4 md:px-6 py-3 flex items-center justify-between gap-gutter-md shadow-lg">
+        <div className="flex items-center gap-3 min-w-0">
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.08, x: -2 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => setScreen('home')}
             aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
+            className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
           >
-            <span className="material-symbols-outlined text-[22px]">arrow_back</span>
-          </button>
+            <CuteIcon name="arrow-back" size={20} />
+          </motion.button>
+          <div className="w-10 h-10 rounded-2xl glass-card-violet items-center justify-center shrink-0 hidden sm:flex">
+            <CuteIcon name="table" size={24} ambient />
+          </div>
           <div className="min-w-0">
-            <h1 className="font-headline text-headline-md leading-tight truncate">
+            <h1 className="font-headline text-headline-md leading-tight truncate bg-gradient-to-r from-violet-600 via-sky-600 to-rose-600 dark:from-violet-300 dark:via-sky-300 dark:to-rose-300 bg-clip-text text-transparent">
               ตารางขายล่วงหน้า 14 กะ (มุมมองคอมพิวเตอร์)
             </h1>
             <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
@@ -157,36 +164,38 @@ export const PreorderDesktop: React.FC = () => {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-gutter-sm shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {(toastMessage || cloudStatus === 'synced') && (
-            <span className="px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+            <span className="px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
               {toastMessage || (cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง')}
             </span>
           )}
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
             onClick={() => setScreen('preorder-hub')}
-            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm whitespace-nowrap transition-colors"
+            className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl glass-card-sky font-label text-label-sm font-bold whitespace-nowrap"
           >
-            <span className="material-symbols-outlined text-[18px] text-brand-red">smartphone</span>
+            <CuteIcon name="phone" size={18} />
             <span>มุมมองมือถือ</span>
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.1, rotate: 10 }}
+            whileTap={{ scale: 0.9 }}
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+            className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center"
           >
-            <span className="material-symbols-outlined text-[22px]">
-              {isDark ? 'light_mode' : 'dark_mode'}
-            </span>
-          </button>
+            <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+          </motion.button>
         </div>
       </header>
 
       <main className="flex-1 px-gutter-md md:px-gutter-xl py-gutter-xl max-w-[1620px] mx-auto w-full flex flex-col gap-gutter-xl">
         {/* Quick Week Switcher */}
-        <section className="rounded-lg bg-white dark:bg-[#111318] border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex flex-col gap-2">
+        <section className="rounded-lg bg-light-surface dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -299,14 +308,12 @@ export const PreorderDesktop: React.FC = () => {
         {negativeAlerts.length > 0 && (
           <section
             role="alert"
-            className="rounded-xl bg-light-error-container dark:bg-dark-error-container border-2 border-light-error dark:border-dark-error p-gutter-md flex flex-col gap-2"
+            className="rounded-3xl glass-card-rose border-2 border-rose-400/70 p-gutter-md flex flex-col gap-2 shadow-md"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[22px] text-light-error dark:text-dark-error">
-                  warning
-                </span>
-                <h2 className="font-title text-title-md text-light-on-error-container dark:text-dark-on-error-container">
+                <CuteIcon name="warning" size={24} ambient />
+                <h2 className="font-title text-title-md text-rose-900 dark:text-rose-100">
                   แจ้งเตือนจุดที่ยอดติดลบ ({negativeAlerts.length} จุด) — กรุณาเพิ่มยอดผลิตหรือย้ายกะ
                 </h2>
               </div>
@@ -362,21 +369,17 @@ export const PreorderDesktop: React.FC = () => {
               type="button"
               disabled={isDownloadingProdPdf}
               onClick={() => void handleDownloadProdPdf()}
-              className="min-h-[38px] px-3 rounded-md bg-brand-red text-light-on-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45"
+              className="min-h-[40px] px-3.5 rounded-2xl cta-animated-gradient text-white font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45 shadow-sm"
             >
-              <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
-                {isDownloadingProdPdf ? 'hourglass_top' : 'picture_as_pdf'}
-              </span>
+              <CuteIcon name={isDownloadingProdPdf ? 'hourglass' : 'pdf'} size={18} />
               <span>{isDownloadingProdPdf ? 'กำลังสร้าง PDF...' : 'สรุปรวมส่งผลิต (PDF)'}</span>
             </button>
             <button
               type="button"
               onClick={() => void handleCopyProdLine()}
-              className="min-h-[38px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[40px] px-3.5 rounded-2xl glass-card-sky font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap"
             >
-              <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
-                content_copy
-              </span>
+              <CuteIcon name="copy" size={18} />
               <span>คัดลอกส่งผลิต (LINE)</span>
             </button>
             <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">

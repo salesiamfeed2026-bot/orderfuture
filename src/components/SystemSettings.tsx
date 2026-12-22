@@ -5,6 +5,8 @@ import {
   shiftWeekStartDate,
   useAppStore,
 } from '../store/useAppStore';
+import { motion } from 'motion/react';
+import { CuteIcon } from './CuteIcons';
 
 export const SystemSettings: React.FC = () => {
   const {
@@ -70,20 +72,25 @@ export const SystemSettings: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Clean White Day / Black Night Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-md flex items-center justify-between gap-gutter-sm">
-        <div className="flex items-center gap-gutter-sm min-w-0">
-          <button
+    <div className="min-h-screen flex flex-col text-light-on-background dark:text-dark-on-background">
+      {/* Vivid Frosted Glass Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 px-3.5 md:px-5 py-3 flex items-center justify-between gap-gutter-sm shadow-lg">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.08, x: -2 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => setScreen('home')}
             aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
+            className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
           >
-            <span className="material-symbols-outlined text-[22px]">arrow_back</span>
-          </button>
+            <CuteIcon name="arrow-back" size={20} />
+          </motion.button>
+          <div className="w-10 h-10 rounded-2xl glass-card-violet items-center justify-center shrink-0 hidden sm:flex">
+            <CuteIcon name="settings" size={24} ambient />
+          </div>
           <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight truncate">
+            <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-violet-600 via-fuchsia-600 to-sky-600 dark:from-violet-300 dark:via-fuchsia-300 dark:to-sky-300 bg-clip-text text-transparent">
               ตั้งค่าสินค้า &amp; ส่วนลด
             </h1>
             <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
@@ -91,34 +98,32 @@ export const SystemSettings: React.FC = () => {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-gutter-xs shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {toastMessage && (
-            <span className="px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+            <span className="px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
               {toastMessage}
             </span>
           )}
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.1, rotate: 10 }}
+            whileTap={{ scale: 0.9 }}
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+            className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center"
           >
-            <span className="material-symbols-outlined text-[22px]">
-              {isDark ? 'light_mode' : 'dark_mode'}
-            </span>
-          </button>
+            <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+          </motion.button>
         </div>
       </header>
 
       <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-3xl mx-auto w-full flex flex-col gap-gutter-lg">
         {/* 0. ฐานข้อมูลออนไลน์ (Firebase Cloud Sync) + รหัสเชื่อมทีมข้ามเครื่อง */}
-        <section className="surface-card rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
+        <section className="rounded-3xl glass-card-sky p-gutter-md flex flex-col gap-gutter-sm shadow-md">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="font-title text-title-md flex items-center gap-2">
-                <span className="material-symbols-outlined text-[20px] text-brand-red" aria-hidden="true">
-                  cloud_sync
-                </span>
+                <CuteIcon name={cloudStatus === 'synced' ? 'cloud-done' : 'cloud-upload'} size={24} ambient />
                 <span>ซิงก์ฐานข้อมูลออนไลน์ (Firebase)</span>
               </h2>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant break-words">
@@ -158,9 +163,7 @@ export const SystemSettings: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-title text-label-lg flex items-center gap-1.5">
-                    <span className="material-symbols-outlined text-[18px] text-brand-red" aria-hidden="true">
-                      vpn_key
-                    </span>
+                    <CuteIcon name="key" size={20} />
                     <span>รหัสเชื่อมข้อมูลทีมข้ามเครื่อง (ใส่รหัสเดียวกันทุกเครื่อง)</span>
                   </h3>
                   <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -472,7 +475,7 @@ export const SystemSettings: React.FC = () => {
                     aria-label={`ลบ ${prod}`}
                     className="w-5 h-5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center"
                   >
-                    <span className="material-symbols-outlined text-[14px]">close</span>
+                    <CuteIcon name="close" size={14} />
                   </button>
                 )}
               </span>
@@ -524,7 +527,7 @@ export const SystemSettings: React.FC = () => {
                     aria-label={`ลบ ${ch}`}
                     className="w-5 h-5 rounded-full hover:bg-black/10 flex items-center justify-center"
                   >
-                    <span className="material-symbols-outlined text-[14px]">close</span>
+                    <CuteIcon name="close" size={14} />
                   </button>
                 )}
               </span>

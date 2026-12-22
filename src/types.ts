@@ -1,6 +1,7 @@
 export type ScreenId =
   | 'login'
   | 'home'
+  | 'daily-control'
   | 'preorder-hub'
   | 'preorder-desktop'
   | 'daily-surplus'
@@ -9,6 +10,7 @@ export type ScreenId =
 
 export type PreorderTabId = 'prod' | 'deduct' | 'reserve' | 'audit' | 'docs';
 export type SurplusTabId = 'stock' | 'bids' | 'boss' | 'analyze';
+export type DailyControlTabId = 'trucks' | 'planning' | 'cutting' | 'dispatch';
 export type ShiftCode = 'A' | 'B';
 export type ReservationStatus = 'จอง' | 'คอนเฟิร์ม' | 'ยกเลิก';
 export type SurplusCondition = 'ปกติ' | 'ดี' | 'พอใช้' | 'ควรรีบขาย';
@@ -235,3 +237,153 @@ export interface AppState {
     changeMessage: string;
   };
 }
+
+export type ChickenType = 'ไก่ชำแหละ' | 'ไก่ตอน' | 'ไก่ย่าง' | 'ไก่ย่างอินลุน';
+export type DailyCutKey = 'BB' | 'BIL' | 'FL' | 'Wing' | 'โครง' | 'เครื่องใน' | 'ขาซี';
+export type DailySupplyMode = 'plan' | 'actual';
+
+export type DailySkuKey =
+  | 'BB'
+  | 'FL'
+  | 'WING_TOP'
+  | 'WING_TIP'
+  | 'WING_MID'
+  | 'WING_END'
+  | 'WING_FULL'
+  | 'DRUM'
+  | 'THIGH'
+  | 'BIL'
+  | 'FRAME'
+  | 'FEET'
+  | 'OFFAL';
+
+export interface DailyYieldConfig {
+  /** % yield from live broiler weight after Grade C deduction */
+  broiler: Record<DailyCutKey, number>;
+  /** % yield from live capon/premium weight after whole-bird sales */
+  capon: Record<DailyCutKey, number>;
+  /** Grade C dressing yield divisor (default 0.85) */
+  gradeCYieldFactor: number;
+  /** Thigh share when cutting BIL into สะโพก + น่อง (default 0.60 -> 60:40) */
+  thighCutRatio: number;
+  /** Mid-wing share when cutting Wing Tip into ปีกกลาง + ปลายปีก (default 0.80 -> 80:20) */
+  midWingCutRatio: number;
+}
+
+export interface LiveBirdShiftInput {
+  broilerBirds: number;
+  broilerAvgKg: number;
+  gradeCKg: number;
+  caponBirds: number;
+  caponAvgKg: number;
+  caponWholeSaleBirds: number;
+  roastBirds: number;
+  roastAvgKg: number;
+  roastWholeSaleBirds: number;
+  inloonBirds: number;
+  inloonAvgKg: number;
+  inloonWholeSaleBirds: number;
+}
+
+export interface PlannedTruckEntry {
+  id: string;
+  shift: ShiftCode;
+  chickenType: ChickenType;
+  truckNo: string;
+  birds: number;
+  avgWeightKg: number;
+  queueTime?: string;
+  weighTime?: string;
+  slaughterTime?: string;
+  truckPlate?: string;
+  truckType?: string;
+  lotNo?: string;
+  farm?: string;
+  batchCode?: string;
+  ageDays?: number;
+  sex?: string;
+  isExternalContract?: boolean;
+  note?: string;
+}
+
+export interface LiveBirdCatchEntry {
+  id: string;
+  chickenType: string;
+  birds: number;
+  avgWeightKg: number;
+  farm: string;
+  sex?: string;
+  customer: string;
+  note?: string;
+}
+
+export interface ActualTruckEntry {
+  id: string;
+  shift: ShiftCode;
+  chickenType: ChickenType;
+  truckNo: string;
+  truckType: string;
+  farm: string;
+  birds: number;
+  boxes: number;
+  avgWeightKg: number;
+  catchingTeam: string;
+  note?: string;
+}
+
+export interface DailyCuttingOrders {
+  /** กก. สะโพกที่ต้องการตัด (แตกน่องอัตโนมัติ 60:40 จากน่องติดสะโพก) */
+  thighKgB: number;
+  thighKgA: number;
+  /** กก. ปีกบนที่แยกจากปีกเต็ม */
+  wingTopKgB: number;
+  wingTopKgA: number;
+  /** กก. ปีกปลายที่แยกจากปีกเต็ม */
+  wingTipKgB: number;
+  wingTipKgA: number;
+  /** กก. ปีกกลางที่ตัดจากปีกปลาย (แตกปลายปีกอัตโนมัติ 80:20) */
+  wingMidKgB: number;
+  wingMidKgA: number;
+}
+
+export interface ChannelSubCustomer {
+  id: string;
+  channel: string;
+  skuKey: DailySkuKey;
+  customer: string;
+  kg: number;
+  note?: string;
+}
+
+export interface DailyControlPlan {
+  /** Sale day ISO key (YYYY-MM-DD), e.g., 2026-12-22 */
+  dayKey: string;
+  /** Night shift B date label (typically previous day) */
+  shiftBDate: string;
+  /** Morning shift A date label (sale day) */
+  shiftADate: string;
+  supplyMode: DailySupplyMode;
+  planning: {
+    B: LiveBirdShiftInput;
+    A: LiveBirdShiftInput;
+  };
+  /** ยอดสั่งศูนย์ (Usage Meat) per shift for the 7 main cuts */
+  usageMeat: {
+    B: Record<DailyCutKey, number>;
+    A: Record<DailyCutKey, number>;
+  };
+  plannedTrucks: PlannedTruckEntry[];
+  actualTrucks: ActualTruckEntry[];
+  /** รายการจับไก่ขน (ขายเป็นตัวหน้าฟาร์ม) */
+  liveCatch?: LiveBirdCatchEntry[];
+  cutting: DailyCuttingOrders;
+  /** ยอดจ่าย B (shift B direct deduction per SKU key) */
+  dispatchB: Partial<Record<DailySkuKey, number>>;
+  /** ยอดจ่าย A per channel per SKU key: dispatchA[skuKey][channelName] = kg */
+  dispatchA: Partial<Record<DailySkuKey, Record<string, number>>>;
+  /** รายชื่อลูกค้าย่อยใต้แต่ละช่องทาง (เมื่อมีรายการจะบวกอัตโนมัติแทนหรือเสริมช่องทาง) */
+  subCustomers: ChannelSubCustomer[];
+  yieldConfig: DailyYieldConfig;
+  updatedAt?: string;
+}
+

@@ -747,6 +747,99 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DailyControlPlan": {
+      "title": "DailyControlPlan",
+      "description": "Daily live-bird Planning vs Actual truck intake, yield config, 7->13 SKU cutting orders, and 5-channel dispatch keyed by sale day ISO date (YYYY-MM-DD).",
+      "type": "object",
+      "properties": {
+        "workspaceOwnerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayKey": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "shiftBDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "shiftADate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "supplyMode": {
+          "type": "string",
+          "enum": ["plan", "actual"]
+        },
+        "planning": {
+          "type": "object",
+          "description": "Live bird planning inputs for shift B and A."
+        },
+        "usageMeat": {
+          "type": "object",
+          "description": "Center deduction kg per shift for the 7 main cuts."
+        },
+        "plannedTrucks": {
+          "type": "array",
+          "description": "Bounded list of planned live-bird trucks (max 80)."
+        },
+        "actualTrucks": {
+          "type": "array",
+          "description": "Bounded list of actual arriving trucks logged from LINE/scales (max 80)."
+        },
+        "cutting": {
+          "type": "object",
+          "description": "Cut/trim orders converting 7 main cuts into 13 SKUs."
+        },
+        "dispatchB": {
+          "type": "object",
+          "description": "Shift B direct dispatch kg per SKU key."
+        },
+        "dispatchA": {
+          "type": "object",
+          "description": "Shift A dispatch kg per SKU key and channel."
+        },
+        "subCustomers": {
+          "type": "array",
+          "description": "Bounded list of sub-customer breakdowns under channels (max 200)."
+        },
+        "yieldConfig": {
+          "type": "object",
+          "description": "Broiler/capon yield percentages, Grade C factor, and cutting ratios."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceOwnerId",
+        "dayKey",
+        "shiftBDate",
+        "shiftADate",
+        "supplyMode",
+        "planning",
+        "usageMeat",
+        "plannedTrucks",
+        "actualTrucks",
+        "cutting",
+        "dispatchB",
+        "dispatchA",
+        "subCustomers",
+        "yieldConfig",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -765,6 +858,10 @@
     "/workspaces/{workspaceId}/weeks/{weekId}": {
       "schema": { "$ref": "#/entities/WeekPlan" },
       "description": "Per-week independent production, closed shifts, deductions, and announced prices keyed by Sunday ISO date."
+    },
+    "/workspaces/{workspaceId}/dailyPlans/{dayKey}": {
+      "schema": { "$ref": "#/entities/DailyControlPlan" },
+      "description": "Per-day live-bird Planning vs Actual truck intake, cutting conversion, and 5-channel dispatch keyed by sale day ISO date."
     },
     "/workspaces/{workspaceId}/members/{memberUid}": {
       "schema": { "$ref": "#/entities/WorkspaceMember" },

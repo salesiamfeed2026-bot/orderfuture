@@ -16,7 +16,9 @@ import {
   type SurplusExtractionItem,
 } from '../utils/aiDocumentClient';
 import { exportElementToPdf, exportElementToPng } from '../utils/pdfExport';
+import { motion } from 'motion/react';
 import { getWeekdayColor } from '../utils/weekdayColors';
+import { CuteIcon, mapLegacyIcon } from './CuteIcons';
 
 const CORE_SURPLUS_DEFAULTS = ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
 const COMMON_EXTRA_PARTS: { name: string; defaultPrice: number }[] = [
@@ -1006,21 +1008,26 @@ export const DailySurplus: React.FC = () => {
   const customProductsList = state.surplusProducts || [];
 
   return (
-    <div className="min-h-screen flex flex-col pb-24 md:pb-10 bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Clean White Day / Black Night Header with Desktop 3-Tab Switcher */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#111318] border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface px-page-margin md:px-gutter-xl py-gutter-sm md:py-gutter-md">
-        <div className="max-w-md md:max-w-5xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-gutter-sm min-w-0">
-            <button
+    <div className="min-h-screen flex flex-col pb-24 md:pb-10 text-light-on-background dark:text-dark-on-background">
+      {/* Vivid Frosted Glass Header with Animated 3-Tab Switcher */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 px-3.5 md:px-5 py-3 shadow-lg">
+        <div className="max-w-md md:max-w-5xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.08, x: -2 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => setScreen('home')}
               aria-label="กลับหน้าแรก"
-              className="w-10 h-10 rounded-lg flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
+              className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
             >
-              <span className="material-symbols-outlined text-[22px]">arrow_back</span>
-            </button>
+              <CuteIcon name="arrow-back" size={20} />
+            </motion.button>
+            <div className="w-10 h-10 rounded-2xl glass-card-amber items-center justify-center shrink-0 hidden sm:flex">
+              <CuteIcon name="sell" size={24} ambient />
+            </div>
             <div className="min-w-0">
-              <h1 className="font-headline text-title-lg leading-tight truncate">
+              <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-amber-600 via-rose-600 to-fuchsia-600 dark:from-amber-300 dark:via-rose-300 dark:to-fuchsia-300 bg-clip-text text-transparent">
                 ขายของเหลือรายวัน
               </h1>
               <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate tabular-nums">
@@ -1033,64 +1040,64 @@ export const DailySurplus: React.FC = () => {
           {/* Desktop Inline Tabs */}
           <nav
             aria-label="เมนูขายของเหลือรายวัน"
-            className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shrink-0"
+            className="hidden md:flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 dark:bg-black/25 border border-white/60 dark:border-white/10 shrink-0"
             role="tablist"
           >
             {tabs.map((tab) => {
               const active = surplusTab === tab.id;
               return (
-                <button
+                <motion.button
                   key={tab.id}
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  whileHover={{ scale: 1.04, y: -1 }}
+                  whileTap={{ scale: 0.94 }}
                   onClick={() => setSurplusTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-md font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  className={`px-3.5 py-2 rounded-xl font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all ${
                     active
-                      ? 'bg-brand-red text-white'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+                      ? 'jewel-selected-shine cta-animated-gradient text-white shadow-md'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-white/60 dark:hover:bg-white/10'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    {tab.icon}
-                  </span>
+                  <CuteIcon name={mapLegacyIcon(tab.icon)} size={18} ambient={active} />
                   <span>{tab.label}</span>
-                </button>
+                </motion.button>
               );
             })}
           </nav>
 
-          <div className="flex items-center gap-gutter-xs shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {toastMessage && (
-              <span className="hidden lg:inline-block px-2.5 py-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container font-label text-label-sm whitespace-nowrap">
+              <span className="hidden lg:inline-block px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
                 {toastMessage}
               </span>
             )}
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.05, y: -1 }}
+              whileTap={{ scale: 0.94 }}
               onClick={() => {
                 setShareExcludedKeys({});
                 setShowShareSummaryModal(true);
               }}
               disabled={shareSummaryRows.length === 0}
-              className="min-h-[38px] px-3 rounded-lg bg-brand-red text-white hover:bg-light-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 transition-colors"
+              className="min-h-[40px] px-3.5 rounded-2xl cta-animated-gradient text-white font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 shadow-md"
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                share
-              </span>
+              <CuteIcon name="share" size={18} />
               <span className="hidden sm:inline">สรุปของเหลือส่งลูกค้า</span>
               <span className="sm:hidden">ส่งลูกค้า</span>
-            </button>
-            <button
+            </motion.button>
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.1, rotate: 10 }}
+              whileTap={{ scale: 0.9 }}
               onClick={toggleTheme}
               aria-label="สลับโหมดสว่างหรือมืด"
-              className="w-10 h-10 rounded-lg flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors duration-state-change shrink-0"
+              className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center shrink-0"
             >
-              <span className="material-symbols-outlined text-[22px]">
-                {isDark ? 'light_mode' : 'dark_mode'}
-              </span>
-            </button>
+              <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+            </motion.button>
           </div>
         </div>
       </header>
@@ -1123,9 +1130,7 @@ export const DailySurplus: React.FC = () => {
                         : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red text-light-on-surface dark:text-dark-on-surface'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      {showAiSurplusPanel ? 'close' : 'document_scanner'}
-                    </span>
+                    <CuteIcon name={showAiSurplusPanel ? 'close' : 'scanner'} size={18} />
                     <span>{showAiSurplusPanel ? 'ปิด AI อ่านรูป' : 'AI อ่านรูปของเหลือ'}</span>
                   </button>
                   <button
@@ -1137,9 +1142,7 @@ export const DailySurplus: React.FC = () => {
                         : 'bg-light-surface-container-low dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red text-light-on-surface dark:text-dark-on-surface'
                     }`}
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      {showAddProductBox ? 'close' : 'add'}
-                    </span>
+                    <CuteIcon name={showAddProductBox ? 'close' : 'plus'} size={18} />
                     <span>{showAddProductBox ? 'ปิดช่องเพิ่มสินค้า' : 'เพิ่มตัวสินค้าใหม่'}</span>
                   </button>
                   <button
@@ -1178,9 +1181,7 @@ export const DailySurplus: React.FC = () => {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface flex items-center gap-1.5">
-                        <span className="material-symbols-outlined text-[18px] text-brand-red" aria-hidden="true">
-                          photo_camera
-                        </span>
+                        <CuteIcon name="camera" size={20} />
                         <span>AI อ่านรายการของเหลือจากรูปภาพ / ใบเช็กสต็อก</span>
                       </h3>
                       <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -1195,9 +1196,7 @@ export const DailySurplus: React.FC = () => {
                       onClick={() => aiSurplusInputRef.current?.click()}
                       className="min-h-[42px] px-3.5 rounded-md bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
-                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                        add_photo_alternate
-                      </span>
+                      <CuteIcon name="image" size={18} />
                       <span>
                         {aiSurplusFile ? aiSurplusFile.name : 'เลือกรูปภาพ / PDF / Excel (JPG, PNG)'}
                       </span>
@@ -1253,9 +1252,7 @@ export const DailySurplus: React.FC = () => {
                       role="alert"
                       className="rounded-md bg-light-error-container text-light-on-error-container px-3 py-2 font-label text-label-sm flex items-start gap-2"
                     >
-                      <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">
-                        error
-                      </span>
+                      <CuteIcon name="error" size={18} className="mt-0.5" />
                       <span>{aiSurplusError}</span>
                     </div>
                   )}
@@ -1264,11 +1261,9 @@ export const DailySurplus: React.FC = () => {
                     type="button"
                     disabled={aiSurplusLoading}
                     onClick={() => void handleAnalyzeSurplusWithAi()}
-                    className="min-h-[44px] w-full rounded-md bg-brand-red text-white font-label text-label-lg hover:bg-light-primary disabled:opacity-60 flex items-center justify-center gap-2 transition-colors"
+                    className="min-h-[44px] w-full rounded-2xl cta-animated-gradient text-white font-label text-label-lg font-bold disabled:opacity-60 flex items-center justify-center gap-2 shadow-md"
                   >
-                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                      {aiSurplusLoading ? 'hourglass_top' : 'auto_awesome'}
-                    </span>
+                    <CuteIcon name={aiSurplusLoading ? 'hourglass' : 'sparkles'} size={20} ambient={aiSurplusLoading} />
                     <span>
                       {aiSurplusLoading ? 'กำลังให้ AI อ่านรูปของเหลือ...' : 'ให้ AI อ่านรายการของเหลือ'}
                     </span>
@@ -1461,7 +1456,7 @@ export const DailySurplus: React.FC = () => {
                                     aria-label={`ลบแถว ${item.product}`}
                                     className="w-9 h-[38px] rounded-sm flex items-center justify-center text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container/40 transition-colors"
                                   >
-                                    <span className="material-symbols-outlined text-[18px]">close</span>
+                                    <CuteIcon name="close" size={16} />
                                   </button>
                                 </div>
                               </div>
@@ -1658,7 +1653,7 @@ export const DailySurplus: React.FC = () => {
                                 aria-label={`นำ ${prod} ออกจากรายการ`}
                                 className="w-7 h-7 rounded-sm flex items-center justify-center text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container/50 transition-colors"
                               >
-                                <span className="material-symbols-outlined text-[16px]">close</span>
+                                <CuteIcon name="close" size={14} />
                               </button>
                             )}
                           </div>
@@ -1786,24 +1781,27 @@ export const DailySurplus: React.FC = () => {
                       disabled={shareSummaryRows.length === 0}
                       className="min-h-[40px] px-3.5 rounded-md bg-brand-red text-white hover:bg-light-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 transition-colors"
                     >
-                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                        share
-                      </span>
+                      <CuteIcon name="share" size={18} />
                       <span>สรุปของเหลือ &amp; ราคาส่งลูกค้า</span>
                     </button>
                     <div className="relative flex-1 sm:flex-initial sm:w-60">
-                      <span
-                        className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        className="text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                         aria-hidden="true"
                       >
-                        search
-                      </span>
+                        <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2.2" />
+                        <path d="M20 20l-4-4" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                      </svg>
                       <input
                         type="text"
                         value={lotSearch}
                         onChange={(e) => setLotSearch(e.target.value)}
                         placeholder="ค้นหาสินค้าหรือรหัสล็อต..."
-                        className="w-full min-h-[40px] pl-9 pr-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
+                        className="w-full min-h-[40px] pl-9 pr-3 rounded-2xl bg-white/80 dark:bg-dark-surface-container-low/80 border border-white/60 dark:border-white/15 font-body text-body-md"
                       />
                     </div>
                   </div>
@@ -1811,13 +1809,8 @@ export const DailySurplus: React.FC = () => {
               </div>
 
               {filteredLots.length === 0 ? (
-                <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg text-center flex flex-col items-center gap-2">
-                  <span
-                    className="material-symbols-outlined text-[32px] text-light-on-surface-variant dark:text-dark-on-surface-variant"
-                    aria-hidden="true"
-                  >
-                    inventory_2
-                  </span>
+                <article className="rounded-3xl glass-panel border border-white/60 dark:border-white/15 p-gutter-lg text-center flex flex-col items-center gap-2">
+                  <CuteIcon name="box" size={40} ambient />
                   <p className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
                     {state.surplusLots.length === 0
                       ? 'ยังไม่มีรายการของเหลือวันนี้'
@@ -1887,7 +1880,7 @@ export const DailySurplus: React.FC = () => {
                               aria-label={`ลบรายการ ${lot.product}`}
                               className="w-8 h-8 rounded-md flex items-center justify-center text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container/40 transition-colors"
                             >
-                              <span className="material-symbols-outlined text-[18px]">delete</span>
+                              <CuteIcon name="trash" size={18} />
                             </button>
                           </div>
                         </div>
@@ -2002,9 +1995,7 @@ export const DailySurplus: React.FC = () => {
                 onClick={() => importSaleDaySurplus(importDayIdx)}
                 className="min-h-[44px] w-full rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-lg flex items-center justify-center gap-2 disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                  download_for_offline
-                </span>
+                <CuteIcon name="download" size={20} />
                 <span>
                   ดึงยอดเหลือวันขาย{DAYS_FULL[importDayIdx]}เข้าของเหลือ (
                   {selectedImportUnsoldTotal.toLocaleString()} กก.)
@@ -2025,11 +2016,9 @@ export const DailySurplus: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSurplusTab('boss')}
-                  className="min-h-[38px] px-3.5 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low hover:border-brand-red font-label text-label-sm text-brand-red dark:text-dark-primary flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-3.5 rounded-2xl glass-card-violet font-label text-label-sm font-bold text-violet-800 dark:text-violet-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    assignment
-                  </span>
+                  <CuteIcon name="doc" size={18} />
                   <span>ดูหน้าสรุปข้อเสนอส่งหัวหน้า</span>
                 </button>
               )}
@@ -2168,9 +2157,7 @@ export const DailySurplus: React.FC = () => {
                   onClick={handleAddDraftBidItem}
                   className="min-h-[36px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-primary dark:text-dark-primary flex items-center gap-1 whitespace-nowrap"
                 >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    add
-                  </span>
+                  <CuteIcon name="plus" size={16} />
                   <span>เพิ่มสินค้าในบิลนี้</span>
                 </button>
               </div>
@@ -2207,7 +2194,7 @@ export const DailySurplus: React.FC = () => {
                           }
                           className="text-light-error dark:text-dark-error"
                         >
-                          <span className="material-symbols-outlined text-[16px]">close</span>
+                          <CuteIcon name="close" size={14} />
                         </button>
                       </div>
                     </div>
@@ -2370,7 +2357,7 @@ export const DailySurplus: React.FC = () => {
                               aria-label={`ลบรายการ ${it.product}`}
                               className="col-span-1 h-[38px] rounded-sm flex items-center justify-center text-light-on-surface-variant hover:text-light-error disabled:opacity-30"
                             >
-                              <span className="material-symbols-outlined text-[16px]">close</span>
+                              <CuteIcon name="close" size={14} />
                             </button>
                           </div>
                         ))}
@@ -2490,9 +2477,7 @@ export const DailySurplus: React.FC = () => {
                           title="แก้ไขราคา / รายการ / ชื่อลูกค้า"
                           className="min-h-[32px] px-2 rounded-md border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center gap-1 font-label text-[11px] text-light-on-surface dark:text-dark-on-surface whitespace-nowrap transition-colors"
                         >
-                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                            edit
-                          </span>
+                          <CuteIcon name="edit" size={15} />
                           <span>แก้ไข</span>
                         </button>
                         <button
@@ -2501,7 +2486,7 @@ export const DailySurplus: React.FC = () => {
                           aria-label={`ลบข้อเสนอ ${bid.customer}`}
                           className="w-8 h-8 rounded-md flex items-center justify-center text-light-on-surface-variant hover:text-light-error hover:bg-light-error-container/50 transition-colors"
                         >
-                          <span className="material-symbols-outlined text-[18px]">delete</span>
+                          <CuteIcon name="trash" size={18} />
                         </button>
                       </div>
                     </div>
@@ -2566,20 +2551,16 @@ export const DailySurplus: React.FC = () => {
                     onClick={() => void handleCopyBossSummaryText()}
                     className="min-h-[40px] px-3.5 rounded-md bg-brand-red text-white hover:bg-light-primary font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      content_copy
-                    </span>
+                    <CuteIcon name="copy" size={18} />
                     <span>คัดลอกส่งหัวหน้า (LINE)</span>
                   </button>
                   <button
                     type="button"
                     disabled={isExportingBossFile !== null}
                     onClick={() => void handleExportBossReport('png')}
-                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                    className="min-h-[40px] px-3 rounded-2xl glass-card-sky font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      image
-                    </span>
+                    <CuteIcon name="image" size={18} />
                     <span>
                       {isExportingBossFile === 'png' ? 'กำลังสร้างรูป...' : 'บันทึกรูป (PNG)'}
                     </span>
@@ -2588,11 +2569,9 @@ export const DailySurplus: React.FC = () => {
                     type="button"
                     disabled={isExportingBossFile !== null}
                     onClick={() => void handleExportBossReport('pdf')}
-                    className="min-h-[40px] px-3 rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                    className="min-h-[40px] px-3 rounded-2xl glass-card-rose font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      picture_as_pdf
-                    </span>
+                    <CuteIcon name={isExportingBossFile === 'pdf' ? 'hourglass' : 'pdf'} size={18} />
                     <span>{isExportingBossFile === 'pdf' ? 'กำลังสร้าง PDF...' : 'PDF'}</span>
                   </button>
                 </div>
@@ -2651,12 +2630,17 @@ export const DailySurplus: React.FC = () => {
             {state.surplusBids.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="relative flex-1 min-w-[220px] sm:max-w-xs">
-                  <span
-                    className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    className="text-light-on-surface-variant dark:text-dark-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
                   >
-                    search
-                  </span>
+                    <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2.2" />
+                    <path d="M20 20l-4-4" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                  </svg>
                   <input
                     type="text"
                     value={bossSearch}
@@ -2698,12 +2682,7 @@ export const DailySurplus: React.FC = () => {
             {/* Per-Customer Detailed Offer Breakdown */}
             {bossCustomerSummaries.length === 0 ? (
               <article className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg text-center flex flex-col items-center gap-2">
-                <span
-                  className="material-symbols-outlined text-[32px] text-light-on-surface-variant dark:text-dark-on-surface-variant"
-                  aria-hidden="true"
-                >
-                  assignment
-                </span>
+                <CuteIcon name="doc" size={38} ambient />
                 <p className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
                   {state.surplusBids.length === 0
                     ? 'ยังไม่มีข้อเสนอลูกค้าสำหรับสรุปให้หัวหน้า'
@@ -3290,9 +3269,7 @@ export const DailySurplus: React.FC = () => {
               <article className="lg:col-span-6 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-brand-red p-gutter-lg flex flex-col gap-gutter-md">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-label text-label-md text-brand-red dark:text-dark-primary flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      sell
-                    </span>
+                    <CuteIcon name="sell" size={20} ambient />
                     <span>แผนขายออกวันนี้ที่คุ้มที่สุด</span>
                   </span>
                   <span className="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
@@ -3584,7 +3561,7 @@ export const DailySurplus: React.FC = () => {
                 aria-label="ปิดหน้าต่างสรุปส่งลูกค้า"
                 className="w-9 h-9 rounded-md flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors shrink-0"
               >
-                <span className="material-symbols-outlined text-[20px]">close</span>
+                <CuteIcon name="close" size={20} />
               </button>
             </div>
 
@@ -3952,20 +3929,16 @@ export const DailySurplus: React.FC = () => {
                 onClick={() => void handleCopyShareText()}
                 className="min-h-[44px] px-4 rounded-md bg-brand-red text-white hover:bg-light-primary font-label text-label-md flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  content_copy
-                </span>
+                <CuteIcon name="copy" size={18} />
                 <span>คัดลอกข้อความส่ง LINE</span>
               </button>
               <button
                 type="button"
                 disabled={activeShareRows.length === 0 || isExportingSharePng}
                 onClick={() => void handleDownloadSharePng()}
-                className="min-h-[44px] px-4 rounded-md bg-white dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red text-light-on-surface dark:text-dark-on-surface font-label text-label-md flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
+                className="min-h-[44px] px-4 rounded-2xl glass-card-sky font-label text-label-md font-bold flex items-center justify-center gap-2 disabled:opacity-45 whitespace-nowrap"
               >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  image
-                </span>
+                <CuteIcon name="image" size={18} />
                 <span>
                   {isExportingSharePng ? 'กำลังบันทึกรูป...' : 'บันทึกรูปตารางส่ง LINE (PNG)'}
                 </span>
@@ -3975,33 +3948,32 @@ export const DailySurplus: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile Sticky Bottom 4-Tab Navigation */}
+      {/* Mobile Sticky Bottom 4-Tab Navigation (Vivid Frosted Glass) */}
       <nav
         aria-label="เมนูขายของเหลือรายวัน"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant"
+        className="md:hidden fixed bottom-2 inset-x-2 z-30 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-2xl"
       >
-        <div role="tablist" className="max-w-md mx-auto grid grid-cols-4 py-1.5">
+        <div role="tablist" className="max-w-md mx-auto grid grid-cols-4 py-1.5 px-1 gap-1">
           {tabs.map((tab) => {
             const active = surplusTab === tab.id;
             return (
-              <button
+              <motion.button
                 key={tab.id}
                 role="tab"
                 aria-selected={active}
+                whileTap={{ scale: 0.9 }}
                 onClick={() => setSurplusTab(tab.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1 min-h-[48px] px-1 transition-colors duration-state-change ${
+                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[50px] px-1 rounded-2xl transition-all ${
                   active
-                    ? 'text-brand-red dark:text-dark-primary'
+                    ? 'bg-gradient-to-br from-amber-500/20 via-rose-500/20 to-fuchsia-500/20 text-rose-700 dark:text-rose-200 font-bold'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
                 }`}
               >
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                  {tab.icon}
-                </span>
+                <CuteIcon name={mapLegacyIcon(tab.icon)} size={21} ambient={active} />
                 <span className="font-label text-[11px] leading-tight whitespace-nowrap truncate max-w-full">
                   {tab.label}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
         </div>

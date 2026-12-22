@@ -1,4 +1,5 @@
 import React from 'react';
+import { CuteIcon } from './CuteIcons';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -31,11 +32,9 @@ export class ErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="min-h-screen bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background flex items-center justify-center p-6">
-          <div className="max-w-md w-full rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-2 border-brand-red p-6 flex flex-col gap-4">
-            <div className="flex items-center gap-2 text-brand-red dark:text-dark-primary">
-              <span className="material-symbols-outlined text-[28px]" aria-hidden="true">
-                error
-              </span>
+          <div className="max-w-md w-full rounded-3xl glass-card-rose p-6 flex flex-col gap-4 shadow-2xl">
+            <div className="flex items-center gap-2.5 text-rose-700 dark:text-rose-200">
+              <CuteIcon name="error" size={32} ambient />
               <h1 className="font-headline text-headline-md">เกิดข้อผิดพลาดในการเชื่อมต่อข้อมูล</h1>
             </div>
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant break-words">
@@ -44,7 +43,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="min-h-[44px] w-full rounded-md bg-brand-red text-light-on-primary-container font-label text-label-lg"
+              className="min-h-[46px] w-full rounded-2xl cta-animated-gradient text-white font-label text-label-lg font-bold shadow-md"
             >
               โหลดหน้าใหม่
             </button>
