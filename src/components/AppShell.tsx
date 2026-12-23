@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAppStore } from '../store/useAppStore';
 import type { ScreenId } from '../types';
+import { ActionFeedbackOverlay } from './ActionFeedbackOverlay';
 import { CuteIcon, type CuteIconName } from './CuteIcons';
 import { EASE_SETTLE, PageTransition, TapSparkleLayer } from './MotionUI';
 import { NongKaiCompanion } from './NongKaiCompanion';
@@ -516,27 +517,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         })}
       </nav>
 
-      {/* Floating Nong Kai Mascot Companion on every screen */}
-      <NongKaiCompanion screen={screen} />
+      {/* Floating Nong Kai Mascot Companion reacting to every screen & action */}
+      <NongKaiCompanion screen={screen} toastMessage={toastMessage} />
 
       {/* Unique Themed Full-Screen Transition Scene when navigating */}
       <ScreenTransitionScene transition={activeTransition} isDark={isDark} />
 
-      {/* Animated Toast */}
-      <AnimatePresence>
-        {toastMessage && screen !== 'home' && (
-          <motion.div
-            initial={{ opacity: 0, y: 24, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.94 }}
-            transition={{ duration: 0.25, ease: EASE_SETTLE }}
-            className="fixed bottom-[148px] lg:bottom-[104px] right-4 z-50 max-w-sm rounded-2xl bg-slate-900/95 dark:bg-white/95 backdrop-blur-xl text-white dark:text-slate-900 px-4 py-3 text-[13.5px] font-semibold shadow-2xl flex items-center gap-2 no-print"
-          >
-            <CuteIcon name="sparkles" size={20} ambient />
-            <span>{toastMessage}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Expressive Confetti / Stamp / Shake Action Feedback Overlay on EVERY page */}
+      <ActionFeedbackOverlay message={toastMessage} />
     </div>
   );
 };

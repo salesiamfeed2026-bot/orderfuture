@@ -37,6 +37,13 @@ import {
 } from '../utils/dailyControlEngine';
 import { motion } from 'motion/react';
 import { exportElementToPdf, exportElementToPng } from '../utils/pdfExport';
+import {
+  formatFullThaiDate,
+  formatShortThaiDayDate,
+  getDayOfWeekOf,
+  getLocalTodayIso,
+  getSundayIsoOf,
+} from '../utils/dateHelpers';
 import { getWeekdayColor } from '../utils/weekdayColors';
 import { CuteIcon, mapLegacyIcon, type CuteIconName } from './CuteIcons';
 import { AnimatedNumber, JewelWeekdayButton, SpotlightCard } from './MotionUI';
@@ -160,12 +167,11 @@ export const DailyControl: React.FC = () => {
   } = useAppStore();
   const { getPlan, savePlan, syncState } = useDailyControlPlans();
 
-  // Pick a default dayKey inside the active week (Tuesday or Monday fallback)
-  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(2);
-  const selectedDayKey = useMemo(
-    () => addDaysIso(state.weekStartDate, selectedDayIdx),
-    [state.weekStartDate, selectedDayIdx]
-  );
+  // Real local today by default — user can pick ANY date with the calendar picker or weekday buttons
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => getLocalTodayIso());
+  const selectedDayIdx = useMemo(() => getDayOfWeekOf(selectedDayKey), [selectedDayKey]);
+  const activeWeekStartIso = useMemo(() => getSundayIsoOf(selectedDayKey), [selectedDayKey]);
 
   const [activeTab, setActiveTab] = useState<DailyControlTabId>('trucks');
   const [showYieldEditor, setShowYieldEditor] = useState(false);
@@ -300,14 +306,14 @@ export const DailyControl: React.FC = () => {
     computed.planShiftB.totalMeatKg > 0 ||
     computed.planShiftA.totalMeatKg > 0;
 
-  const shiftBLabel = useMemo(() => {
-    const prevIdx = (selectedDayIdx + 6) % 7;
-    return `${DAYS_SHORT[prevIdx]} ${formatThaiDayDate(state.weekStartDate, prevIdx)}`;
-  }, [selectedDayIdx, state.weekStartDate]);
+  const shiftBLabel = useMemo(
+    () => formatShortThaiDayDate(getPreviousIsoDate(selectedDayKey)),
+    [selectedDayKey]
+  );
 
   const shiftALabel = useMemo(
-    () => `${DAYS_SHORT[selectedDayIdx]} ${formatSaleDayDate(state.weekStartDate, selectedDayIdx)}`,
-    [selectedDayIdx, state.weekStartDate]
+    () => formatShortThaiDayDate(selectedDayKey),
+    [selectedDayKey]
   );
 
   // Live direct Remaining Meat (โซนล่างของไฟล์แพลนนิ่ง — หักศูนย์กระจายสินค้าแล้ว)
@@ -1074,22 +1080,98 @@ export const DailyControl: React.FC = () => {
       </header>
 
       <main className="flex-1 w-full max-w-[1400px] mx-auto px-3 md:px-6 py-4 pb-24 lg:pb-8 flex flex-col gap-4">
+        {/* ACCURATE DATE PICKER BAR (Pick ANY date directly or jump to Today!) */}
+        <section className="glass-card rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl glass-card-sky flex items-center justify-center shrink-0">
+              <CuteIcon name="calendar" size={22} />
+            </span>
+            <div className="min-w-0">
+              <p className="font-label text-[11.5px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <span>วันที่กำลังลงข้อมูล</span>
+                {selectedDayKey === todayIso ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
+                    วันนี้จริง
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold text-[11px]">
+                    วันนี้: {formatShortThaiDayDate(todayIso)}
+                  </span>
+                )}
+              </p>
+              <p className="font-display text-[16px] sm:text-[18px] font-bold text-slate-900 dark:text-white leading-tight truncate">
+                {formatFullThaiDate(selectedDayKey)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={() => setSelectedDayKey((prev) => addDaysIso(prev, -1))}
+              className="glass-control h-9 px-2.5 rounded-xl font-label text-[12.5px] font-semibold whitespace-nowrap"
+            >
+              ← วันก่อน
+            </motion.button>
+
+            <label className="relative flex items-center gap-1.5 h-9 px-3 rounded-xl glass-control font-mono text-[12.5px] font-semibold cursor-pointer hover:border-brand-red">
+              <input
+                type="date"
+                value={selectedDayKey}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setSelectedDayKey(e.target.value);
+                    showToast(`เลือกวัน ${formatFullThaiDate(e.target.value)} แล้ว`);
+                  }
+                }}
+                aria-label="เลือกวันที่จะลงข้อมูล"
+                className="bg-transparent text-slate-900 dark:text-white outline-none cursor-pointer font-mono text-[12.5px]"
+              />
+            </label>
+
+            {selectedDayKey !== todayIso && (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.92 }}
+                onClick={() => {
+                  setSelectedDayKey(todayIso);
+                  showToast(`กลับมาวันนี้ (${formatFullThaiDate(todayIso)}) แล้ว`);
+                }}
+                className="h-9 px-3 rounded-xl cta-animated-gradient text-white font-label text-[12.5px] font-bold whitespace-nowrap shadow-sm"
+              >
+                วันนี้
+              </motion.button>
+            )}
+
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={() => setSelectedDayKey((prev) => addDaysIso(prev, 1))}
+              className="glass-control h-9 px-2.5 rounded-xl font-label text-[12.5px] font-semibold whitespace-nowrap"
+            >
+              วันถัดไป →
+            </motion.button>
+          </div>
+        </section>
+
         {/* GLOSSY BOUNCY 7-WEEKDAY SELECTOR */}
         <section className="grid grid-cols-7 gap-2">
           {SALE_DAY_ORDER.map((dayIdx) => {
-            const dateLabel = formatSaleDayDate(state.weekStartDate, dayIdx);
-            const dayIso = addDaysIso(state.weekStartDate, dayIdx);
+            const dayIso = addDaysIso(activeWeekStartIso, dayIdx);
+            const dateLabel = formatShortThaiDayDate(dayIso);
             const dPlan = getPlan(dayIso);
             const count = dPlan.actualTrucks.length;
+            const isToday = dayIso === todayIso;
             return (
               <JewelWeekdayButton
                 key={dayIdx}
                 dayIndex={dayIdx}
                 label={DAYS_SHORT[dayIdx]}
                 dateText={dateLabel}
-                subText={count > 0 ? `${count} คัน` : undefined}
-                isSelected={selectedDayIdx === dayIdx}
-                onClick={() => setSelectedDayIdx(dayIdx)}
+                subText={count > 0 ? `${count} คัน` : isToday ? 'วันนี้' : undefined}
+                isSelected={selectedDayKey === dayIso}
+                onClick={() => setSelectedDayKey(dayIso)}
               />
             );
           })}

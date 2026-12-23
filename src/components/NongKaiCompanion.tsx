@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ScreenId } from '../types';
+import { classifyFeedbackTone } from './ActionFeedbackOverlay';
 import { PilotChickMascot, type LoginMascotMood } from './LoginRocketScene';
 
 interface NongKaiCompanionProps {
   screen: ScreenId;
+  toastMessage?: string | null;
 }
 
 const SCREEN_GREETINGS: Record<ScreenId, string[]> = {
@@ -18,19 +20,21 @@ const SCREEN_GREETINGS: Record<ScreenId, string[]> = {
   settings: ['ปรับตั้งค่าได้ตามใจ!', 'ช่างไก่พร้อมซ่อม!'],
 };
 
-export const NongKaiCompanion: React.FC<NongKaiCompanionProps> = ({ screen }) => {
+export const NongKaiCompanion: React.FC<NongKaiCompanionProps> = ({ screen, toastMessage }) => {
   const [tapCount, setTapCount] = useState(0);
   const [mood, setMood] = useState<LoginMascotMood>('idle');
   const [bubbleOpen, setBubbleOpen] = useState(true);
   const [minimized, setMinimized] = useState(false);
   const [phraseIdx, setPhraseIdx] = useState(0);
+  const [overridePhrase, setOverridePhrase] = useState<string | null>(null);
 
   const phrases = SCREEN_GREETINGS[screen] || SCREEN_GREETINGS.home;
-  const activePhrase = phrases[phraseIdx % phrases.length];
+  const activePhrase = overridePhrase || phrases[phraseIdx % phrases.length];
 
   // Greet briefly whenever switching screens
   useEffect(() => {
     setPhraseIdx(0);
+    setOverridePhrase(null);
     setMood('ready');
     setBubbleOpen(true);
     const calmTimer = window.setTimeout(() => setMood('idle'), 900);
@@ -41,8 +45,38 @@ export const NongKaiCompanion: React.FC<NongKaiCompanionProps> = ({ screen }) =>
     };
   }, [screen]);
 
+  // React expressively whenever any action toast fires (confirm, record, insufficient stock!)
+  useEffect(() => {
+    if (!toastMessage) return;
+    const tone = classifyFeedbackTone(toastMessage);
+    if (tone === 'warning') {
+      setMood('error');
+      setOverridePhrase('อุ๊ย! เช็กยอดอีกทีน้า');
+    } else if (tone === 'confirm') {
+      setMood('launching');
+      setOverridePhrase('เย้! สำเร็จแล้ว!');
+    } else if (tone === 'copy') {
+      setMood('ready');
+      setOverridePhrase('ส่งให้เรียบร้อย!');
+    } else {
+      setMood('ready');
+      setOverridePhrase('ลงยอดให้แล้วจ้า!');
+    }
+    setBubbleOpen(true);
+    const calmTimer = window.setTimeout(() => {
+      setMood('idle');
+      setOverridePhrase(null);
+    }, tone === 'warning' ? 2400 : 1800);
+    const hideTimer = window.setTimeout(() => setBubbleOpen(false), 3000);
+    return () => {
+      window.clearTimeout(calmTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, [toastMessage]);
+
   const handleTap = () => {
     setTapCount((c) => c + 1);
+    setOverridePhrase(null);
     setPhraseIdx((i) => (i + 1) % phrases.length);
     setMood('ready');
     setBubbleOpen(true);
@@ -78,14 +112,18 @@ export const NongKaiCompanion: React.FC<NongKaiCompanionProps> = ({ screen }) =>
       <AnimatePresence mode="wait">
         {bubbleOpen && (
           <motion.div
-            key={`${screen}-${phraseIdx}`}
+            key={`${screen}-${phraseIdx}-${overridePhrase || ''}`}
             initial={{ opacity: 0, y: 8, scale: 0.85 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.88 }}
             transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-            className="pointer-events-auto mb-0.5 mr-1 flex items-center gap-1.5 px-3 py-1 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-rose-200/80 dark:border-white/20 shadow-[0_8px_22px_-8px_rgba(15,23,42,0.28)]"
+            className={`pointer-events-auto mb-0.5 mr-1 flex items-center gap-1.5 px-3 py-1 rounded-2xl border shadow-[0_8px_22px_-8px_rgba(15,23,42,0.28)] ${
+              mood === 'error'
+                ? 'bg-rose-600 text-white border-rose-300'
+                : 'bg-white/95 dark:bg-slate-900/95 border-rose-200/80 dark:border-white/20 text-slate-800 dark:text-amber-200'
+            }`}
           >
-            <span className="font-label text-[11.5px] font-bold text-slate-800 dark:text-amber-200 whitespace-nowrap">
+            <span className="font-label text-[11.5px] font-bold whitespace-nowrap">
               {activePhrase}
             </span>
             <button

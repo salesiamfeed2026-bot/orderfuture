@@ -8,8 +8,15 @@ import {
   formatSaleDayDate,
   formatSaleDayNumMonth,
   formatThaiDayDate,
+  shiftWeekStartDate,
   useAppStore,
 } from '../store/useAppStore';
+import {
+  formatFullThaiDate,
+  getDayOfWeekOf,
+  getLocalTodayIso,
+  getSundayIsoOf,
+} from '../utils/dateHelpers';
 import { computeTruckComparison } from '../utils/dailyControlEngine';
 import { CuteIcon, type CuteIconName } from './CuteIcons';
 import {
@@ -56,7 +63,8 @@ export const HomeView: React.FC = () => {
     authError,
     isSigningInGoogle,
     clearAuthError,
-    toastMessage,
+    setWeekStartDate,
+    showToast,
     signInWithGoogle,
     getSaleDayInfo,
     totalWeeklyProductionKg,
@@ -67,6 +75,8 @@ export const HomeView: React.FC = () => {
     prioritizedPendingOrders,
   } = useAppStore();
   const { getPlan } = useDailyControlPlans();
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
+  const thisWeekSundayIso = useMemo(() => getSundayIsoOf(todayIso), [todayIso]);
 
   const todayIdx = new Date().getDay();
   const [selectedSummaryDay, setSelectedSummaryDay] = useState<number>(
@@ -289,10 +299,49 @@ export const HomeView: React.FC = () => {
               <h1 className="font-display text-[25px] md:text-[31px] font-bold bg-gradient-to-r from-slate-900 via-rose-700 to-sky-700 dark:from-white dark:via-rose-200 dark:to-emerald-200 bg-clip-text text-transparent leading-tight text-balance">
                 {isTodaySaturday ? 'วันเสาร์ · เตรียมแพลนสัปดาห์ใหม่' : 'ภาพรวมงานขายไก่สด'}
               </h1>
-              <p className="font-body text-[14px] text-slate-600 dark:text-slate-300 mt-0.5">
-                วันนี้ {todayLabel} · รอบสัปดาห์ อา. {formatThaiDayDate(state.weekStartDate, 0)} – ส.{' '}
-                {formatSaleDayDate(state.weekStartDate, 6)}
-              </p>
+              <div className="flex flex-wrap items-center gap-2 mt-1">
+                <p className="font-body text-[13.5px] text-slate-600 dark:text-slate-300">
+                  วันนี้ {todayLabel} · รอบสัปดาห์ อา. {formatThaiDayDate(state.weekStartDate, 0)} – ส.{' '}
+                  {formatSaleDayDate(state.weekStartDate, 6)}
+                </p>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-label text-[11px] font-bold whitespace-nowrap ${
+                    state.weekStartDate === thisWeekSundayIso
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                  }`}
+                >
+                  {state.weekStartDate === thisWeekSundayIso
+                    ? 'สัปดาห์นี้'
+                    : state.weekStartDate === shiftWeekStartDate(thisWeekSundayIso, 1)
+                      ? 'สัปดาห์หน้า (ล่วงหน้า)'
+                      : 'รอบอื่น'}
+                </span>
+                {state.weekStartDate !== thisWeekSundayIso ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeekStartDate(thisWeekSundayIso);
+                      setSelectedSummaryDay(getDayOfWeekOf(todayIso));
+                      showToast(`สลับมาดูสัปดาห์นี้ (${formatFullThaiDate(todayIso)}) แล้ว`);
+                    }}
+                    className="h-6 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-label text-[11px] font-bold whitespace-nowrap"
+                  >
+                    ดูสัปดาห์นี้
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeekStartDate(shiftWeekStartDate(thisWeekSundayIso, 1));
+                      showToast('สลับไปดูรอบสัปดาห์หน้า (ล่วงหน้า) แล้ว');
+                    }}
+                    className="h-6 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-label text-[11px] font-bold whitespace-nowrap"
+                  >
+                    ดูสัปดาห์หน้า →
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -392,17 +441,6 @@ export const HomeView: React.FC = () => {
           </motion.section>
         )}
 
-        {toastMessage && !authError && (
-          <motion.div
-            initial={{ opacity: 0, y: -8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8 }}
-            className="glass-card-emerald rounded-2xl px-4 py-2.5 font-label text-[13.5px] text-emerald-800 dark:text-emerald-200 font-semibold flex items-center gap-2"
-          >
-            <CuteIcon name="sparkles" size={22} ambient />
-            <span>{toastMessage}</span>
-          </motion.div>
-        )}
       </AnimatePresence>
 
       {/* 4 Vivid Jewel Glass KPI Cards with Cute Animated Icons & Rolling Counters */}

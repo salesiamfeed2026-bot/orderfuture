@@ -21,6 +21,11 @@ import {
   buildProductionSummaryLineText,
   buildProductionSummaryReportData,
 } from '../utils/productionSummaryBuilder';
+import {
+  formatFullThaiDate,
+  getLocalTodayIso,
+  getSundayIsoOf,
+} from '../utils/dateHelpers';
 import { getWeekdayColor } from '../utils/weekdayColors';
 
 export const PreorderDesktop: React.FC = () => {
@@ -219,18 +224,50 @@ export const PreorderDesktop: React.FC = () => {
                 ตาราง 7 วัน (อา.–ส.) เรียงตามเวลา กะ A (06:00–15:40) → กะ B (20:00–04:00) · สต็อกเหลือทบต่อเนื่องข้ามกะอัตโนมัติ
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, -1))}
-                className="min-h-[38px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red"
+                className="min-h-[38px] px-3 rounded-xl bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red"
               >
                 ← สัปดาห์ก่อน
               </button>
+              <label
+                className="min-h-[38px] px-2.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center gap-1.5 cursor-pointer"
+                title="เลือกวันที่จะดูตาราง"
+              >
+                <span className="font-label text-[12px] font-semibold text-slate-600 dark:text-slate-300 hidden sm:inline">
+                  เลือกวัน:
+                </span>
+                <input
+                  type="date"
+                  value={state.weekStartDate}
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    setWeekStartDate(getSundayIsoOf(e.target.value));
+                    showToast(`เปิดสัปดาห์ของวัน ${formatFullThaiDate(e.target.value)} แล้ว`);
+                  }}
+                  aria-label="เลือกวันที่จะดูตาราง"
+                  className="bg-transparent font-mono text-[12.5px] font-semibold outline-none cursor-pointer"
+                />
+              </label>
+              {state.weekStartDate !== getSundayIsoOf(getLocalTodayIso()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const wk = getSundayIsoOf(getLocalTodayIso());
+                    setWeekStartDate(wk);
+                    showToast(`กลับมาสัปดาห์นี้แล้ว`);
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-label text-label-sm font-bold"
+                >
+                  สัปดาห์นี้
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, 1))}
-                className="min-h-[38px] px-3 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm"
+                className="min-h-[38px] px-3 rounded-xl bg-brand-red text-light-on-primary-container font-label text-label-sm"
               >
                 สัปดาห์หน้า →
               </button>

@@ -39,6 +39,13 @@ import {
   prepareDocumentForAi,
   saveLocalApprovalAttachment,
 } from '../utils/aiDocumentClient';
+import {
+  formatFullThaiDate,
+  formatShortThaiDayDate,
+  getDayOfWeekOf,
+  getLocalTodayIso,
+  getSundayIsoOf,
+} from '../utils/dateHelpers';
 import { PriceApprovalMemoModal } from './PriceApprovalMemoModal';
 import { ReservationEditModal } from './ReservationEditModal';
 import { SignedNumberInput } from './SignedNumberInput';
@@ -134,7 +141,9 @@ export const PreorderHub: React.FC = () => {
   const aiProdInputRef = useRef<HTMLInputElement | null>(null);
 
   // Shared calendar day selector for Tab 1 (ผลิต), Tab 2 (หักยอด), Tab 3 (จอง), and Tab 4 (ตรวจ)
-  const [selectedSaleDay, setSelectedSaleDay] = useState(1); // 0=อา., 1=จ., ... 6=ส.
+  const todayIso = useMemo(() => getLocalTodayIso(), []);
+  const thisWeekSundayIso = useMemo(() => getSundayIsoOf(todayIso), [todayIso]);
+  const [selectedSaleDay, setSelectedSaleDay] = useState<number>(() => getDayOfWeekOf(getLocalTodayIso())); // 0=อา., 1=จ., ... 6=ส.
 
   // Tab 2 state
   const [deductShift, setDeductShift] = useState<ShiftCode>('A');
@@ -1260,7 +1269,23 @@ export const PreorderHub: React.FC = () => {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-label-sm">
                 <span className="font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  รอบขายล่วงหน้า (อา.–ส.)
+                  รอบขาย (อา.–ส.)
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-label text-[11px] font-bold ${
+                    state.weekStartDate === thisWeekSundayIso
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                  }`}
+                >
+                  {state.weekStartDate === thisWeekSundayIso
+                    ? 'สัปดาห์นี้'
+                    : state.weekStartDate === shiftWeekStartDate(thisWeekSundayIso, 1)
+                      ? 'สัปดาห์หน้า (ล่วงหน้า)'
+                      : 'รอบอื่น'}
+                </span>
+                <span className="font-label text-[11.5px] text-slate-500 dark:text-slate-400">
+                  วันนี้: {formatShortThaiDayDate(todayIso)}
                 </span>
                 <span aria-hidden="true" className="text-light-outline-variant dark:text-dark-outline-variant">
                   ·
@@ -1282,18 +1307,61 @@ export const PreorderHub: React.FC = () => {
                 </span>
               </p>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, -1))}
-                className="min-h-[36px] px-2.5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red whitespace-nowrap"
+                className="min-h-[36px] px-2.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:border-brand-red whitespace-nowrap"
               >
                 ← สัปดาห์ก่อน
               </button>
+              <label
+                className="min-h-[36px] px-2.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red flex items-center gap-1.5 cursor-pointer"
+                title="เลือกวันที่จะลงยอด"
+              >
+                <span className="font-label text-[11.5px] font-semibold text-slate-600 dark:text-slate-300 hidden sm:inline">
+                  เลือกวัน:
+                </span>
+                <input
+                  type="date"
+                  value={(() => {
+                    const dt = new Date(`${state.weekStartDate}T00:00:00`);
+                    dt.setDate(dt.getDate() + selectedSaleDay);
+                    const y = dt.getFullYear();
+                    const m = String(dt.getMonth() + 1).padStart(2, '0');
+                    const d = String(dt.getDate()).padStart(2, '0');
+                    return `${y}-${m}-${d}`;
+                  })()}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const wk = getSundayIsoOf(val);
+                    const dow = getDayOfWeekOf(val);
+                    setWeekStartDate(wk);
+                    setSelectedSaleDay(dow);
+                    showToast(`ข้ามไปลงยอดวัน ${formatFullThaiDate(val)} แล้ว`);
+                  }}
+                  aria-label="เลือกวันที่จะลงยอด"
+                  className="bg-transparent font-mono text-[12px] font-semibold outline-none cursor-pointer"
+                />
+              </label>
+              {state.weekStartDate !== thisWeekSundayIso && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWeekStartDate(thisWeekSundayIso);
+                    setSelectedSaleDay(getDayOfWeekOf(todayIso));
+                    showToast(`กลับมาสัปดาห์นี้ (${formatFullThaiDate(todayIso)}) แล้ว`);
+                  }}
+                  className="min-h-[36px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-label text-label-sm font-bold whitespace-nowrap"
+                >
+                  สัปดาห์นี้
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setWeekStartDate(shiftWeekStartDate(state.weekStartDate, 1))}
-                className="min-h-[36px] px-2.5 rounded-md bg-brand-red text-light-on-primary-container font-label text-label-sm whitespace-nowrap"
+                className="min-h-[36px] px-2.5 rounded-xl bg-brand-red text-light-on-primary-container font-label text-label-sm whitespace-nowrap"
               >
                 สัปดาห์หน้า →
               </button>
