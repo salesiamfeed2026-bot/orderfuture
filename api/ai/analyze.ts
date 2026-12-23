@@ -41,11 +41,17 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     const status =
       rawMsg.includes('GEMINI_API_KEY')
         ? 500
-        : rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429')
+        : rawMsg.includes('RESOURCE_EXHAUSTED') || rawMsg.includes('429') || /rate limit/i.test(rawMsg)
           ? 429
           : rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('API_KEY_INVALID')
             ? 403
             : 500;
-    res.status(status).json({ error: rawMsg });
+    const clientMsg =
+      status === 429
+        ? 'โควตาอ่านรูป AI เต็มชั่วคราว กรุณารอสักครู่แล้วลองใหม่ หรือตรวจสอบคีย์ที่ Settings > Secrets'
+        : status === 403
+          ? 'คีย์ Gemini API ใช้งานไม่ได้ กรุณาตรวจสอบที่ Settings > Secrets'
+          : rawMsg;
+    res.status(status).json({ error: clientMsg });
   }
 }

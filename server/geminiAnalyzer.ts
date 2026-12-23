@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 export interface ProductionExtractionEntry {
   dayIndex: number;
@@ -185,32 +185,57 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-function buildContentParts(payload: AnalyzeDocumentPayload, promptText: string) {
-  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+const PRIMARY_MODEL = 'gemini-helium';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
-  if (payload.base64Data && payload.mimeType) {
-    const rawMime = String(payload.mimeType).trim().toLowerCase();
-    const cleanMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-    if (ALLOWED_INLINE_MIMES.has(rawMime) && payload.base64Data.length <= 14_000_000) {
-      parts.push({
-        inlineData: {
-          mimeType: cleanMime,
-          data: payload.base64Data,
+function isRetryableQuotaOrBusyError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /429|RESOURCE_EXHAUSTED|Rate limit|quota|503|UNAVAILABLE|overloaded/i.test(msg);
+}
+
+async function runStructuredInteraction(
+  ai: GoogleGenAI,
+  params: {
+    input: ReturnType<typeof buildInteractionInput>;
+    systemInstruction: string;
+    schema: Record<string, unknown>;
+  }
+): Promise<string | undefined> {
+  const attempts: Array<{ model: string; thinking_level: 'low' | 'minimal' }> = [
+    { model: PRIMARY_MODEL, thinking_level: 'low' },
+    { model: FALLBACK_MODEL, thinking_level: 'minimal' },
+  ];
+
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: attempt.model,
+        input: params.input,
+        system_instruction: params.systemInstruction,
+        generation_config: { thinking_level: attempt.thinking_level },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: params.schema,
         },
       });
+      return interaction.output_text;
+    } catch (err) {
+      lastError = err;
+      if (!isRetryableQuotaOrBusyError(err)) {
+        throw err;
+      }
+      console.warn(
+        `Gemini model ${attempt.model} unavailable/rate-limited, falling back...`,
+        err instanceof Error ? err.message : err
+      );
     }
   }
-
-  let combinedText = promptText;
-  if (payload.fileName) {
-    combinedText += `\n\nชื่อไฟล์ที่แนบ: ${String(payload.fileName).slice(0, 120)}`;
-  }
-  if (payload.textContent && payload.textContent.trim()) {
-    combinedText += `\n\nเนื้อหาจากไฟล์:\n${String(payload.textContent).slice(0, 40000)}`;
-  }
-
-  parts.push({ text: combinedText });
-  return { parts };
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('โควตาการอ่านรูปเต็มชั่วคราว กรุณารอสักครู่แล้วลองใหม่อีกครั้ง');
 }
 
 function safeParseGeminiJson<T>(rawText: string | undefined): T {
@@ -292,44 +317,39 @@ export async function analyzeDocumentWithGemini(
       '- จับคู่ชื่อสินค้าใกล้เคียง (เช่น อกไก่/อกล้วน -> อก, โครงไก่ -> โครง, น่องสะโพก -> น่องติดสะโพก)',
     ].join('\n');
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: buildContentParts(payload, promptText),
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction:
-          'คุณเป็นผู้ช่วยอ่านเอกสารตารางผลิตโรงงานไก่สดภาษาไทย สกัดข้อมูลเป็น JSON ที่ถูกต้องแม่นยำ ห้ามเดาตัวเลขที่ไม่มีในเอกสาร',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summary: {
-              type: Type.STRING,
-              description: 'สรุปสั้น ๆ เป็นภาษาไทยว่าอ่านข้อมูลได้กี่วัน กี่กะ และมีหมายเหตุสำคัญอะไรบ้าง',
-            },
-            entries: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  dayIndex: { type: Type.INTEGER, description: '0=อา..6=ส ของกะผลิตนั้น' },
-                  shift: { type: Type.STRING, description: 'B หรือ A' },
-                  saleDayIndex: { type: Type.INTEGER, description: '0=อา..6=ส ของวันขายที่ได้ของจากกะนี้' },
-                  product: { type: Type.STRING, description: 'ชื่อสินค้าที่ตรงกับระบบ' },
-                  kg: { type: Type.NUMBER, description: 'น้ำหนักเป็นกิโลกรัม (กก.)' },
-                  isClosed: { type: Type.BOOLEAN, description: 'true ถ้ากะนี้หยุด/ปิด' },
-                  note: { type: Type.STRING, description: 'หมายเหตุสั้น ๆ เช่น ระบุจากเดิมหรือหน่วยต้นฉบับ' },
-                },
-                required: ['dayIndex', 'shift', 'saleDayIndex', 'product', 'kg', 'isClosed', 'note'],
+    const outputText = await runStructuredInteraction(ai, {
+      input: buildInteractionInput(payload, promptText),
+      systemInstruction:
+        'คุณเป็นผู้ช่วยอ่านเอกสารตารางผลิตโรงงานไก่สดภาษาไทย สกัดข้อมูลเป็น JSON ที่ถูกต้องแม่นยำ ห้ามเดาตัวเลขที่ไม่มีในเอกสาร',
+      schema: {
+        type: 'object',
+        properties: {
+          summary: {
+            type: 'string',
+            description: 'สรุปสั้น ๆ เป็นภาษาไทยว่าอ่านข้อมูลได้กี่วัน กี่กะ และมีหมายเหตุสำคัญอะไรบ้าง',
+          },
+          entries: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                dayIndex: { type: 'integer', description: '0=อา..6=ส ของกะผลิตนั้น' },
+                shift: { type: 'string', description: 'B หรือ A' },
+                saleDayIndex: { type: 'integer', description: '0=อา..6=ส ของวันขายที่ได้ของจากกะนี้' },
+                product: { type: 'string', description: 'ชื่อสินค้าที่ตรงกับระบบ' },
+                kg: { type: 'number', description: 'น้ำหนักเป็นกิโลกรัม (กก.)' },
+                isClosed: { type: 'boolean', description: 'true ถ้ากะนี้หยุด/ปิด' },
+                note: { type: 'string', description: 'หมายเหตุสั้น ๆ เช่น ระบุจากเดิมหรือหน่วยต้นฉบับ' },
               },
+              required: ['dayIndex', 'shift', 'saleDayIndex', 'product', 'kg', 'isClosed', 'note'],
             },
           },
-          required: ['summary', 'entries'],
         },
+        required: ['summary', 'entries'],
       },
     });
 
-    const parsed = safeParseGeminiJson<Partial<ProductionExtractionResult>>(response.text);
+    const parsed = safeParseGeminiJson<Partial<ProductionExtractionResult>>(outputText);
     const entries = Array.isArray(parsed.entries)
       ? parsed.entries
           .map((e) => {
@@ -380,58 +400,53 @@ export async function analyzeDocumentWithGemini(
       '- ห้ามเดาตัวเลขที่ไม่มีในรูปภาพหรือข้อความเด็ดขาด',
     ].join('\n');
 
-    const surplusResponse = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: buildContentParts(payload, surplusPrompt),
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction:
-          'คุณเป็นผู้ช่วยฝ่ายขายโรงงานไก่สด อ่านรูปภาพใบเช็กสต็อก กระดานไวท์บอร์ด ภาพตาราง Excel หรือแชท LINE สรุปของเหลือรายวันภาษาไทย แล้วสกัดเป็นรายการ JSON ที่ครบถ้วนและแม่นยำ',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            summary: {
-              type: Type.STRING,
-              description: 'สรุปสั้น ๆ เป็นภาษาไทยว่าอ่านพบของเหลือกี่รายการ รวมกี่กิโลกรัม และมีข้อสังเกตอะไรบ้าง',
-            },
+    const surplusOutput = await runStructuredInteraction(ai, {
+      input: buildInteractionInput(payload, surplusPrompt),
+      systemInstruction:
+        'คุณเป็นผู้ช่วยฝ่ายขายโรงงานไก่สด อ่านรูปภาพใบเช็กสต็อก กระดานไวท์บอร์ด ภาพตาราง Excel หรือแชท LINE สรุปของเหลือรายวันภาษาไทย แล้วสกัดเป็นรายการ JSON ที่ครบถ้วนและแม่นยำ',
+      schema: {
+        type: 'object',
+        properties: {
+          summary: {
+            type: 'string',
+            description: 'สรุปสั้น ๆ เป็นภาษาไทยว่าอ่านพบของเหลือกี่รายการ รวมกี่กิโลกรัม และมีข้อสังเกตอะไรบ้าง',
+          },
+          items: {
+            type: 'array',
             items: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  product: { type: Type.STRING, description: 'ชื่อชิ้นส่วนสินค้า' },
-                  remainingKg: { type: Type.NUMBER, description: 'น้ำหนักที่เหลือเป็นกิโลกรัม' },
-                  ageDays: { type: Type.INTEGER, description: 'อายุของเหลือ (จำนวนวัน เช่น 0, 1, 2)' },
-                  condition: {
-                    type: Type.STRING,
-                    description: 'สภาพสินค้า: ปกติ, ดี, พอใช้, หรือ ควรรีบขาย',
-                  },
-                  announcedPrice: {
-                    type: Type.NUMBER,
-                    description: 'ราคาปกติ/อ้างอิงต่อ กก. ถ้าระบุในภาพ (ไม่มีใส่ 0)',
-                  },
-                  lotCode: { type: Type.STRING, description: 'รหัสล็อตหรือวันที่ผลิต (ถ้ามี)' },
-                  note: { type: Type.STRING, description: 'หมายเหตุสั้น ๆ เช่น จำนวนลัง หรือรายละเอียดเกรด' },
+              type: 'object',
+              properties: {
+                product: { type: 'string', description: 'ชื่อชิ้นส่วนสินค้า' },
+                remainingKg: { type: 'number', description: 'น้ำหนักที่เหลือเป็นกิโลกรัม' },
+                ageDays: { type: 'integer', description: 'อายุของเหลือ (จำนวนวัน เช่น 0, 1, 2)' },
+                condition: {
+                  type: 'string',
+                  description: 'สภาพสินค้า: ปกติ, ดี, พอใช้, หรือ ควรรีบขาย',
                 },
-                required: [
-                  'product',
-                  'remainingKg',
-                  'ageDays',
-                  'condition',
-                  'announcedPrice',
-                  'lotCode',
-                  'note',
-                ],
+                announcedPrice: {
+                  type: 'number',
+                  description: 'ราคาปกติ/อ้างอิงต่อ กก. ถ้าระบุในภาพ (ไม่มีใส่ 0)',
+                },
+                lotCode: { type: 'string', description: 'รหัสล็อตหรือวันที่ผลิต (ถ้ามี)' },
+                note: { type: 'string', description: 'หมายเหตุสั้น ๆ เช่น จำนวนลัง หรือรายละเอียดเกรด' },
               },
+              required: [
+                'product',
+                'remainingKg',
+                'ageDays',
+                'condition',
+                'announcedPrice',
+                'lotCode',
+                'note',
+              ],
             },
           },
-          required: ['summary', 'items'],
         },
+        required: ['summary', 'items'],
       },
     });
 
-    const sParsed = safeParseGeminiJson<Partial<SurplusExtractionResult>>(surplusResponse.text);
+    const sParsed = safeParseGeminiJson<Partial<SurplusExtractionResult>>(surplusOutput);
     const normalizeCondition = (rawCond: unknown): SurplusExtractionItem['condition'] => {
       const txt = String(rawCond || '').trim();
       if (txt.includes('รีบ') || txt.includes('ตกเกรด') || txt.includes('เร่ง') || txt.includes('ช้ำ')) {
@@ -504,61 +519,54 @@ export async function analyzeDocumentWithGemini(
       '- ห้ามเดาตัวเลขที่ไม่มีในข้อความ/รูปภาพ และต้องสกัดทุกคันที่พบให้ครบ',
     ].join('\n');
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+    const trucksOutput = await runStructuredInteraction(ai, {
       input: buildInteractionInput(payload, truckPrompt),
-      system_instruction:
+      systemInstruction:
         'คุณเป็นผู้ช่วยฝ่ายขายโรงงานไก่สด SIAM FEED & FOOD อ่านข้อความและภาพแชท LINE กลุ่มแจ้งยอดรถไก่เชือดภาษาไทย สกัดเป็น JSON อย่างแม่นยำครบทุกคัน',
-      generation_config: { thinking_level: 'low' },
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            summary: { type: 'string', description: 'สรุปสั้น ๆ ว่าอ่านได้กี่คัน รวมกี่ตัว กี่กก.' },
-            trucks: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  chickenType: { type: 'string' },
-                  dateLabel: { type: 'string' },
-                  shift: { type: 'string' },
-                  truckNo: { type: 'string' },
-                  truckType: { type: 'string' },
-                  farm: { type: 'string' },
-                  birds: { type: 'integer' },
-                  boxes: { type: 'integer' },
-                  avgWeightKg: { type: 'number' },
-                  totalWeightKg: { type: 'number' },
-                  catchingTeam: { type: 'string' },
-                  note: { type: 'string' },
-                },
-                required: [
-                  'chickenType',
-                  'dateLabel',
-                  'shift',
-                  'truckNo',
-                  'truckType',
-                  'farm',
-                  'birds',
-                  'boxes',
-                  'avgWeightKg',
-                  'totalWeightKg',
-                  'catchingTeam',
-                  'note',
-                ],
+      schema: {
+        type: 'object',
+        properties: {
+          summary: { type: 'string', description: 'สรุปสั้น ๆ ว่าอ่านได้กี่คัน รวมกี่ตัว กี่กก.' },
+          trucks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                chickenType: { type: 'string' },
+                dateLabel: { type: 'string' },
+                shift: { type: 'string' },
+                truckNo: { type: 'string' },
+                truckType: { type: 'string' },
+                farm: { type: 'string' },
+                birds: { type: 'integer' },
+                boxes: { type: 'integer' },
+                avgWeightKg: { type: 'number' },
+                totalWeightKg: { type: 'number' },
+                catchingTeam: { type: 'string' },
+                note: { type: 'string' },
               },
+              required: [
+                'chickenType',
+                'dateLabel',
+                'shift',
+                'truckNo',
+                'truckType',
+                'farm',
+                'birds',
+                'boxes',
+                'avgWeightKg',
+                'totalWeightKg',
+                'catchingTeam',
+                'note',
+              ],
             },
           },
-          required: ['summary', 'trucks'],
         },
+        required: ['summary', 'trucks'],
       },
     });
 
-    const parsed = safeParseGeminiJson<Partial<TruckExtractionResult>>(interaction.output_text);
+    const parsed = safeParseGeminiJson<Partial<TruckExtractionResult>>(trucksOutput);
     const normalizeType = (raw: unknown): ExtractedTruckItem['chickenType'] => {
       const s = String(raw || '').trim();
       if (s.includes('อินลุน')) return 'ไก่ย่างอินลุน';
@@ -628,65 +636,58 @@ export async function analyzeDocumentWithGemini(
       '- ห้ามเดาตัวเลขที่ไม่มีในเอกสาร',
     ].join('\n');
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+    const planningOutput = await runStructuredInteraction(ai, {
       input: buildInteractionInput(payload, planPrompt),
-      system_instruction:
+      systemInstruction:
         'คุณเป็นผู้ช่วยฝ่าย Planning โรงงานไก่สด SIAM FEED & FOOD อ่านไฟล์ตาราง Excel แผนเชือดไก่เป็นและยอดสั่งศูนย์ (Usage Meat) สกัดเป็น JSON ที่แม่นยำ',
-      generation_config: { thinking_level: 'low' },
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            summary: { type: 'string' },
-            days: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  dateLabel: { type: 'string' },
-                  dayIndex: { type: 'integer' },
-                  shift: { type: 'string' },
-                  broilerBirds: { type: 'number' },
-                  broilerAvgKg: { type: 'number' },
-                  gradeCKg: { type: 'number' },
-                  caponBirds: { type: 'number' },
-                  caponAvgKg: { type: 'number' },
-                  caponWholeSaleBirds: { type: 'number' },
-                  roastBirds: { type: 'number' },
-                  roastAvgKg: { type: 'number' },
-                  roastWholeSaleBirds: { type: 'number' },
-                  inloonBirds: { type: 'number' },
-                  inloonAvgKg: { type: 'number' },
-                  inloonWholeSaleBirds: { type: 'number' },
-                  usageBB: { type: 'number' },
-                  usageBIL: { type: 'number' },
-                  usageFL: { type: 'number' },
-                  usageWing: { type: 'number' },
-                  usageFrame: { type: 'number' },
-                  usageOffal: { type: 'number' },
-                  usageFeet: { type: 'number' },
-                  remBB: { type: 'number' },
-                  remBIL: { type: 'number' },
-                  remFL: { type: 'number' },
-                  remWing: { type: 'number' },
-                  remFrame: { type: 'number' },
-                  remOffal: { type: 'number' },
-                  remFeet: { type: 'number' },
-                },
-                required: ['dateLabel', 'dayIndex', 'shift'],
+      schema: {
+        type: 'object',
+        properties: {
+          summary: { type: 'string' },
+          days: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                dateLabel: { type: 'string' },
+                dayIndex: { type: 'integer' },
+                shift: { type: 'string' },
+                broilerBirds: { type: 'number' },
+                broilerAvgKg: { type: 'number' },
+                gradeCKg: { type: 'number' },
+                caponBirds: { type: 'number' },
+                caponAvgKg: { type: 'number' },
+                caponWholeSaleBirds: { type: 'number' },
+                roastBirds: { type: 'number' },
+                roastAvgKg: { type: 'number' },
+                roastWholeSaleBirds: { type: 'number' },
+                inloonBirds: { type: 'number' },
+                inloonAvgKg: { type: 'number' },
+                inloonWholeSaleBirds: { type: 'number' },
+                usageBB: { type: 'number' },
+                usageBIL: { type: 'number' },
+                usageFL: { type: 'number' },
+                usageWing: { type: 'number' },
+                usageFrame: { type: 'number' },
+                usageOffal: { type: 'number' },
+                usageFeet: { type: 'number' },
+                remBB: { type: 'number' },
+                remBIL: { type: 'number' },
+                remFL: { type: 'number' },
+                remWing: { type: 'number' },
+                remFrame: { type: 'number' },
+                remOffal: { type: 'number' },
+                remFeet: { type: 'number' },
               },
+              required: ['dateLabel', 'dayIndex', 'shift'],
             },
           },
-          required: ['summary', 'days'],
         },
+        required: ['summary', 'days'],
       },
     });
 
-    const parsed = safeParseGeminiJson<Partial<PlanningExtractionResult>>(interaction.output_text);
+    const parsed = safeParseGeminiJson<Partial<PlanningExtractionResult>>(planningOutput);
     const num = (v: unknown) => {
       const n = Number(v);
       return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
@@ -755,86 +756,79 @@ export async function analyzeDocumentWithGemini(
       '- ห้ามเดาตัวเลขและห้ามนับแถว "รวมทั้งหมด" หรือ "พักเบรค" เป็นรายการรถ',
     ].join('\n');
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+    const queueOutput = await runStructuredInteraction(ai, {
       input: buildInteractionInput(payload, queuePrompt),
-      system_instruction:
+      systemInstruction:
         'คุณเป็นผู้ช่วยฝ่ายผลิตและฝ่ายขายโรงงานไก่สด SIAM FEED & FOOD อ่านตารางคิวไก่เข้าเชือดและจับไก่ขนภาษาไทยอย่างแม่นยำครบทุกคัน โดยไม่พลาดการอ่านเซลล์ Merge',
-      generation_config: { thinking_level: 'low' },
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            dateLabel: { type: 'string' },
-            summary: { type: 'string' },
-            trucks: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  shift: { type: 'string' },
-                  chickenType: { type: 'string' },
-                  queueTime: { type: 'string' },
-                  weighTime: { type: 'string' },
-                  slaughterTime: { type: 'string' },
-                  truckPlate: { type: 'string' },
-                  truckType: { type: 'string' },
-                  lotNo: { type: 'string' },
-                  farm: { type: 'string' },
-                  batchCode: { type: 'string' },
-                  ageDays: { type: 'integer' },
-                  sex: { type: 'string' },
-                  birds: { type: 'integer' },
-                  avgWeightKg: { type: 'number' },
-                  isExternalContract: { type: 'boolean' },
-                  note: { type: 'string' },
-                },
-                required: [
-                  'shift',
-                  'chickenType',
-                  'queueTime',
-                  'weighTime',
-                  'slaughterTime',
-                  'truckPlate',
-                  'truckType',
-                  'lotNo',
-                  'farm',
-                  'batchCode',
-                  'ageDays',
-                  'sex',
-                  'birds',
-                  'avgWeightKg',
-                  'isExternalContract',
-                  'note',
-                ],
+      schema: {
+        type: 'object',
+        properties: {
+          dateLabel: { type: 'string' },
+          summary: { type: 'string' },
+          trucks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                shift: { type: 'string' },
+                chickenType: { type: 'string' },
+                queueTime: { type: 'string' },
+                weighTime: { type: 'string' },
+                slaughterTime: { type: 'string' },
+                truckPlate: { type: 'string' },
+                truckType: { type: 'string' },
+                lotNo: { type: 'string' },
+                farm: { type: 'string' },
+                batchCode: { type: 'string' },
+                ageDays: { type: 'integer' },
+                sex: { type: 'string' },
+                birds: { type: 'integer' },
+                avgWeightKg: { type: 'number' },
+                isExternalContract: { type: 'boolean' },
+                note: { type: 'string' },
               },
-            },
-            liveCatch: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  chickenType: { type: 'string' },
-                  birds: { type: 'integer' },
-                  avgWeightKg: { type: 'number' },
-                  farm: { type: 'string' },
-                  sex: { type: 'string' },
-                  customer: { type: 'string' },
-                  note: { type: 'string' },
-                },
-                required: ['chickenType', 'birds', 'avgWeightKg', 'farm', 'sex', 'customer', 'note'],
-              },
+              required: [
+                'shift',
+                'chickenType',
+                'queueTime',
+                'weighTime',
+                'slaughterTime',
+                'truckPlate',
+                'truckType',
+                'lotNo',
+                'farm',
+                'batchCode',
+                'ageDays',
+                'sex',
+                'birds',
+                'avgWeightKg',
+                'isExternalContract',
+                'note',
+              ],
             },
           },
-          required: ['dateLabel', 'summary', 'trucks', 'liveCatch'],
+          liveCatch: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                chickenType: { type: 'string' },
+                birds: { type: 'integer' },
+                avgWeightKg: { type: 'number' },
+                farm: { type: 'string' },
+                sex: { type: 'string' },
+                customer: { type: 'string' },
+                note: { type: 'string' },
+              },
+              required: ['chickenType', 'birds', 'avgWeightKg', 'farm', 'sex', 'customer', 'note'],
+            },
+          },
         },
+        required: ['dateLabel', 'summary', 'trucks', 'liveCatch'],
       },
     });
 
-    const parsed = safeParseGeminiJson<Partial<QueueExtractionResult>>(interaction.output_text);
+    const parsed = safeParseGeminiJson<Partial<QueueExtractionResult>>(queueOutput);
     const normalizeType = (raw: unknown): ExtractedQueueTruckItem['chickenType'] => {
       const s = String(raw || '').trim();
       if (s.includes('อินลุน')) return 'ไก่ย่างอินลุน';
@@ -922,58 +916,53 @@ export async function analyzeDocumentWithGemini(
     '- attachmentSummary: สรุปรายละเอียดสินค้า ราคา และเงื่อนไขทั้งหมดจากไฟล์แนบแบบกระชับ (ไม่เกิน 220 ตัวอักษร)',
   ].join('\n');
 
-  const quoteResponse = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: buildContentParts(payload, quotePrompt),
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      systemInstruction:
-        'คุณเป็นผู้ช่วยฝ่ายขายบริษัท SIAM FEED & FOOD อ่านใบเสนอราคาและแชทลูกค้าภาษาไทย เพื่อกรอกแบบฟอร์มบันทึกข้อความ S&F-SPA ส่งคุณนรินทร์ ยุรยาตร์สัมพันธ์ อย่างถูกต้องแม่นยำ',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          customer: { type: Type.STRING },
-          customerContact: { type: Type.STRING },
-          product: { type: Type.STRING },
-          requestedPrice: { type: Type.NUMBER },
-          priceItems: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                product: { type: Type.STRING },
-                customerTargetPrice: { type: Type.NUMBER },
-                requestedPrice: { type: Type.NUMBER },
-              },
-              required: ['product', 'customerTargetPrice', 'requestedPrice'],
+  const quoteOutput = await runStructuredInteraction(ai, {
+    input: buildInteractionInput(payload, quotePrompt),
+    systemInstruction:
+      'คุณเป็นผู้ช่วยฝ่ายขายบริษัท SIAM FEED & FOOD อ่านใบเสนอราคาและแชทลูกค้าภาษาไทย เพื่อกรอกแบบฟอร์มบันทึกข้อความ S&F-SPA ส่งคุณนรินทร์ ยุรยาตร์สัมพันธ์ อย่างถูกต้องแม่นยำ',
+    schema: {
+      type: 'object',
+      properties: {
+        customer: { type: 'string' },
+        customerContact: { type: 'string' },
+        product: { type: 'string' },
+        requestedPrice: { type: 'number' },
+        priceItems: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              product: { type: 'string' },
+              customerTargetPrice: { type: 'number' },
+              requestedPrice: { type: 'number' },
             },
+            required: ['product', 'customerTargetPrice', 'requestedPrice'],
           },
-          expectedQty: { type: Type.STRING },
-          requestType: { type: Type.STRING },
-          dateRange: { type: Type.STRING },
-          reason: { type: Type.STRING },
-          marketSource: { type: Type.STRING },
-          marketRefPrice: { type: Type.NUMBER },
-          marketRefProduct: { type: Type.STRING },
-          marketRefDate: { type: Type.STRING },
-          evidenceType: { type: Type.STRING },
-          attachmentSummary: { type: Type.STRING },
         },
-        required: [
-          'customer',
-          'product',
-          'requestedPrice',
-          'requestType',
-          'dateRange',
-          'reason',
-          'attachmentSummary',
-        ],
+        expectedQty: { type: 'string' },
+        requestType: { type: 'string' },
+        dateRange: { type: 'string' },
+        reason: { type: 'string' },
+        marketSource: { type: 'string' },
+        marketRefPrice: { type: 'number' },
+        marketRefProduct: { type: 'string' },
+        marketRefDate: { type: 'string' },
+        evidenceType: { type: 'string' },
+        attachmentSummary: { type: 'string' },
       },
+      required: [
+        'customer',
+        'product',
+        'requestedPrice',
+        'requestType',
+        'dateRange',
+        'reason',
+        'attachmentSummary',
+      ],
     },
   });
 
-  const qParsed = safeParseGeminiJson<Partial<QuoteExtractionResult>>(quoteResponse.text);
+  const qParsed = safeParseGeminiJson<Partial<QuoteExtractionResult>>(quoteOutput);
   const normalizedItems: QuoteExtractionItem[] = Array.isArray(qParsed.priceItems)
     ? qParsed.priceItems
         .slice(0, 10)

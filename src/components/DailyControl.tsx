@@ -47,6 +47,10 @@ import {
 import { getWeekdayColor } from '../utils/weekdayColors';
 import { CuteIcon, mapLegacyIcon, type CuteIconName } from './CuteIcons';
 import { AnimatedNumber, JewelWeekdayButton, SpotlightCard } from './MotionUI';
+import {
+  PlanningVarianceAlert,
+  type PlanningBasisGroup,
+} from './PlanningVarianceAlert';
 
 const CUSTOM_CUTS_STORAGE_KEY = 'siam_poultry_custom_cuts_v1';
 const HIDDEN_SKUS_STORAGE_KEY = 'siam_poultry_hidden_skus_v1';
@@ -155,6 +159,27 @@ function writeSalesRemainingMap(map: Record<string, SalesRemainingDay>): void {
   }
 }
 
+const APPLIED_VARIANCE_KEY = 'siam_poultry_applied_variance_v1';
+
+function readAppliedVarianceMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(APPLIED_VARIANCE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeAppliedVarianceMap(map: Record<string, string>): void {
+  try {
+    localStorage.setItem(APPLIED_VARIANCE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const DailyControl: React.FC = () => {
   const {
     state,
@@ -178,6 +203,9 @@ export const DailyControl: React.FC = () => {
   const [showAdvancedFactory, setShowAdvancedFactory] = useState(false);
   const [salesRemMap, setSalesRemMap] = useState<Record<string, SalesRemainingDay>>(() =>
     readSalesRemainingMap()
+  );
+  const [appliedVarMap, setAppliedVarMap] = useState<Record<string, string>>(() =>
+    readAppliedVarianceMap()
   );
 
   // AI Truck parser state
@@ -359,6 +387,12 @@ export const DailyControl: React.FC = () => {
       writeSalesRemainingMap(next);
       return next;
     });
+    setAppliedVarMap((prev) => {
+      const next = { ...prev };
+      delete next[selectedDayKey];
+      writeAppliedVarianceMap(next);
+      return next;
+    });
     showToast('รีเซ็ตกลับไปใช้ยอดคำนวณจากสูตรโรงงานแล้ว');
   };
 
@@ -464,6 +498,150 @@ export const DailyControl: React.FC = () => {
       primaryBroilerAlert,
     };
   }, [plan.planning, plan.actualTrucks, plan.yieldConfig]);
+
+  // Planning Reference Basis summary (จำนวนตัว + นน.เฉลี่ย + นน.รวม ของใบแพลนนิ่ง)
+  const planningBasis = useMemo(() => {
+    const groups: PlanningBasisGroup[] = [];
+    let totalBirds = 0;
+    let totalLiveKg = 0;
+
+    (['B', 'A'] as ShiftCode[]).forEach((shift) => {
+      const inp = plan.planning[shift];
+      if (inp.caponBirds > 0) {
+        groups.push({
+          shift,
+          chickenType: 'ไก่ตอน',
+          birds: inp.caponBirds,
+          avgKg: inp.caponAvgKg,
+          wholeSaleBirds: inp.caponWholeSaleBirds || undefined,
+        });
+        totalBirds += inp.caponBirds;
+        totalLiveKg += inp.caponBirds * (inp.caponAvgKg || 0);
+      }
+      if (inp.broilerBirds > 0) {
+        groups.push({
+          shift,
+          chickenType: 'ไก่ชำแหละ',
+          birds: inp.broilerBirds,
+          avgKg: inp.broilerAvgKg,
+        });
+        totalBirds += inp.broilerBirds;
+        totalLiveKg += inp.broilerBirds * (inp.broilerAvgKg || 0);
+      }
+      if (inp.roastBirds > 0) {
+        groups.push({
+          shift,
+          chickenType: 'ไก่ย่าง',
+          birds: inp.roastBirds,
+          avgKg: inp.roastAvgKg,
+        });
+        totalBirds += inp.roastBirds;
+        totalLiveKg += inp.roastBirds * (inp.roastAvgKg || 0);
+      }
+    });
+
+    const avgKg = totalBirds > 0 ? totalLiveKg / totalBirds : 0;
+    const actualBirds = plan.actualTrucks.reduce((s, t) => s + (t.birds || 0), 0);
+    const actualLiveKg = plan.actualTrucks.reduce(
+      (s, t) => s + (t.birds || 0) * (t.avgWeightKg || 0),
+      0
+    );
+    const actualAvgKg = actualBirds > 0 ? actualLiveKg / actualBirds : 0;
+
+    return {
+      groups,
+      totalBirds,
+      totalLiveKg,
+      avgKg,
+      actualBirds,
+      actualLiveKg,
+      actualAvgKg,
+      hasBasis: totalBirds > 0 && avgKg > 0,
+    };
+  }, [plan.planning, plan.actualTrucks]);
+
+  const varianceSignature = useMemo(() => {
+    return `${selectedDayKey}|${plan.actualTrucks.length}|${Math.round(
+      planningBasis.actualLiveKg
+    )}|${Math.round(avgWeightProjection.totalDeltaKg)}|${
+      planningBasis.totalBirds
+    }|${planningBasis.avgKg.toFixed(2)}`;
+  }, [
+    selectedDayKey,
+    plan.actualTrucks.length,
+    planningBasis.actualLiveKg,
+    planningBasis.totalBirds,
+    planningBasis.avgKg,
+    avgWeightProjection.totalDeltaKg,
+  ]);
+
+  const isCurrentVarianceApplied = appliedVarMap[selectedDayKey] === varianceSignature;
+
+  const handleApplyActualAdjustment = () => {
+    setSalesRemMap((prev) => {
+      const nextDay: SalesRemainingDay = {
+        B: {} as Record<DailyCutKey, number>,
+        A: {} as Record<DailyCutKey, number>,
+      };
+      DAILY_CUT_KEYS.forEach((cut) => {
+        nextDay.B[cut] = Math.max(
+          0,
+          Math.round(getBaseRemaining('B', cut) + (avgWeightProjection.cutDeltaB[cut] || 0))
+        );
+        nextDay.A[cut] = Math.max(
+          0,
+          Math.round(getBaseRemaining('A', cut) + (avgWeightProjection.cutDeltaA[cut] || 0))
+        );
+      });
+      const next = { ...prev, [selectedDayKey]: nextDay };
+      writeSalesRemainingMap(next);
+      return next;
+    });
+    setAppliedVarMap((prev) => {
+      const next = { ...prev, [selectedDayKey]: varianceSignature };
+      writeAppliedVarianceMap(next);
+      return next;
+    });
+    showToast(
+      `ยืนยันปรับยอดตามไก่จริงเรียบร้อยแล้ว! (${fmtSigned(avgWeightProjection.totalDeltaKg, 0)} กก.)`
+    );
+  };
+
+  const handlePushAdjustedToPreorder = () => {
+    const prevIdx = (selectedDayIdx + 6) % 7;
+    const shiftBId = `${prevIdx}-B`;
+    const shiftAId = `${selectedDayIdx}-A`;
+    const map: { cut: DailyCutKey; match: string }[] = [
+      { cut: 'BB', match: 'อก' },
+      { cut: 'BIL', match: 'น่องติดสะโพก' },
+      { cut: 'FL', match: 'สันใน' },
+      { cut: 'โครง', match: 'โครง' },
+    ];
+    let updated = 0;
+    map.forEach(({ cut, match }) => {
+      const targetProd = state.products.find(
+        (p) => p === match || p.includes(match) || (match === 'น่องติดสะโพก' && p === 'นส')
+      );
+      if (!targetProd) return;
+      const dB = isCurrentVarianceApplied ? 0 : avgWeightProjection.cutDeltaB[cut] || 0;
+      const dA = isCurrentVarianceApplied ? 0 : avgWeightProjection.cutDeltaA[cut] || 0;
+      const valB = Math.max(0, Math.round(getBaseRemaining('B', cut) + dB));
+      const valA = Math.max(0, Math.round(getBaseRemaining('A', cut) + dA));
+      updateShiftCell(shiftBId, targetProd, valB);
+      updateShiftCell(shiftAId, targetProd, valA);
+      updated += 1;
+    });
+    if (updated > 0) {
+      showToast(
+        isCurrentVarianceApplied
+          ? `ยืนยันส่งยอดที่ปรับตามไก่จริงแล้ว ${updated} สินค้า ไปหน้าขายล่วงหน้า 14 กะแล้ว!`
+          : `ยืนยันส่งยอด ${updated} สินค้า ไปหน้าขายล่วงหน้า 14 กะแล้ว!`
+      );
+      setScreen('preorder-hub');
+    } else {
+      showToast('ไม่พบชื่อสินค้าที่ตรงกันในหน้าขายล่วงหน้า');
+    }
+  };
 
   // Handlers
   const handleLoadSample2212 = () => {
@@ -1294,7 +1472,7 @@ export const DailyControl: React.FC = () => {
           </SpotlightCard>
         </section>
 
-        {/* Actionable Daily Assessment & Queue Change Tracker */}
+        {/* Unified Planning Reference Basis + Cute Nong Kai Variance Alert (Confirm Before Adjust) */}
         {(() => {
           const internalPlanRows = plan.plannedTrucks.filter((t) => !t.isExternalContract);
           const matchedRows = ts.rows.filter((r) => r.status === 'matched');
@@ -1302,179 +1480,46 @@ export const DailyControl: React.FC = () => {
             (r) => r.status === 'plan-only' && !r.planned?.isExternalContract
           );
           const actualOnlyRows = ts.rows.filter((r) => r.status === 'actual-only');
-          const bufferPctRaw = (() => {
-            try {
-              const v = Number(localStorage.getItem('siam_poultry_safety_buffer_pct_v1'));
-              return Number.isFinite(v) && v >= 0 && v <= 30 ? v : 5;
-            } catch {
-              return 5;
-            }
-          })();
-          const reserveBufferKg = Math.round(
-            Math.max(0, computed.activeTotalKg) * (bufferPctRaw / 100)
-          );
-          const safeExtraSellKg = Math.round(computed.totalRemainingToSell - reserveBufferKg);
-
-          let boxClass =
-            'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-950 dark:text-blue-100';
-          let iconName = 'info';
-          let headline = 'เริ่มตรวจสอบคิวไก่ & ลงรถจริง';
-          let tips: string[] = [
-            'อัปโหลดตารางคิวไก่เข้าเชือด เพื่อเทียบกับรถที่แจ้งในกลุ่ม LINE',
-            'เช็กว่ามีเพิ่ม ลด หรือเปลี่ยนทะเบียนคิวไก่ระหว่างวันหรือไม่',
-          ];
-
-          if (hasActualData && hasPlanData) {
-            const broilerAlert = avgWeightProjection.primaryBroilerAlert;
-            const isPartialDay = matchedRows.length < internalPlanRows.length && internalPlanRows.length > 0;
-
-            if (isPartialDay && broilerAlert) {
-              const dropKg = Math.round(avgWeightProjection.totalDeltaKg);
-              if (broilerAlert.diffAvgPct < -3) {
-                boxClass =
-                  'bg-rose-50 dark:bg-rose-950/45 border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-100';
-                iconName = 'warning';
-                headline = `ระวัง! นน.เฉลี่ยจริง ${fmt(broilerAlert.actualAvgKg, 2)} กก. ต่ำกว่าแพลน ${fmt(broilerAlert.planAvgKg, 2)} กก. (${fmtSigned(broilerAlert.diffAvgKg, 2)} กก./ตัว)`;
-                tips = [
-                  `รถเข้ามาแล้ว ${broilerAlert.actualTruckCount} คัน ถ้านน.เท่านี้ทั้งกะ คาดเนื้อลดลง ≈ ${fmt(Math.abs(dropKg))} กก.`,
-                  'ชะลอรับออเดอร์เพิ่ม และเปิดแท็บ "ยอดแพลนนิ่ง & นน.เฉลี่ย" เพื่อดูยอดขายจริงที่ปรับแล้ว',
-                  'กันสำรองไว้และคุมลูกค้าสายยืดหยุ่นก่อน เพื่อไม่ให้ยอดติดลบตอนจบกะ',
-                ];
-              } else if (broilerAlert.diffAvgPct > 2) {
-                boxClass =
-                  'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100';
-                iconName = 'trending_up';
-                headline = `นน.เฉลี่ยจริง ${fmt(broilerAlert.actualAvgKg, 2)} กก. สูงกว่าแพลน ${fmt(broilerAlert.planAvgKg, 2)} กก. (+${fmt(broilerAlert.diffAvgKg, 2)} กก./ตัว)`;
-                tips = [
-                  `คาดว่าเนื้อจะเกินแพลน ≈ +${fmt(dropKg)} กก. ทั้งกะ สามารถเตรียมเสนอขายเพิ่มได้`,
-                  'เช็กยอด Remaining ที่ปรับแล้วในแท็บ "ยอดแพลนนิ่ง & นน.เฉลี่ย"',
-                ];
-              } else {
-                boxClass =
-                  'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100';
-                iconName = 'check_circle';
-                headline = `นน.เฉลี่ยจริงใกล้เคียงแพลน (${fmt(broilerAlert.actualAvgKg, 2)} vs ${fmt(broilerAlert.planAvgKg, 2)} กก.)`;
-                tips = [
-                  `รับรถแล้ว ${matchedRows.length}/${internalPlanRows.length} คัน · ยังเหลือรออัปเดตอีก ${planOnlyRows.length} คัน`,
-                  'เดินยอดขายได้ตามปกติ พร้อมกันสำรองเผื่อรถชุดท้ายน้ำหนักเปลี่ยน',
-                ];
-              }
-            } else if (ts.diffPct < -5) {
-              boxClass =
-                'bg-rose-50 dark:bg-rose-950/45 border-rose-300 dark:border-rose-800 text-rose-950 dark:text-rose-100';
-              iconName = 'warning';
-              headline = `ไก่ขาดจากแพลน ${fmtSigned(ts.diffPct, 1)}% (${fmtSigned(ts.diffWeightKg, 0)} กก.) — แนะนำปรับแผนด่วน`;
-              tips = [
-                'ชะลอรับออเดอร์เพิ่ม และเช็กคิวที่ยังไม่ลง LINE ทันที',
-                'นำยอดสำรองที่กันไว้มาช่วยโปะ หรือพิจารณาลดยอดลูกค้าสายยืดหยุ่น/สายตลาดก่อน',
-                'กดสลับเป็น "ใช้ยอดรถจริง" ด้านบน แล้วส่งยอดไปหน้าขายล่วงหน้าเพื่อกันยอดติดลบ',
-              ];
-            } else if (ts.diffPct < -1) {
-              boxClass =
-                'bg-orange-50 dark:bg-orange-950/45 border-orange-300 dark:border-orange-800 text-orange-950 dark:text-orange-100';
-              iconName = 'error_outline';
-              headline = `ไก่ขาดเล็กน้อย ${fmtSigned(ts.diffPct, 1)}% (${fmtSigned(ts.diffWeightKg, 0)} กก.) — ดึงของสำรองช่วยได้`;
-              tips = [
-                `ใช้ของเหลือที่กันสำรองไว้ (${fmt(reserveBufferKg)} กก. / ${bufferPctRaw}%) ช่วยรองรับส่วนต่าง`,
-                'คุมยอดจ่ายกะ B ให้พอดี ระวังอย่าเพิ่มออเดอร์ด่วนจนแตะยอดลูกค้าประจำ',
-              ];
-            } else if (ts.diffPct > 3) {
-              boxClass =
-                'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100';
-              iconName = 'trending_up';
-              headline = `ไก่เกินแพลน ${fmtSigned(ts.diffPct, 1)}% (+${fmt(ts.diffWeightKg, 0)} กก.) — มีของพร้อมขายเพิ่ม`;
-              tips = [
-                'กดส่งยอดคงเหลือเข้าหน้า "ขายของเหลือรายวัน" เพื่อเสนอราคาให้ลูกค้าได้ทันที',
-                'หากมีลูกค้าในคิวรอลงยอด สามารถดึงมาลงเพิ่มได้โดยยังเหลือกันสำรองครบ',
-              ];
-            } else {
-              boxClass =
-                'bg-emerald-50 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100';
-              iconName = 'check_circle';
-              headline = `ไก่มาตามแพลน (${fmtSigned(ts.diffPct, 1)}%) — เดินยอดขายปกติได้`;
-              tips = [
-                `คงเหลือสุทธิ ${fmt(computed.totalRemainingToSell, 0)} กก. · แนะนำกันสำรอง ${bufferPctRaw}% (${fmt(reserveBufferKg)} กก.) ขายเพิ่มปลอดภัย ${fmt(Math.max(0, safeExtraSellKg))} กก.`,
-                'เช็กคิวที่ยังไม่มาและจับไก่ขนเป็นระยะ หากมีการแก้คิวให้รีบอัปเดตทันที',
-              ];
-            }
-          }
 
           return (
-            <section className={`rounded-2xl border p-4 shadow-2xs flex flex-col gap-3 ${boxClass}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                  <CuteIcon name={mapLegacyIcon(iconName)} size={22} className="mt-0.5" ambient />
-                  <div className="min-w-0">
-                    <h2 className="font-display text-[15.5px] font-bold leading-snug">
-                      {headline}
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 font-label text-[12.5px] opacity-90 tabular-nums">
-                      <span>คิวโรงงาน {internalPlanRows.length} คัน</span>
-                      <span aria-hidden="true">·</span>
-                      <span>ตรงคิว {matchedRows.length} คัน</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        รอรถจริง/อาจลดคิว {planOnlyRows.length} คัน
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>เพิ่มนอกคิว {actualOnlyRows.length} คัน</span>
-                      {(plan.liveCatch || []).length > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>จับไก่ขน {(plan.liveCatch || []).length} รายการ</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {computed.totalRemainingToSell > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleSendToSurplus}
-                    className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-label text-[12.5px] font-semibold whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    ส่งขายของเหลือ →
-                  </button>
-                )}
-              </div>
-
-              <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 text-[12.5px] font-body">
-                {tips.map((tip, i) => (
-                  <li
-                    key={i}
-                    className="rounded-xl bg-white/70 dark:bg-slate-900/45 px-3 py-2 leading-relaxed"
-                  >
-                    {i + 1}. {tip}
-                  </li>
-                ))}
-              </ul>
-
-              {(planOnlyRows.length > 0 || actualOnlyRows.length > 0) && hasActualData && (
-                <div className="text-[12px] font-label opacity-90 flex flex-wrap gap-x-4 gap-y-1 pt-1 border-t border-current/15">
-                  {planOnlyRows.length > 0 && (
-                    <span>
-                      คิวที่ยังไม่มีรถจริง:{' '}
-                      {planOnlyRows
-                        .slice(0, 4)
-                        .map((r) => r.planned?.truckPlate || r.truckNo || r.planned?.farm || `${fmt(r.planBirds)} ตัว`)
-                        .join(', ')}
-                      {planOnlyRows.length > 4 ? ` และอีก ${planOnlyRows.length - 4} คัน` : ''}
-                    </span>
-                  )}
-                  {actualOnlyRows.length > 0 && (
-                    <span>
-                      รถจริงที่เพิ่มนอกคิว:{' '}
-                      {actualOnlyRows
-                        .slice(0, 4)
-                        .map((r) => r.actual?.truckNo || r.actual?.farm || `${fmt(r.actualBirds)} ตัว`)
-                        .join(', ')}
-                      {actualOnlyRows.length > 4 ? ` และอีก ${actualOnlyRows.length - 4} คัน` : ''}
-                    </span>
-                  )}
-                </div>
+            <PlanningVarianceAlert
+              selectedDayKey={selectedDayKey}
+              shiftBLabel={shiftBLabel}
+              shiftALabel={shiftALabel}
+              basisGroups={planningBasis.groups}
+              planTotalBirds={planningBasis.totalBirds}
+              planAvgKg={planningBasis.avgKg}
+              planTotalLiveKg={planningBasis.totalLiveKg}
+              actualTruckCount={plan.actualTrucks.length}
+              actualTotalBirds={planningBasis.actualBirds}
+              actualAvgKg={planningBasis.actualAvgKg}
+              actualTotalLiveKg={planningBasis.actualLiveKg}
+              internalPlanTruckCount={internalPlanRows.length}
+              matchedTruckCount={matchedRows.length}
+              planOnlyLabels={planOnlyRows.map(
+                (r) => r.planned?.truckPlate || r.truckNo || r.planned?.farm || `${fmt(r.planBirds)} ตัว`
               )}
-            </section>
+              actualOnlyLabels={actualOnlyRows.map(
+                (r) => r.actual?.truckNo || r.actual?.farm || `${fmt(r.actualBirds)} ตัว`
+              )}
+              avgRows={avgWeightProjection.rows}
+              totalDeltaKg={avgWeightProjection.totalDeltaKg}
+              cutDeltaB={avgWeightProjection.cutDeltaB}
+              cutDeltaA={avgWeightProjection.cutDeltaA}
+              totalCutDelta={avgWeightProjection.totalCutDelta}
+              getBaseRemaining={getBaseRemaining}
+              hasActualData={hasActualData}
+              hasPlanningBasis={planningBasis.hasBasis}
+              isAppliedExternal={isCurrentVarianceApplied}
+              onApplyAdjustment={handleApplyActualAdjustment}
+              onKeepPlan={() =>
+                showToast('คงเลขแพลนเดิมไว้ก่อน — กดดูแจ้งเตือนผลต่างกลับมาปรับได้ทุกเมื่อ')
+              }
+              onPushToPreorder={handlePushAdjustedToPreorder}
+              onGoToTab={(tab) => setActiveTab(tab)}
+              onSendToSurplus={handleSendToSurplus}
+              showSurplusButton={computed.totalRemainingToSell > 0}
+            />
           );
         })()}
 
@@ -2446,35 +2491,7 @@ export const DailyControl: React.FC = () => {
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      const prevIdx = (selectedDayIdx + 6) % 7;
-                      const shiftBId = `${prevIdx}-B`;
-                      const shiftAId = `${selectedDayIdx}-A`;
-                      const map: { cut: DailyCutKey; match: string }[] = [
-                        { cut: 'BB', match: 'อก' },
-                        { cut: 'BIL', match: 'น่องติดสะโพก' },
-                        { cut: 'FL', match: 'สันใน' },
-                        { cut: 'โครง', match: 'โครง' },
-                      ];
-                      let updated = 0;
-                      map.forEach(({ cut, match }) => {
-                        const targetProd = state.products.find(
-                          (p) => p === match || p.includes(match) || (match === 'น่องติดสะโพก' && p === 'นส')
-                        );
-                        if (!targetProd) return;
-                        const valB = Math.max(0, Math.round(getBaseRemaining('B', cut) + avgWeightProjection.cutDeltaB[cut]));
-                        const valA = Math.max(0, Math.round(getBaseRemaining('A', cut) + avgWeightProjection.cutDeltaA[cut]));
-                        updateShiftCell(shiftBId, targetProd, valB);
-                        updateShiftCell(shiftAId, targetProd, valA);
-                        updated += 1;
-                      });
-                      if (updated > 0) {
-                        showToast(`ส่งยอดที่ปรับตาม นน.จริงแล้ว ${updated} สินค้า ไปหน้าขายล่วงหน้า 14 กะแล้ว!`);
-                        setScreen('preorder-hub');
-                      } else {
-                        showToast('ไม่พบชื่อสินค้าที่ตรงกันในหน้าขายล่วงหน้า');
-                      }
-                    }}
+                    onClick={handlePushAdjustedToPreorder}
                     className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-label text-[13px] font-bold whitespace-nowrap transition-colors"
                   >
                     ส่งยอดขายจริงไปหักลูกค้าพิเศษ →
@@ -2507,7 +2524,9 @@ export const DailyControl: React.FC = () => {
                           const baseB = getBaseRemaining('B', cut);
                           const baseA = getBaseRemaining('A', cut);
                           const planTotal = baseB + baseA;
-                          const delta = avgWeightProjection.totalCutDelta[cut];
+                          const delta = isCurrentVarianceApplied
+                            ? 0
+                            : avgWeightProjection.totalCutDelta[cut];
                           const adjusted = Math.round(planTotal + delta);
                           sumPlanB += baseB;
                           sumPlanA += baseA;
