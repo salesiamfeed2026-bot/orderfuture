@@ -21,6 +21,8 @@ import {
   analyzePlanningDocument,
   analyzeQueueSheet,
   analyzeTruckLineMessages,
+  listExcelSheetNames,
+  type ExtractedPlanningDay,
   type ExtractedTruckItem,
   type QueueExtractionResult,
 } from '../utils/aiDocumentClient';
@@ -35,7 +37,7 @@ import {
   getPreviousIsoDate,
   round2,
 } from '../utils/dailyControlEngine';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { exportElementToPdf, exportElementToPng } from '../utils/pdfExport';
 import {
   formatFullThaiDate,
@@ -46,6 +48,7 @@ import {
 } from '../utils/dateHelpers';
 import { getWeekdayColor } from '../utils/weekdayColors';
 import { CuteIcon, mapLegacyIcon, type CuteIconName } from './CuteIcons';
+import { CuteChickenSprite, type ChickenVariant } from './CuteChickenSprite';
 import { JewelWeekdayButton } from './MotionUI';
 import {
   getCustomerPriority,
@@ -97,6 +100,34 @@ function addDaysIso(baseIso: string, delta: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
     d.getUTCDate()
   ).padStart(2, '0')}`;
+}
+
+function parsePlanningDateIso(
+  dateLabel: string,
+  fallbackWeekStartIso: string,
+  dayIndex: number
+): string {
+  const m = String(dateLabel || '').trim().match(/(\d{1,2})\s*[\/\-]\s*(\d{1,2})(?:\s*[\/\-]\s*(\d{2,4}))?/);
+  if (m) {
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    let year = m[3] ? Number(m[3]) : Number(fallbackWeekStartIso.slice(0, 4)) || new Date().getFullYear();
+    if (year >= 2400) year -= 543;
+    else if (year >= 50 && year < 100) year = 1957 + year; // Thai 2-digit BE e.g. 69 -> 2026
+    else if (year < 50) year = 2000 + year;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 2020 && year <= 2050) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  const safeIdx = ((Math.round(Number(dayIndex) || 0) % 7) + 7) % 7;
+  return addDaysIso(fallbackWeekStartIso, safeIdx);
+}
+
+interface PlanningPreviewGroup {
+  saleDayIso: string;
+  B?: ExtractedPlanningDay;
+  A?: ExtractedPlanningDay;
+  totalRemainingKg: number;
 }
 
 function fmt(val: number, decimals = 0): string {
@@ -191,6 +222,8 @@ export const DailyControl: React.FC = () => {
     isDark,
     toggleTheme,
     setScreen,
+    dailyControlTab,
+    setDailyControlTab,
     showToast,
     updateShiftCell,
     addSurplusLotsBatch,
@@ -203,7 +236,8 @@ export const DailyControl: React.FC = () => {
   const selectedDayIdx = useMemo(() => getDayOfWeekOf(selectedDayKey), [selectedDayKey]);
   const activeWeekStartIso = useMemo(() => getSundayIsoOf(selectedDayKey), [selectedDayKey]);
 
-  const [activeTab, setActiveTab] = useState<DailyControlTabId>('planning');
+  const activeTab = dailyControlTab;
+  const setActiveTab = setDailyControlTab;
   const [showYieldEditor, setShowYieldEditor] = useState(false);
   const [showAdvancedFactory, setShowAdvancedFactory] = useState(false);
   const [salesRemMap, setSalesRemMap] = useState<Record<string, SalesRemainingDay>>(() =>
@@ -229,11 +263,16 @@ export const DailyControl: React.FC = () => {
   const [aiQueuePreview, setAiQueuePreview] = useState<QueueExtractionResult | null>(null);
   const queueFileRef = useRef<HTMLInputElement | null>(null);
 
-  // AI Planning parser state
+  // AI Planning parser state (supports Excel sheet picker + multi-day preview before save)
   const [aiPlanFile, setAiPlanFile] = useState<File | null>(null);
+  const [aiPlanSheets, setAiPlanSheets] = useState<string[]>([]);
+  const [aiPlanSelectedSheet, setAiPlanSelectedSheet] = useState<string>('');
   const [aiPlanText, setAiPlanText] = useState('');
   const [aiPlanLoading, setAiPlanLoading] = useState(false);
   const [aiPlanError, setAiPlanError] = useState<string | null>(null);
+  const [aiPlanSummary, setAiPlanSummary] = useState('');
+  const [aiPlanPreview, setAiPlanPreview] = useState<PlanningPreviewGroup[] | null>(null);
+  const [aiPlanCheckedIsos, setAiPlanCheckedIsos] = useState<string[]>([]);
   const planFileRef = useRef<HTMLInputElement | null>(null);
 
   // Manual quick-add truck state
@@ -814,6 +853,111 @@ export const DailyControl: React.FC = () => {
     );
   };
 
+  const handleApplyQueueToPlanningBasis = () => {
+    const internal = plan.plannedTrucks.filter((t) => !t.isExternalContract && t.birds > 0);
+    if (internal.length === 0) {
+      showToast('ยังไม่มีคิวไก่โรงงานในตารางให้ดึงยอด');
+      return;
+    }
+    const calcGroup = (shift: ShiftCode, type: ChickenType) => {
+      const rows = internal.filter((t) => t.shift === shift && t.chickenType === type);
+      const birds = rows.reduce((s, r) => s + (r.birds || 0), 0);
+      const liveKg = rows.reduce((s, r) => s + (r.birds || 0) * (r.avgWeightKg || 0), 0);
+      return {
+        count: rows.length,
+        birds: Math.round(birds),
+        avgKg: birds > 0 ? round2(liveKg / birds) : 0,
+      };
+    };
+
+    const updatedShifts: string[] = [];
+    savePlan(selectedDayKey, (prev) => {
+      const nextB = { ...prev.planning.B };
+      const nextA = { ...prev.planning.A };
+      (['B', 'A'] as ShiftCode[]).forEach((shift) => {
+        const target = shift === 'B' ? nextB : nextA;
+        const broiler = calcGroup(shift, 'ไก่ชำแหละ');
+        const capon = calcGroup(shift, 'ไก่ตอน');
+        const roast = calcGroup(shift, 'ไก่ย่าง');
+        const inloon = calcGroup(shift, 'ไก่ย่างอินลุน');
+        if (broiler.count > 0) {
+          target.broilerBirds = broiler.birds;
+          if (broiler.avgKg > 0) target.broilerAvgKg = broiler.avgKg;
+          updatedShifts.push(`กะ ${shift} ชำแหละ`);
+        }
+        if (capon.count > 0) {
+          target.caponBirds = capon.birds;
+          if (capon.avgKg > 0) target.caponAvgKg = capon.avgKg;
+          updatedShifts.push(`กะ ${shift} ตอน`);
+        }
+        if (roast.count > 0) {
+          target.roastBirds = roast.birds;
+          if (roast.avgKg > 0) target.roastAvgKg = roast.avgKg;
+          updatedShifts.push(`กะ ${shift} ย่าง`);
+        }
+        if (inloon.count > 0) {
+          target.inloonBirds = inloon.birds;
+          if (inloon.avgKg > 0) target.inloonAvgKg = inloon.avgKg;
+          updatedShifts.push(`กะ ${shift} อินลุน`);
+        }
+      });
+      return {
+        ...prev,
+        planning: { B: nextB, A: nextA },
+      };
+    });
+    showToast(
+      updatedShifts.length > 0
+        ? `อัปเดตฐานแพลนจากคิวไก่ประกันแล้ว (${updatedShifts.join(', ')})`
+        : 'ไม่พบข้อมูลจำนวนตัวที่อัปเดตได้'
+    );
+  };
+
+  const handleSelectPlanningFile = async (file: File | null) => {
+    setAiPlanFile(file);
+    setAiPlanError(null);
+    setAiPlanPreview(null);
+    setAiPlanCheckedIsos([]);
+    if (!file) {
+      setAiPlanSheets([]);
+      setAiPlanSelectedSheet('');
+      return;
+    }
+    try {
+      const sheets = await listExcelSheetNames(file);
+      setAiPlanSheets(sheets);
+      setAiPlanSelectedSheet(sheets[0] || '');
+    } catch {
+      setAiPlanSheets([]);
+      setAiPlanSelectedSheet('');
+    }
+  };
+
+  const hasExtractedRem = (d?: ExtractedPlanningDay) =>
+    Boolean(
+      d &&
+        ((d.remBB || 0) > 0 ||
+          (d.remBIL || 0) > 0 ||
+          (d.remFL || 0) > 0 ||
+          (d.remWing || 0) > 0 ||
+          (d.remFrame || 0) > 0 ||
+          (d.remOffal || 0) > 0 ||
+          (d.remFeet || 0) > 0)
+    );
+
+  const sumExtractedRem = (d?: ExtractedPlanningDay) =>
+    d
+      ? Math.round(
+          (d.remBB || 0) +
+            (d.remBIL || 0) +
+            (d.remFL || 0) +
+            (d.remWing || 0) +
+            (d.remFrame || 0) +
+            (d.remOffal || 0) +
+            (d.remFeet || 0)
+        )
+      : 0;
+
   const handleAnalyzePlanning = async () => {
     setAiPlanError(null);
     setAiPlanLoading(true);
@@ -822,133 +966,35 @@ export const DailyControl: React.FC = () => {
         weekStartDate: state.weekStartDate,
         file: aiPlanFile,
         pastedText: aiPlanText,
+        preferredSheetName: aiPlanSelectedSheet || undefined,
       });
       if (!result.days || result.days.length === 0) {
-        setAiPlanError('ไม่พบข้อมูลแผนเชือดในไฟล์นี้ กรุณาตรวจสอบไฟล์แล้วลองใหม่');
-      } else {
-        // Prefer entries matching selectedDayIdx (for A) and previous day (for B), or first B/A found
-        const prevDayIdx = (selectedDayIdx + 6) % 7;
-        const matchB =
-          result.days.find((d) => d.shift === 'B' && d.dayIndex === prevDayIdx) ||
-          result.days.find((d) => d.shift === 'B');
-        const matchA =
-          result.days.find((d) => d.shift === 'A' && d.dayIndex === selectedDayIdx) ||
-          result.days.find((d) => d.shift === 'A');
-
-        savePlan(selectedDayKey, (prev) => ({
-          ...prev,
-          planning: {
-            B: matchB
-              ? {
-                  broilerBirds: matchB.broilerBirds,
-                  broilerAvgKg: matchB.broilerAvgKg,
-                  gradeCKg: matchB.gradeCKg,
-                  caponBirds: matchB.caponBirds,
-                  caponAvgKg: matchB.caponAvgKg,
-                  caponWholeSaleBirds: matchB.caponWholeSaleBirds,
-                  roastBirds: matchB.roastBirds,
-                  roastAvgKg: matchB.roastAvgKg,
-                  roastWholeSaleBirds: matchB.roastWholeSaleBirds,
-                  inloonBirds: matchB.inloonBirds,
-                  inloonAvgKg: matchB.inloonAvgKg,
-                  inloonWholeSaleBirds: matchB.inloonWholeSaleBirds,
-                }
-              : prev.planning.B,
-            A: matchA
-              ? {
-                  broilerBirds: matchA.broilerBirds,
-                  broilerAvgKg: matchA.broilerAvgKg,
-                  gradeCKg: matchA.gradeCKg,
-                  caponBirds: matchA.caponBirds,
-                  caponAvgKg: matchA.caponAvgKg,
-                  caponWholeSaleBirds: matchA.caponWholeSaleBirds,
-                  roastBirds: matchA.roastBirds,
-                  roastAvgKg: matchA.roastAvgKg,
-                  roastWholeSaleBirds: matchA.roastWholeSaleBirds,
-                  inloonBirds: matchA.inloonBirds,
-                  inloonAvgKg: matchA.inloonAvgKg,
-                  inloonWholeSaleBirds: matchA.inloonWholeSaleBirds,
-                }
-              : prev.planning.A,
-          },
-          usageMeat: {
-            B: matchB
-              ? {
-                  BB: matchB.usageBB,
-                  BIL: matchB.usageBIL,
-                  FL: matchB.usageFL,
-                  Wing: matchB.usageWing,
-                  โครง: matchB.usageFrame,
-                  เครื่องใน: matchB.usageOffal,
-                  ขาซี: matchB.usageFeet,
-                }
-              : prev.usageMeat.B,
-            A: matchA
-              ? {
-                  BB: matchA.usageBB,
-                  BIL: matchA.usageBIL,
-                  FL: matchA.usageFL,
-                  Wing: matchA.usageWing,
-                  โครง: matchA.usageFrame,
-                  เครื่องใน: matchA.usageOffal,
-                  ขาซี: matchA.usageFeet,
-                }
-              : prev.usageMeat.A,
-          },
-        }));
-
-        // Save bottom Remaining Meat zone directly if AI extracted it
-        const hasRem = (d?: typeof matchA) =>
-          Boolean(
-            d &&
-              ((d.remBB || 0) > 0 ||
-                (d.remBIL || 0) > 0 ||
-                (d.remFL || 0) > 0 ||
-                (d.remWing || 0) > 0 ||
-                (d.remFrame || 0) > 0 ||
-                (d.remOffal || 0) > 0 ||
-                (d.remFeet || 0) > 0)
-          );
-        if (hasRem(matchB) || hasRem(matchA)) {
-          setSalesRemMap((prev) => {
-            const nextDay: SalesRemainingDay = {
-              B: hasRem(matchB)
-                ? {
-                    BB: Math.round(matchB?.remBB || 0),
-                    BIL: Math.round(matchB?.remBIL || 0),
-                    FL: Math.round(matchB?.remFL || 0),
-                    Wing: Math.round(matchB?.remWing || 0),
-                    โครง: Math.round(matchB?.remFrame || 0),
-                    เครื่องใน: Math.round(matchB?.remOffal || 0),
-                    ขาซี: Math.round(matchB?.remFeet || 0),
-                  }
-                : prev[selectedDayKey]?.B || {
-                    BB: 0, BIL: 0, FL: 0, Wing: 0, โครง: 0, เครื่องใน: 0, ขาซี: 0,
-                  },
-              A: hasRem(matchA)
-                ? {
-                    BB: Math.round(matchA?.remBB || 0),
-                    BIL: Math.round(matchA?.remBIL || 0),
-                    FL: Math.round(matchA?.remFL || 0),
-                    Wing: Math.round(matchA?.remWing || 0),
-                    โครง: Math.round(matchA?.remFrame || 0),
-                    เครื่องใน: Math.round(matchA?.remOffal || 0),
-                    ขาซี: Math.round(matchA?.remFeet || 0),
-                  }
-                : prev[selectedDayKey]?.A || {
-                    BB: 0, BIL: 0, FL: 0, Wing: 0, โครง: 0, เครื่องใน: 0, ขาซี: 0,
-                  },
-            };
-            const next = { ...prev, [selectedDayKey]: nextDay };
-            writeSalesRemainingMap(next);
-            return next;
-          });
-        }
-
-        setAiPlanFile(null);
-        setAiPlanText('');
-        showToast(result.summary || 'นำเข้าแผน Planning เรียบร้อยแล้ว');
+        setAiPlanError('ไม่พบข้อมูลแผนเชือดในไฟล์นี้ กรุณาตรวจสอบไฟล์หรือลองเลือกชีทอื่น');
+        return;
       }
+
+      // Group every extracted shift into Sale Day pairs: shift B (D-1) + shift A (D) -> saleDayIso D
+      const groupMap = new Map<string, PlanningPreviewGroup>();
+      result.days.forEach((entry) => {
+        const entryIso = parsePlanningDateIso(entry.dateLabel, activeWeekStartIso, entry.dayIndex);
+        const saleDayIso = entry.shift === 'B' ? addDaysIso(entryIso, 1) : entryIso;
+        const existing = groupMap.get(saleDayIso) || {
+          saleDayIso,
+          totalRemainingKg: 0,
+        };
+        if (entry.shift === 'B') existing.B = entry;
+        else existing.A = entry;
+        existing.totalRemainingKg = sumExtractedRem(existing.B) + sumExtractedRem(existing.A);
+        groupMap.set(saleDayIso, existing);
+      });
+
+      const groups = Array.from(groupMap.values()).sort((a, b) =>
+        a.saleDayIso.localeCompare(b.saleDayIso)
+      );
+      setAiPlanPreview(groups);
+      setAiPlanCheckedIsos(groups.map((g) => g.saleDayIso));
+      setAiPlanSummary(result.summary || `อ่านได้ทั้งหมด ${groups.length} วันขาย`);
+      showToast(`AI อ่านไฟล์สำเร็จ! พบ ${groups.length} วัน — ตรวจตารางแล้วกดยืนยันลงทั้งหมดได้เลย`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ไม่สามารถอ่านไฟล์ Planning ได้';
       setAiPlanError(msg);
@@ -956,6 +1002,131 @@ export const DailyControl: React.FC = () => {
     } finally {
       setAiPlanLoading(false);
     }
+  };
+
+  const handleApplyPlanningPreview = () => {
+    if (!aiPlanPreview || aiPlanCheckedIsos.length === 0) return;
+    const chosen = aiPlanPreview.filter((g) => aiPlanCheckedIsos.includes(g.saleDayIso));
+    if (chosen.length === 0) return;
+
+    const remUpdates: Record<string, SalesRemainingDay> = {};
+
+    chosen.forEach((g) => {
+      const matchB = g.B;
+      const matchA = g.A;
+      savePlan(g.saleDayIso, (prev) => ({
+        ...prev,
+        planning: {
+          B: matchB
+            ? {
+                broilerBirds: matchB.broilerBirds,
+                broilerAvgKg: matchB.broilerAvgKg,
+                gradeCKg: matchB.gradeCKg,
+                caponBirds: matchB.caponBirds,
+                caponAvgKg: matchB.caponAvgKg,
+                caponWholeSaleBirds: matchB.caponWholeSaleBirds,
+                roastBirds: matchB.roastBirds,
+                roastAvgKg: matchB.roastAvgKg,
+                roastWholeSaleBirds: matchB.roastWholeSaleBirds,
+                inloonBirds: matchB.inloonBirds,
+                inloonAvgKg: matchB.inloonAvgKg,
+                inloonWholeSaleBirds: matchB.inloonWholeSaleBirds,
+              }
+            : prev.planning.B,
+          A: matchA
+            ? {
+                broilerBirds: matchA.broilerBirds,
+                broilerAvgKg: matchA.broilerAvgKg,
+                gradeCKg: matchA.gradeCKg,
+                caponBirds: matchA.caponBirds,
+                caponAvgKg: matchA.caponAvgKg,
+                caponWholeSaleBirds: matchA.caponWholeSaleBirds,
+                roastBirds: matchA.roastBirds,
+                roastAvgKg: matchA.roastAvgKg,
+                roastWholeSaleBirds: matchA.roastWholeSaleBirds,
+                inloonBirds: matchA.inloonBirds,
+                inloonAvgKg: matchA.inloonAvgKg,
+                inloonWholeSaleBirds: matchA.inloonWholeSaleBirds,
+              }
+            : prev.planning.A,
+        },
+        usageMeat: {
+          B: matchB
+            ? {
+                BB: matchB.usageBB,
+                BIL: matchB.usageBIL,
+                FL: matchB.usageFL,
+                Wing: matchB.usageWing,
+                โครง: matchB.usageFrame,
+                เครื่องใน: matchB.usageOffal,
+                ขาซี: matchB.usageFeet,
+              }
+            : prev.usageMeat.B,
+          A: matchA
+            ? {
+                BB: matchA.usageBB,
+                BIL: matchA.usageBIL,
+                FL: matchA.usageFL,
+                Wing: matchA.usageWing,
+                โครง: matchA.usageFrame,
+                เครื่องใน: matchA.usageOffal,
+                ขาซี: matchA.usageFeet,
+              }
+            : prev.usageMeat.A,
+        },
+      }));
+
+      if (hasExtractedRem(matchB) || hasExtractedRem(matchA)) {
+        remUpdates[g.saleDayIso] = {
+          B: hasExtractedRem(matchB)
+            ? {
+                BB: Math.round(matchB?.remBB || 0),
+                BIL: Math.round(matchB?.remBIL || 0),
+                FL: Math.round(matchB?.remFL || 0),
+                Wing: Math.round(matchB?.remWing || 0),
+                โครง: Math.round(matchB?.remFrame || 0),
+                เครื่องใน: Math.round(matchB?.remOffal || 0),
+                ขาซี: Math.round(matchB?.remFeet || 0),
+              }
+            : salesRemMap[g.saleDayIso]?.B || {
+                BB: 0, BIL: 0, FL: 0, Wing: 0, โครง: 0, เครื่องใน: 0, ขาซี: 0,
+              },
+          A: hasExtractedRem(matchA)
+            ? {
+                BB: Math.round(matchA?.remBB || 0),
+                BIL: Math.round(matchA?.remBIL || 0),
+                FL: Math.round(matchA?.remFL || 0),
+                Wing: Math.round(matchA?.remWing || 0),
+                โครง: Math.round(matchA?.remFrame || 0),
+                เครื่องใน: Math.round(matchA?.remOffal || 0),
+                ขาซี: Math.round(matchA?.remFeet || 0),
+              }
+            : salesRemMap[g.saleDayIso]?.A || {
+                BB: 0, BIL: 0, FL: 0, Wing: 0, โครง: 0, เครื่องใน: 0, ขาซี: 0,
+              },
+        };
+      }
+    });
+
+    if (Object.keys(remUpdates).length > 0) {
+      setSalesRemMap((prev) => {
+        const next = { ...prev, ...remUpdates };
+        writeSalesRemainingMap(next);
+        return next;
+      });
+    }
+
+    if (!chosen.some((g) => g.saleDayIso === selectedDayKey)) {
+      setSelectedDayKey(chosen[0].saleDayIso);
+    }
+
+    setAiPlanPreview(null);
+    setAiPlanCheckedIsos([]);
+    setAiPlanFile(null);
+    setAiPlanSheets([]);
+    setAiPlanSelectedSheet('');
+    setAiPlanText('');
+    showToast(`นำเข้าแผนแพลนนิ่งครบ ${chosen.length} วันเรียบร้อยแล้ว!`);
   };
 
   const handleAddPlannedTruck = () => {
@@ -1148,11 +1319,18 @@ export const DailyControl: React.FC = () => {
     }
   };
 
-  const tabs: { id: DailyControlTabId; label: string; icon: CuteIconName }[] = [
-    { id: 'planning', label: '1. แพลนนิ่ง (Excel/รูป)', icon: 'analytics' },
-    { id: 'trucks', label: '2. รถจริง LINE', icon: 'truck' },
-    { id: 'dispatch', label: '3. คงเหลือขาย', icon: 'box' },
-    { id: 'cutting', label: 'เสริม: ตัดแต่ง', icon: 'scissors' },
+  const tabs: {
+    id: DailyControlTabId;
+    label: string;
+    sub: string;
+    mobileLabel: string;
+    icon: CuteIconName;
+    chicken: ChickenVariant;
+  }[] = [
+    { id: 'planning', label: '1. แพลนนิ่ง', sub: 'รายสัปดาห์ · ทุกวันเสาร์', mobileLabel: 'แพลนนิ่ง', icon: 'analytics', chicken: 'planning' },
+    { id: 'queue', label: '2. คิวไก่ประกัน', sub: 'รายวัน · แนบไฟล์/แก้คิว', mobileLabel: 'คิวประกัน', icon: 'calendar', chicken: 'queue' },
+    { id: 'trucks', label: '3. ไก่เข้าจริง', sub: 'รายวัน · ลงจาก LINE', mobileLabel: 'ไก่เข้าจริง', icon: 'truck', chicken: 'truck' },
+    { id: 'dispatch', label: '4. เพิ่มเติม', sub: 'เสริม · 5 ช่องทาง/ตัดแต่ง', mobileLabel: 'เพิ่มเติม', icon: 'box', chicken: 'extra' },
   ];
 
   const updatePlanningField = (
@@ -1202,27 +1380,33 @@ export const DailyControl: React.FC = () => {
   };
 
   const stepColors: Record<string, { active: string; idle: string; badge: string; stepNum: string }> = {
-    trucks: {
-      active: 'bg-rose-600 text-white border-rose-600 shadow-sm',
-      idle: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:border-rose-400',
-      badge: 'bg-white/25 text-white',
-      stepNum: '1',
-    },
     planning: {
       active: 'bg-blue-600 text-white border-blue-600 shadow-sm',
       idle: 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800 hover:border-blue-400',
       badge: 'bg-white/25 text-white',
+      stepNum: '1',
+    },
+    queue: {
+      active: 'bg-amber-500 text-white border-amber-500 shadow-sm',
+      idle: 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800 hover:border-amber-400',
+      badge: 'bg-white/25 text-white',
       stepNum: '2',
     },
-    cutting: {
-      active: 'bg-violet-600 text-white border-violet-600 shadow-sm',
-      idle: 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800 hover:border-violet-400',
+    trucks: {
+      active: 'bg-rose-600 text-white border-rose-600 shadow-sm',
+      idle: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:border-rose-400',
       badge: 'bg-white/25 text-white',
       stepNum: '3',
     },
     dispatch: {
-      active: 'bg-emerald-600 text-white border-emerald-600 shadow-sm',
-      idle: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:border-emerald-400',
+      active: 'bg-violet-600 text-white border-violet-600 shadow-sm',
+      idle: 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800 hover:border-violet-400',
+      badge: 'bg-white/25 text-white',
+      stepNum: '4',
+    },
+    cutting: {
+      active: 'bg-violet-600 text-white border-violet-600 shadow-sm',
+      idle: 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800 hover:border-violet-400',
       badge: 'bg-white/25 text-white',
       stepNum: '4',
     },
@@ -1233,8 +1417,20 @@ export const DailyControl: React.FC = () => {
       {/* Vivid Frosted Header with Cute Animated Smoking Truck */}
       <header className="sticky top-[54px] lg:top-0 z-20 bg-white/76 dark:bg-[#0c1222]/76 backdrop-blur-2xl border-b border-white/80 dark:border-white/12 px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs no-print">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 rounded-2xl glass-card-rose flex items-center justify-center shrink-0">
-            <CuteIcon name="truck" size={30} ambient />
+          <div className="w-12 h-12 rounded-2xl glass-card-rose flex items-center justify-center shrink-0">
+            <CuteChickenSprite
+              variant={
+                activeTab === 'planning'
+                  ? 'planning'
+                  : activeTab === 'queue'
+                    ? 'queue'
+                    : activeTab === 'trucks'
+                      ? 'truck'
+                      : 'extra'
+              }
+              size={38}
+              active
+            />
           </div>
           <div className="min-w-0">
             <h1 className="font-display text-[17.5px] md:text-[20px] font-bold bg-gradient-to-r from-slate-900 to-rose-700 dark:from-white dark:to-rose-200 bg-clip-text text-transparent leading-tight truncate">
@@ -1391,118 +1587,121 @@ export const DailyControl: React.FC = () => {
         {/* ANIMATED 4-STEP GLASS WORKFLOW BAR */}
         <nav className="grid grid-cols-2 lg:grid-cols-4 gap-2.5" aria-label="ขั้นตอนการทำงาน">
           {tabs.map((tab) => {
-            const active = activeTab === tab.id;
+            const active =
+              tab.id === 'dispatch'
+                ? activeTab === 'dispatch' || activeTab === 'cutting'
+                : activeTab === tab.id;
             const sc = stepColors[tab.id];
             return (
               <motion.button
                 key={tab.id}
                 type="button"
                 whileHover={{ y: -2, scale: 1.02 }}
-                whileTap={{ scale: 0.95 }}
+                whileTap={{ scale: 0.96 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3.5 py-2.5 rounded-2xl border flex items-center gap-2.5 font-label text-[13.5px] font-bold backdrop-blur-xl transition-all whitespace-nowrap min-w-0 ${
+                className={`px-3.5 py-2.5 rounded-2xl border flex items-center gap-2.5 font-label backdrop-blur-xl transition-all text-left min-w-0 ${
                   active ? `${sc.active} shadow-lg` : `${sc.idle}`
                 }`}
               >
-                <span className="w-8 h-8 rounded-xl bg-white/80 dark:bg-white/15 flex items-center justify-center shrink-0 shadow-2xs">
-                  <CuteIcon name={tab.icon} size={22} ambient={active} />
+                <span className="w-10 h-10 rounded-xl bg-white/90 dark:bg-white/15 flex items-center justify-center shrink-0 shadow-2xs">
+                  <CuteChickenSprite variant={tab.chicken} size={32} active={active} />
                 </span>
-                <span className="truncate">{tab.label}</span>
+                <span className="min-w-0 flex flex-col leading-tight">
+                  <span className="text-[13.5px] font-bold truncate">{tab.label}</span>
+                  <span
+                    className={`text-[11px] font-medium truncate mt-0.5 ${
+                      active ? 'text-white/90' : 'opacity-75'
+                    }`}
+                  >
+                    {tab.sub}
+                  </span>
+                </span>
               </motion.button>
             );
           })}
         </nav>
 
-        {/* Calm Unified Summary Card (Replaces redundant 4 KPI cards + dense boxes) */}
-        {(() => {
-          const internalPlanRows = plan.plannedTrucks.filter((t) => !t.isExternalContract);
-          const matchedRows = ts.rows.filter((r) => r.status === 'matched');
-          const planOnlyRows = ts.rows.filter(
-            (r) => r.status === 'plan-only' && !r.planned?.isExternalContract
-          );
-          const actualOnlyRows = ts.rows.filter((r) => r.status === 'actual-only');
+        {/* SLIM 1-LINE SUMMARY STRIP (Keeps tab content RIGHT above the fold!) */}
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/60 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] font-label">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+              แพลน:{' '}
+              <strong className="text-slate-900 dark:text-white font-mono">
+                {planningBasis.hasBasis
+                  ? `${fmt(planningBasis.meatTotalBirds)} ตัว (${fmt(
+                      planningBasis.meatTotalLiveKg / planningBasis.meatTotalBirds,
+                      2
+                    )} กก.)`
+                  : 'ยังไม่กรอก'}
+              </strong>
+            </span>
+            <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+              ไก่เข้าจริง:{' '}
+              <strong className="text-slate-900 dark:text-white font-mono">
+                {plan.actualTrucks.length > 0 ? `${plan.actualTrucks.length} คัน` : 'รอลง LINE'}
+              </strong>
+            </span>
+            <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+              คงเหลือขาย:{' '}
+              <strong
+                className={`font-mono ${
+                  computed.totalRemainingToSell < 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {fmt(computed.totalRemainingToSell, 0)} กก.
+              </strong>
+            </span>
+          </div>
 
-          return (
-            <PlanningVarianceAlert
-              selectedDayKey={selectedDayKey}
-              shiftBLabel={shiftBLabel}
-              shiftALabel={shiftALabel}
-              planningShiftB={plan.planning.B}
-              planningShiftA={plan.planning.A}
-              basisGroups={planningBasis.groups}
-              meatPlanTotalBirds={planningBasis.meatTotalBirds}
-              meatPlanTotalLiveKg={planningBasis.meatTotalLiveKg}
-              actualTruckChips={planningBasis.actualTruckChips}
-              actualTruckCount={plan.actualTrucks.length}
-              actualMeatBirds={planningBasis.actualMeatBirds}
-              actualMeatLiveKg={planningBasis.actualMeatLiveKg}
-              remainingToSellKg={computed.totalRemainingToSell}
-              internalPlanTruckCount={internalPlanRows.length}
-              matchedTruckCount={matchedRows.length}
-              planOnlyLabels={planOnlyRows.map(
-                (r) => r.planned?.truckPlate || r.truckNo || r.planned?.farm || `${fmt(r.planBirds)} ตัว`
-              )}
-              actualOnlyLabels={actualOnlyRows.map(
-                (r) => r.actual?.truckNo || r.actual?.farm || `${fmt(r.actualBirds)} ตัว`
-              )}
-              avgRows={avgWeightProjection.rows}
-              totalDeltaKg={avgWeightProjection.totalDeltaKg}
-              cutDeltaB={avgWeightProjection.cutDeltaB}
-              cutDeltaA={avgWeightProjection.cutDeltaA}
-              totalCutDelta={avgWeightProjection.totalCutDelta}
-              getBaseRemaining={getBaseRemaining}
-              hasActualData={hasActualData}
-              hasPlanningBasis={planningBasis.hasBasis}
-              isAppliedExternal={isCurrentVarianceApplied}
-              onUpdatePlanningField={updatePlanningField}
-              onApplyAdjustment={handleApplyActualAdjustment}
-              onKeepPlan={() =>
-                showToast('คงเลขแพลนเดิมไว้ก่อน — กดดูแจ้งเตือนผลต่างกลับมาปรับได้ทุกเมื่อ')
-              }
-              onPushToPreorder={handlePushAdjustedToPreorder}
-              onGoToTab={(tab) => setActiveTab(tab)}
-              onSendToSurplus={handleSendToSurplus}
-              showSurplusButton={computed.totalRemainingToSell > 0}
-              {...(() => {
-                const prMap = readCustomerPriorityMap();
-                const flexMap = new Map<string, number>();
-                const vipMap = new Map<string, number>();
-                const prevIdx = (selectedDayIdx + 6) % 7;
-                const shiftBId = `${prevIdx}-B`;
-                const shiftAId = `${selectedDayIdx}-A`;
-                state.reservations.forEach((r) => {
-                  if (r.status === 'ยกเลิก') return;
-                  if (r.shiftId !== shiftBId && r.shiftId !== shiftAId) return;
-                  const name = r.customer.trim();
-                  if (!name) return;
-                  const pr = getCustomerPriority(name, prMap);
-                  if (pr === 'flexible') flexMap.set(name, (flexMap.get(name) || 0) + r.kg);
-                  else if (pr === 'vip') vipMap.set(name, (vipMap.get(name) || 0) + r.kg);
-                });
-                return {
-                  flexibleCustomers: Array.from(flexMap.entries()).map(([name, kg]) => ({ name, kg })),
-                  vipCustomers: Array.from(vipMap.entries()).map(([name, kg]) => ({ name, kg })),
-                  onGoToConfirm: () => setScreen('customer-confirm'),
-                };
-              })()}
-            />
-          );
-        })()}
+          {hasActualData &&
+            hasPlanData &&
+            !isCurrentVarianceApplied &&
+            Math.abs(avgWeightProjection.totalDeltaKg) >= 20 &&
+            activeTab !== 'trucks' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('trucks')}
+                className={`px-3 py-1 rounded-xl text-[12px] font-bold text-white transition-colors ${
+                  avgWeightProjection.totalDeltaKg < 0
+                    ? 'bg-rose-500 hover:bg-rose-600'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                พบผลต่าง {fmtSigned(avgWeightProjection.totalDeltaKg, 0)} กก. → กดตรวจเทียบ
+              </button>
+            )}
+        </div>
 
-        {/* TAB 1: TRUCKS (Plan vs Actual + AI Queue & LINE Reader) */}
-        {activeTab === 'trucks' && (
+        {/* ACTIVE TAB CONTENT (Visibly switches RIGHT below tabs!) */}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeTab === 'cutting' ? 'dispatch' : activeTab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className="flex flex-col gap-4"
+          >
+
+        {/* TAB 2: CONTRACT CHICKEN QUEUE (ไก่ประกัน — upload revisions / edit birds & avg weight) */}
+        {activeTab === 'queue' && (
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               {/* AI Slaughter Queue Importer */}
-              <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 flex flex-col gap-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
+              <section className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-4 flex flex-col gap-3 shadow-xs">
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-white/90 dark:bg-amber-900/50 border border-amber-200 dark:border-amber-700 flex items-center justify-center shrink-0">
+                    <CuteChickenSprite variant="queue" size={34} active />
+                  </div>
                   <div>
-                    <h2 className="font-title text-title-md">
-                      AI นำเข้าตารางคิวไก่เข้าเชือด (แพลน)
+                    <h2 className="font-display text-[17px] font-bold text-amber-950 dark:text-amber-100">
+                      แนบไฟล์คิวไก่ประกัน (Excel / รูป / PDF)
                     </h2>
-                    <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      อัปโหลดรูปหรือไฟล์ Excel คิวไก่ ดึงเวลาเชือด ทะเบียนรถ Lot ฟาร์ม ขาสั่น และจับไก่ขนอัตโนมัติ
+                    <p className="font-body text-[13px] text-amber-900/80 dark:text-amber-200/80">
+                      เวลาไก่ประกันส่งไฟล์คิวมาใหม่หรือแจ้งแก้ไข แนบตรงนี้ได้เลย AI จะดึงจำนวนตัว นน.เฉลี่ย และเวลาเชือดให้อัตโนมัติ
                     </p>
                   </div>
                 </div>
@@ -1511,11 +1710,11 @@ export const DailyControl: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => queueFileRef.current?.click()}
-                    className="flex-1 min-w-[200px] h-11 px-3 rounded-lg border border-dashed border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm flex items-center justify-center gap-2 bg-light-surface-container-low dark:bg-dark-surface-container"
+                    className="flex-1 min-w-[200px] h-11 px-3 rounded-xl border border-dashed border-amber-400 dark:border-amber-700 hover:border-amber-600 font-label text-[13px] font-semibold flex items-center justify-center gap-2 bg-white dark:bg-slate-900"
                   >
                     <CuteIcon name="upload" size={18} />
                     <span className="truncate">
-                      {aiQueueFile ? aiQueueFile.name : 'เลือกรูป / Excel คิวไก่เข้าเชือด'}
+                      {aiQueueFile ? aiQueueFile.name : 'เลือกรูป / Excel คิวไก่ประกัน'}
                     </span>
                   </button>
                   <input
@@ -1529,26 +1728,26 @@ export const DailyControl: React.FC = () => {
                     type="button"
                     disabled={aiQueueLoading || !aiQueueFile}
                     onClick={() => void handleAnalyzeQueue()}
-                    className="h-11 px-4 rounded-lg bg-light-on-surface dark:bg-dark-on-surface text-light-surface dark:text-dark-surface font-label text-label-lg hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                    className="h-11 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-label text-[13px] font-bold disabled:opacity-50 whitespace-nowrap shrink-0 flex items-center gap-1.5"
                   >
                     <CuteIcon name="table" size={18} />
-                    <span>{aiQueueLoading ? 'กำลังอ่านคิว...' : 'อ่านคิวไก่'}</span>
+                    <span>{aiQueueLoading ? 'กำลังอ่านคิว...' : 'ให้ AI อ่านคิวไก่'}</span>
                   </button>
                 </div>
 
                 {aiQueueError && (
                   <div
                     role="alert"
-                    className="rounded-lg bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container px-3 py-2 font-body text-body-md"
+                    className="rounded-xl bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 px-3 py-2 font-body text-[13px]"
                   >
                     {aiQueueError}
                   </div>
                 )}
 
                 {aiQueuePreview && (
-                  <div className="pt-3 border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-2">
+                  <div className="pt-3 border-t border-amber-200 dark:border-amber-800 flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-title text-label-lg">
+                      <p className="font-display text-[13.5px] font-bold">
                         {aiQueuePreview.dateLabel ? `วันที่ ${aiQueuePreview.dateLabel} · ` : ''}
                         {aiQueuePreview.trucks.length} คัน
                         {aiQueuePreview.liveCatch.length > 0
@@ -1559,57 +1758,57 @@ export const DailyControl: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setAiQueuePreview(null)}
-                          className="px-2.5 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm whitespace-nowrap"
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 font-label text-[12px] font-semibold whitespace-nowrap"
                         >
                           ยกเลิก
                         </button>
                         <button
                           type="button"
                           onClick={() => handleImportQueue('append')}
-                          className="px-2.5 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm whitespace-nowrap"
+                          className="px-2.5 py-1.5 rounded-lg border border-amber-400 bg-white dark:bg-slate-800 font-label text-[12px] font-semibold whitespace-nowrap"
                         >
                           เพิ่มต่อท้าย
                         </button>
                         <button
                           type="button"
                           onClick={() => handleImportQueue('replace')}
-                          className="px-3 py-1.5 rounded-lg bg-success text-white font-label text-label-sm whitespace-nowrap"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-label text-[12px] font-bold whitespace-nowrap"
                         >
                           แทนที่คิวแพลนเดิม
                         </button>
                       </div>
                     </div>
-                    <div className="max-h-56 overflow-auto">
-                      <table className="w-full text-left border-collapse text-label-sm">
+                    <div className="max-h-56 overflow-auto rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800">
+                      <table className="w-full text-left border-collapse text-[12.5px]">
                         <thead>
-                          <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                            <th className="py-1.5 pr-2">กะ/เวลา</th>
+                          <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
+                            <th className="py-1.5 pl-3 pr-2">กะ/เวลา</th>
                             <th className="py-1.5 pr-2">ทะเบียน</th>
                             <th className="py-1.5 pr-2">ฟาร์ม / Lot</th>
                             <th className="py-1.5 pr-2 text-right">ตัว</th>
-                            <th className="py-1.5 text-right">เฉลี่ย</th>
+                            <th className="py-1.5 pr-3 text-right">เฉลี่ย</th>
                           </tr>
                         </thead>
                         <tbody>
                           {aiQueuePreview.trucks.map((t, idx) => (
                             <tr
                               key={idx}
-                              className="border-b border-light-outline-variant/50 dark:border-dark-outline-variant/50"
+                              className="border-b border-slate-100 dark:border-slate-800 last:border-b-0"
                             >
-                              <td className="py-1 pr-2 font-mono whitespace-nowrap">
+                              <td className="py-1.5 pl-3 pr-2 font-mono whitespace-nowrap">
                                 {t.shift} {t.slaughterTime || t.queueTime}
                               </td>
-                              <td className="py-1 pr-2 font-mono whitespace-nowrap">
+                              <td className="py-1.5 pr-2 font-mono whitespace-nowrap">
                                 {t.truckPlate || '-'}
                               </td>
-                              <td className="py-1 pr-2 truncate max-w-[180px]">
+                              <td className="py-1.5 pr-2 truncate max-w-[180px]">
                                 {t.isExternalContract ? '[รับจ้าง] ' : ''}
                                 {t.farm} {t.lotNo ? `(${t.lotNo})` : ''}
                               </td>
-                              <td className="py-1 pr-2 text-right font-mono tabular-nums">
+                              <td className="py-1.5 pr-2 text-right font-mono tabular-nums">
                                 {fmt(t.birds)}
                               </td>
-                              <td className="py-1 text-right font-mono tabular-nums">
+                              <td className="py-1.5 pr-3 text-right font-mono tabular-nums">
                                 {fmt(t.avgWeightKg, t.avgWeightKg < 1.2 ? 3 : 2)}
                               </td>
                             </tr>
@@ -1620,11 +1819,314 @@ export const DailyControl: React.FC = () => {
                   </div>
                 )}
 
-                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-auto">
-                  แถวรับจ้างเชือด (เช่น เบทาโกร) จะแยกยอดออกจากไก่โรงงานให้อัตโนมัติ เพื่อให้ตรงกับไฟล์ Planning
+                <p className="font-label text-[12px] text-amber-900/75 dark:text-amber-200/75 mt-auto">
+                  แถวรับจ้างเชือด (เช่น เบทาโกร) จะแยกออกจากไก่โรงงานอัตโนมัติ เพื่อให้ยอดตรงกับไฟล์แพลนนิ่ง
                 </p>
               </section>
 
+              {/* Quick Inline Revision Card: ไก่ประกันแจ้งเปลี่ยนจำนวนตัว/นน.เฉลี่ย? */}
+              <section className="rounded-2xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-dark-surface-container-low p-4 flex flex-col gap-3 shadow-xs">
+                <div>
+                  <h2 className="font-display text-[17px] font-bold text-slate-900 dark:text-white">
+                    แก้ด่วน · ไก่ประกันแจ้งเปลี่ยนจำนวนตัว / นน.เฉลี่ย
+                  </h2>
+                  <p className="font-body text-[13px] text-slate-600 dark:text-slate-300">
+                    ถ้าแจ้งมาทางแชท/โทรศัพท์ พิมพ์แก้ตัวเลขตรงนี้ได้เลย ระบบจะใช้เป็นฐานเทียบกับไก่เข้าจริงทันที
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="rounded-xl border border-orange-200/80 dark:border-orange-800/60 bg-orange-50/45 dark:bg-orange-950/25 p-3 flex flex-col gap-2">
+                    <span className="font-label text-[12px] font-bold text-orange-800 dark:text-orange-200">
+                      กะ B ({shiftBLabel}) · ไก่ตอน
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        value={plan.planning.B.caponBirds || ''}
+                        onChange={(e) => updatePlanningField('B', 'caponBirds', e.target.value)}
+                        placeholder="จำนวนตัว"
+                        className="h-10 rounded-lg border border-orange-200 dark:border-orange-800 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={plan.planning.B.caponAvgKg || ''}
+                        onChange={(e) => updatePlanningField('B', 'caponAvgKg', e.target.value)}
+                        placeholder="นน.เฉลี่ย"
+                        className="h-10 rounded-lg border border-orange-200 dark:border-orange-800 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-blue-200/80 dark:border-blue-800/60 bg-blue-50/45 dark:bg-blue-950/25 p-3 flex flex-col gap-2">
+                    <span className="font-label text-[12px] font-bold text-blue-800 dark:text-blue-200">
+                      กะ A ({shiftALabel}) · ไก่ชำแหละ
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        value={plan.planning.A.broilerBirds || ''}
+                        onChange={(e) => updatePlanningField('A', 'broilerBirds', e.target.value)}
+                        placeholder="จำนวนตัว"
+                        className="h-10 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={plan.planning.A.broilerAvgKg || ''}
+                        onChange={(e) => updatePlanningField('A', 'broilerAvgKg', e.target.value)}
+                        placeholder="นน.เฉลี่ย"
+                        className="h-10 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 flex flex-col gap-2">
+                    <span className="font-label text-[12px] font-bold text-slate-700 dark:text-slate-200">
+                      กะ B ({shiftBLabel}) · ไก่ย่าง
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        value={plan.planning.B.roastBirds || ''}
+                        onChange={(e) => updatePlanningField('B', 'roastBirds', e.target.value)}
+                        placeholder="จำนวนตัว"
+                        className="h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={plan.planning.B.roastAvgKg || ''}
+                        onChange={(e) => updatePlanningField('B', 'roastAvgKg', e.target.value)}
+                        placeholder="นน.เฉลี่ย"
+                        className="h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 flex flex-col gap-2">
+                    <span className="font-label text-[12px] font-bold text-slate-700 dark:text-slate-200">
+                      กะ A ({shiftALabel}) · ไก่ย่างอินลุน
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        value={plan.planning.A.inloonBirds || ''}
+                        onChange={(e) => updatePlanningField('A', 'inloonBirds', e.target.value)}
+                        placeholder="จำนวนตัว"
+                        className="h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={plan.planning.A.inloonAvgKg || ''}
+                        onChange={(e) => updatePlanningField('A', 'inloonAvgKg', e.target.value)}
+                        placeholder="นน.เฉลี่ย"
+                        className="h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono text-[13.5px] font-bold text-right"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            {/* Add & Manage Planned Trucks */}
+            <section className="rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-white dark:bg-dark-surface-container-low p-4 flex flex-col gap-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-[16px] font-bold text-slate-900 dark:text-white">
+                    รายการรถคิวไก่ประกัน ({plan.plannedTrucks.length} คัน)
+                  </h3>
+                  <p className="font-label text-[12px] text-slate-500 dark:text-slate-400">
+                    เพิ่ม/ลบรถในคิวทีละคัน หรือกดดึงยอดรวมไปอัปเดตฐานแพลนวันนี้ได้เลย
+                  </p>
+                </div>
+                {plan.plannedTrucks.some((t) => !t.isExternalContract && t.birds > 0) && (
+                  <button
+                    type="button"
+                    onClick={handleApplyQueueToPlanningBasis}
+                    className="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-label text-[12.5px] font-bold whitespace-nowrap"
+                  >
+                    ดึงยอดรวมจากคิวไปอัปเดตฐานแพลน
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <select
+                  value={newPlanTruck.shift}
+                  onChange={(e) =>
+                    setNewPlanTruck((p) => ({ ...p, shift: e.target.value as ShiftCode }))
+                  }
+                  className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-[13.5px]"
+                >
+                  <option value="A">กะ A (เช้า)</option>
+                  <option value="B">กะ B (ค่ำ)</option>
+                </select>
+                <select
+                  value={newPlanTruck.chickenType}
+                  onChange={(e) =>
+                    setNewPlanTruck((p) => ({
+                      ...p,
+                      chickenType: e.target.value as ChickenType,
+                    }))
+                  }
+                  className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-[13.5px]"
+                >
+                  {CHICKEN_TYPES.map((ct) => (
+                    <option key={ct} value={ct}>
+                      {ct}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  value={newPlanTruck.truckNo}
+                  onChange={(e) => setNewPlanTruck((p) => ({ ...p, truckNo: e.target.value }))}
+                  placeholder="คันที่ (เช่น 7)"
+                  className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-[13.5px]"
+                />
+                <input
+                  type="number"
+                  value={newPlanTruck.birds}
+                  onChange={(e) => setNewPlanTruck((p) => ({ ...p, birds: e.target.value }))}
+                  placeholder="จำนวนตัว"
+                  className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono tabular-nums text-[13.5px]"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  value={newPlanTruck.avgWeightKg}
+                  onChange={(e) =>
+                    setNewPlanTruck((p) => ({ ...p, avgWeightKg: e.target.value }))
+                  }
+                  placeholder="นน.เฉลี่ย (กก.)"
+                  className="h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono tabular-nums text-[13.5px]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPlannedTruck}
+                  className="h-10 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-label text-[13px] font-bold whitespace-nowrap"
+                >
+                  + เพิ่มรถในคิว
+                </button>
+              </div>
+
+              {plan.plannedTrucks.length === 0 ? (
+                <p className="py-6 text-center font-body text-[13px] text-slate-500 dark:text-slate-400">
+                  ยังไม่มีรายการคิวไก่ประกันในวันนี้ — แนบไฟล์ด้านบนหรือเพิ่มคันแรกได้เลย
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {plan.plannedTrucks.map((t) => (
+                    <div key={t.id} className="py-2 flex items-center justify-between gap-2 text-[13.5px]">
+                      <span className="truncate font-mono tabular-nums">
+                        {t.isExternalContract ? '[รับจ้าง] ' : ''}
+                        #{t.truckNo || '-'} · กะ {t.shift} · {t.chickenType}
+                        {t.farm ? ` · ${t.farm}` : ''} · {fmt(t.birds)} ตัว ×{' '}
+                        {fmt(t.avgWeightKg, 2)} = {fmt(t.birds * t.avgWeightKg, 2)} กก.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          savePlan(selectedDayKey, (p) => ({
+                            ...p,
+                            plannedTrucks: p.plannedTrucks.filter((x) => x.id !== t.id),
+                          }))
+                        }
+                        className="text-slate-400 hover:text-rose-600 shrink-0 p-1"
+                        aria-label="ลบรถแพลน"
+                      >
+                        <CuteIcon name="trash" size={18} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 3: DAILY ACTUAL TRUCKS (ไก่เข้าจริงทุกวัน — Nong Kai variance card + LINE & manual entry) */}
+        {activeTab === 'trucks' && (
+          <div className="flex flex-col gap-4">
+            {/* Nong Kai Real-Time Comparison Card right where Actual Trucks are entered! */}
+            {(() => {
+              const internalPlanRows = plan.plannedTrucks.filter((t) => !t.isExternalContract);
+              const matchedRows = ts.rows.filter((r) => r.status === 'matched');
+              const planOnlyRows = ts.rows.filter(
+                (r) => r.status === 'plan-only' && !r.planned?.isExternalContract
+              );
+              const actualOnlyRows = ts.rows.filter((r) => r.status === 'actual-only');
+
+              return (
+                <PlanningVarianceAlert
+                  selectedDayKey={selectedDayKey}
+                  shiftBLabel={shiftBLabel}
+                  shiftALabel={shiftALabel}
+                  planningShiftB={plan.planning.B}
+                  planningShiftA={plan.planning.A}
+                  basisGroups={planningBasis.groups}
+                  meatPlanTotalBirds={planningBasis.meatTotalBirds}
+                  meatPlanTotalLiveKg={planningBasis.meatTotalLiveKg}
+                  actualTruckChips={planningBasis.actualTruckChips}
+                  actualTruckCount={plan.actualTrucks.length}
+                  actualMeatBirds={planningBasis.actualMeatBirds}
+                  actualMeatLiveKg={planningBasis.actualMeatLiveKg}
+                  remainingToSellKg={computed.totalRemainingToSell}
+                  internalPlanTruckCount={internalPlanRows.length}
+                  matchedTruckCount={matchedRows.length}
+                  planOnlyLabels={planOnlyRows.map(
+                    (r) => r.planned?.truckPlate || r.truckNo || r.planned?.farm || `${fmt(r.planBirds)} ตัว`
+                  )}
+                  actualOnlyLabels={actualOnlyRows.map(
+                    (r) => r.actual?.truckNo || r.actual?.farm || `${fmt(r.actualBirds)} ตัว`
+                  )}
+                  avgRows={avgWeightProjection.rows}
+                  totalDeltaKg={avgWeightProjection.totalDeltaKg}
+                  cutDeltaB={avgWeightProjection.cutDeltaB}
+                  cutDeltaA={avgWeightProjection.cutDeltaA}
+                  totalCutDelta={avgWeightProjection.totalCutDelta}
+                  getBaseRemaining={getBaseRemaining}
+                  hasActualData={hasActualData}
+                  hasPlanningBasis={planningBasis.hasBasis}
+                  isAppliedExternal={isCurrentVarianceApplied}
+                  onUpdatePlanningField={updatePlanningField}
+                  onApplyAdjustment={handleApplyActualAdjustment}
+                  onKeepPlan={() =>
+                    showToast('คงเลขแพลนเดิมไว้ก่อน — กดดูแจ้งเตือนผลต่างกลับมาปรับได้ทุกเมื่อ')
+                  }
+                  onPushToPreorder={handlePushAdjustedToPreorder}
+                  onGoToTab={(tab) => setActiveTab(tab)}
+                  onSendToSurplus={handleSendToSurplus}
+                  showSurplusButton={computed.totalRemainingToSell > 0}
+                  {...(() => {
+                    const prMap = readCustomerPriorityMap();
+                    const flexMap = new Map<string, number>();
+                    const vipMap = new Map<string, number>();
+                    const prevIdx = (selectedDayIdx + 6) % 7;
+                    const shiftBId = `${prevIdx}-B`;
+                    const shiftAId = `${selectedDayIdx}-A`;
+                    state.reservations.forEach((r) => {
+                      if (r.status === 'ยกเลิก') return;
+                      if (r.shiftId !== shiftBId && r.shiftId !== shiftAId) return;
+                      const name = r.customer.trim();
+                      if (!name) return;
+                      const pr = getCustomerPriority(name, prMap);
+                      if (pr === 'flexible') flexMap.set(name, (flexMap.get(name) || 0) + r.kg);
+                      else if (pr === 'vip') vipMap.set(name, (vipMap.get(name) || 0) + r.kg);
+                    });
+                    return {
+                      flexibleCustomers: Array.from(flexMap.entries()).map(([name, kg]) => ({ name, kg })),
+                      vipCustomers: Array.from(vipMap.entries()).map(([name, kg]) => ({ name, kg })),
+                      onGoToConfirm: () => setScreen('customer-confirm'),
+                    };
+                  })()}
+                />
+              );
+            })()}
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               {/* AI LINE Reader */}
               <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1758,6 +2260,124 @@ export const DailyControl: React.FC = () => {
                   </div>
                 </div>
               )}
+              </section>
+
+              {/* Add Actual Truck (Right beside AI LINE Reader for instant daily entry!) */}
+              <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 flex flex-col gap-3">
+                <div>
+                  <h3 className="font-title text-title-md">
+                    กรอกรถไก่เข้าจริงทีละคัน ({plan.actualTrucks.length} คัน)
+                  </h3>
+                  <p className="font-body text-[12.5px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    ถ้าไม่อยากวางแชท LINE พิมพ์จำนวนตัวและนน.เฉลี่ยจริงของแต่ละคันตรงนี้ได้เลย
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <select
+                    value={newActualTruck.shift}
+                    onChange={(e) =>
+                      setNewActualTruck((p) => ({ ...p, shift: e.target.value as ShiftCode }))
+                    }
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-2 text-body-md"
+                  >
+                    <option value="A">กะ A (เช้า)</option>
+                    <option value="B">กะ B (ค่ำ)</option>
+                  </select>
+                  <select
+                    value={newActualTruck.chickenType}
+                    onChange={(e) =>
+                      setNewActualTruck((p) => ({
+                        ...p,
+                        chickenType: e.target.value as ChickenType,
+                      }))
+                    }
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-2 text-body-md"
+                  >
+                    {CHICKEN_TYPES.map((ct) => (
+                      <option key={ct} value={ct}>
+                        {ct}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={newActualTruck.truckNo}
+                    onChange={(e) => setNewActualTruck((p) => ({ ...p, truckNo: e.target.value }))}
+                    placeholder="คันที่ (เช่น 7)"
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 text-body-md"
+                  />
+                  <input
+                    value={newActualTruck.farm}
+                    onChange={(e) => setNewActualTruck((p) => ({ ...p, farm: e.target.value }))}
+                    placeholder="ชื่อฟาร์ม"
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 text-body-md"
+                  />
+                  <input
+                    type="number"
+                    value={newActualTruck.birds}
+                    onChange={(e) => setNewActualTruck((p) => ({ ...p, birds: e.target.value }))}
+                    placeholder="จำนวนตัวจริง"
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={newActualTruck.avgWeightKg}
+                    onChange={(e) =>
+                      setNewActualTruck((p) => ({ ...p, avgWeightKg: e.target.value }))
+                    }
+                    placeholder="นน.เฉลี่ยจริง (กก.)"
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
+                  />
+                  <input
+                    type="number"
+                    value={newActualTruck.boxes}
+                    onChange={(e) => setNewActualTruck((p) => ({ ...p, boxes: e.target.value }))}
+                    placeholder="กล่อง"
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
+                  />
+                  <input
+                    value={newActualTruck.catchingTeam}
+                    onChange={(e) =>
+                      setNewActualTruck((p) => ({ ...p, catchingTeam: e.target.value }))
+                    }
+                    placeholder="ทีมจับ"
+                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 text-body-md"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddActualTruck}
+                    className="h-10 rounded-lg bg-brand-red text-white font-label text-label-sm whitespace-nowrap"
+                  >
+                    + เพิ่มรถจริง
+                  </button>
+                </div>
+
+                {plan.actualTrucks.length > 0 && (
+                  <div className="divide-y divide-light-outline-variant/60 dark:divide-dark-outline-variant/60 max-h-52 overflow-auto">
+                    {plan.actualTrucks.map((t) => (
+                      <div key={t.id} className="py-1.5 flex items-center justify-between gap-2 text-body-md">
+                        <span className="truncate font-mono tabular-nums">
+                          #{t.truckNo || '-'} · กะ {t.shift} · {t.farm || t.chickenType} ·{' '}
+                          {fmt(t.birds)} ตัว × {fmt(t.avgWeightKg, 2)} ={' '}
+                          {fmt(t.birds * t.avgWeightKg, 2)} กก.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            savePlan(selectedDayKey, (p) => ({
+                              ...p,
+                              actualTrucks: p.actualTrucks.filter((x) => x.id !== t.id),
+                            }))
+                          }
+                          className="text-light-on-surface-variant hover:text-brand-red shrink-0"
+                          aria-label="ลบรถจริง"
+                        >
+                          <CuteIcon name="trash" size={18} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </section>
             </div>
 
@@ -2046,228 +2666,27 @@ export const DailyControl: React.FC = () => {
               )}
             </section>
 
-            {/* Manual Add Forms: Plan Truck & Actual Truck */}
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {/* Add Planned Truck */}
-              <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 flex flex-col gap-3">
-                <h3 className="font-title text-title-md">
-                  เพิ่ม / จัดการรถแพลน ({plan.plannedTrucks.length} คัน)
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  <select
-                    value={newPlanTruck.shift}
-                    onChange={(e) =>
-                      setNewPlanTruck((p) => ({ ...p, shift: e.target.value as ShiftCode }))
-                    }
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-2 text-body-md"
-                  >
-                    <option value="A">กะ A (เช้า)</option>
-                    <option value="B">กะ B (ค่ำ)</option>
-                  </select>
-                  <select
-                    value={newPlanTruck.chickenType}
-                    onChange={(e) =>
-                      setNewPlanTruck((p) => ({
-                        ...p,
-                        chickenType: e.target.value as ChickenType,
-                      }))
-                    }
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-2 text-body-md"
-                  >
-                    {CHICKEN_TYPES.map((ct) => (
-                      <option key={ct} value={ct}>
-                        {ct}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    value={newPlanTruck.truckNo}
-                    onChange={(e) => setNewPlanTruck((p) => ({ ...p, truckNo: e.target.value }))}
-                    placeholder="คันที่ (เช่น 7)"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 text-body-md"
-                  />
-                  <input
-                    type="number"
-                    value={newPlanTruck.birds}
-                    onChange={(e) => setNewPlanTruck((p) => ({ ...p, birds: e.target.value }))}
-                    placeholder="จำนวนตัว"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={newPlanTruck.avgWeightKg}
-                    onChange={(e) =>
-                      setNewPlanTruck((p) => ({ ...p, avgWeightKg: e.target.value }))
-                    }
-                    placeholder="นน.เฉลี่ย (กก.)"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddPlannedTruck}
-                    className="h-10 rounded-lg bg-light-on-surface dark:bg-dark-on-surface text-light-surface dark:text-dark-surface font-label text-label-sm whitespace-nowrap"
-                  >
-                    + เพิ่มรถแพลน
-                  </button>
-                </div>
-
-                {plan.plannedTrucks.length > 0 && (
-                  <div className="divide-y divide-light-outline-variant/60 dark:divide-dark-outline-variant/60">
-                    {plan.plannedTrucks.map((t) => (
-                      <div key={t.id} className="py-1.5 flex items-center justify-between gap-2 text-body-md">
-                        <span className="truncate font-mono tabular-nums">
-                          #{t.truckNo || '-'} · กะ {t.shift} · {t.chickenType} · {fmt(t.birds)} ตัว ×{' '}
-                          {fmt(t.avgWeightKg, 2)} = {fmt(t.birds * t.avgWeightKg, 2)} กก.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            savePlan(selectedDayKey, (p) => ({
-                              ...p,
-                              plannedTrucks: p.plannedTrucks.filter((x) => x.id !== t.id),
-                            }))
-                          }
-                          className="text-light-on-surface-variant hover:text-brand-red shrink-0"
-                          aria-label="ลบรถแพลน"
-                        >
-                          <CuteIcon name="trash" size={18} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-
-              {/* Add Actual Truck */}
-              <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 flex flex-col gap-3">
-                <h3 className="font-title text-title-md">
-                  เพิ่ม / จัดการรถจริง ({plan.actualTrucks.length} คัน)
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  <select
-                    value={newActualTruck.shift}
-                    onChange={(e) =>
-                      setNewActualTruck((p) => ({ ...p, shift: e.target.value as ShiftCode }))
-                    }
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-2 text-body-md"
-                  >
-                    <option value="A">กะ A (เช้า)</option>
-                    <option value="B">กะ B (ค่ำ)</option>
-                  </select>
-                  <select
-                    value={newActualTruck.chickenType}
-                    onChange={(e) =>
-                      setNewActualTruck((p) => ({
-                        ...p,
-                        chickenType: e.target.value as ChickenType,
-                      }))
-                    }
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-2 text-body-md"
-                  >
-                    {CHICKEN_TYPES.map((ct) => (
-                      <option key={ct} value={ct}>
-                        {ct}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    value={newActualTruck.truckNo}
-                    onChange={(e) => setNewActualTruck((p) => ({ ...p, truckNo: e.target.value }))}
-                    placeholder="คันที่ (เช่น 7)"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 text-body-md"
-                  />
-                  <input
-                    value={newActualTruck.farm}
-                    onChange={(e) => setNewActualTruck((p) => ({ ...p, farm: e.target.value }))}
-                    placeholder="ชื่อฟาร์ม"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 text-body-md"
-                  />
-                  <input
-                    type="number"
-                    value={newActualTruck.birds}
-                    onChange={(e) => setNewActualTruck((p) => ({ ...p, birds: e.target.value }))}
-                    placeholder="จำนวนตัวจริง"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={newActualTruck.avgWeightKg}
-                    onChange={(e) =>
-                      setNewActualTruck((p) => ({ ...p, avgWeightKg: e.target.value }))
-                    }
-                    placeholder="นน.เฉลี่ยจริง (กก.)"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
-                  />
-                  <input
-                    type="number"
-                    value={newActualTruck.boxes}
-                    onChange={(e) => setNewActualTruck((p) => ({ ...p, boxes: e.target.value }))}
-                    placeholder="กล่อง"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono tabular-nums text-body-md"
-                  />
-                  <input
-                    value={newActualTruck.catchingTeam}
-                    onChange={(e) =>
-                      setNewActualTruck((p) => ({ ...p, catchingTeam: e.target.value }))
-                    }
-                    placeholder="ทีมจับ"
-                    className="h-10 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 text-body-md"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddActualTruck}
-                    className="h-10 rounded-lg bg-brand-red text-white font-label text-label-sm whitespace-nowrap"
-                  >
-                    + เพิ่มรถจริง
-                  </button>
-                </div>
-
-                {plan.actualTrucks.length > 0 && (
-                  <div className="divide-y divide-light-outline-variant/60 dark:divide-dark-outline-variant/60">
-                    {plan.actualTrucks.map((t) => (
-                      <div key={t.id} className="py-1.5 flex items-center justify-between gap-2 text-body-md">
-                        <span className="truncate font-mono tabular-nums">
-                          #{t.truckNo || '-'} · กะ {t.shift} · {t.farm || t.chickenType} ·{' '}
-                          {fmt(t.birds)} ตัว × {fmt(t.avgWeightKg, 2)} ={' '}
-                          {fmt(t.birds * t.avgWeightKg, 2)} กก.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            savePlan(selectedDayKey, (p) => ({
-                              ...p,
-                              actualTrucks: p.actualTrucks.filter((x) => x.id !== t.id),
-                            }))
-                          }
-                          className="text-light-on-surface-variant hover:text-brand-red shrink-0"
-                          aria-label="ลบรถจริง"
-                        >
-                          <CuteIcon name="trash" size={18} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </div>
           </div>
         )}
 
         {/* TAB 2: SALES-FIRST PLANNING (Only the 2 zones Sales uses!) */}
         {activeTab === 'planning' && (
           <div className="flex flex-col gap-4">
-            {/* AI Planning Importer */}
+            {/* AI Planning Importer (1 File -> All Days Preview & Confirm!) */}
             <section className="rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 p-4 flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-[17px] font-bold text-blue-950 dark:text-blue-100">
-                    นำเข้าไฟล์ Planning (อ่านเฉพาะโซน นน.เฉลี่ย + Remaining Meat)
-                  </h2>
-                  <p className="font-body text-[13px] text-blue-800/85 dark:text-blue-200/85">
-                    อัปโหลดรูปหรือ Excel แพลนนิ่ง ระบบดึงยอดหักศูนย์กระจายสินค้าแล้วพร้อมน้ำหนักเฉลี่ยให้ทันที
-                  </p>
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-white/90 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-700 flex items-center justify-center shrink-0">
+                    <CuteChickenSprite variant="planning" size={34} active />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-[17px] font-bold text-blue-950 dark:text-blue-100">
+                      แนบไฟล์ Planning 1 ไฟล์ (ขึ้นครบทุกวันในชีทให้อัตโนมัติ)
+                    </h2>
+                    <p className="font-body text-[13px] text-blue-800/85 dark:text-blue-200/85">
+                      รองรับ Excel (.xlsx / .xls / .csv), รูปภาพ และ PDF — ระบบจะโชว์ตารางให้ตรวจทุกวันก่อนกดยืนยัน
+                    </p>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -2276,31 +2695,135 @@ export const DailyControl: React.FC = () => {
                     className="h-10 px-3.5 rounded-xl bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-700 hover:border-blue-500 font-label text-[13px] font-semibold flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <CuteIcon name="upload" size={18} />
-                    <span>{aiPlanFile ? aiPlanFile.name : 'เลือกไฟล์ Planning'}</span>
+                    <span>{aiPlanFile ? aiPlanFile.name : 'เลือกไฟล์ Excel / รูป'}</span>
                   </button>
                   <input
                     ref={planFileRef}
                     type="file"
                     accept=".xlsx,.xls,.csv,.pdf,image/*,.txt"
                     className="hidden"
-                    onChange={(e) => setAiPlanFile(e.target.files?.[0] || null)}
+                    onChange={(e) => void handleSelectPlanningFile(e.target.files?.[0] || null)}
                   />
+                  {aiPlanSheets.length > 1 && (
+                    <select
+                      aria-label="เลือกชีทสัปดาห์ในไฟล์ Excel"
+                      value={aiPlanSelectedSheet}
+                      onChange={(e) => setAiPlanSelectedSheet(e.target.value)}
+                      className="h-10 px-3 rounded-xl bg-white dark:bg-slate-800 border border-blue-300 dark:border-blue-700 font-label text-[13px] font-bold text-blue-900 dark:text-blue-100"
+                    >
+                      {aiPlanSheets.map((name) => (
+                        <option key={name} value={name}>
+                          ชีท: {name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     type="button"
                     disabled={aiPlanLoading}
                     onClick={() => void handleAnalyzePlanning()}
                     className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-label text-[13px] font-bold disabled:opacity-60 whitespace-nowrap transition-colors"
                   >
-                    {aiPlanLoading ? 'กำลังอ่านไฟล์...' : 'ให้ AI อ่าน Planning'}
+                    {aiPlanLoading ? 'กำลังอ่านไฟล์...' : 'ให้ AI อ่านทุกวัน'}
                   </button>
                 </div>
               </div>
+
               {aiPlanError && (
                 <div
                   role="alert"
                   className="rounded-xl bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 px-3 py-2 font-body text-[13px]"
                 >
                   {aiPlanError}
+                </div>
+              )}
+
+              {/* Multi-day Preview & Confirm Table */}
+              {aiPlanPreview && aiPlanPreview.length > 0 && (
+                <div className="rounded-2xl border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+                  <div className="px-4 py-3 bg-blue-600 text-white flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-display text-[14.5px] font-bold">
+                        พบข้อมูลแพลนนิ่งทั้งหมด {aiPlanPreview.length} วันขาย
+                      </p>
+                      <p className="font-label text-[11.5px] text-white/90">{aiPlanSummary}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiPlanPreview(null);
+                          setAiPlanCheckedIsos([]);
+                        }}
+                        className="h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 font-label text-[12.5px] font-semibold"
+                      >
+                        ยกเลิก
+                      </button>
+                      <button
+                        type="button"
+                        disabled={aiPlanCheckedIsos.length === 0}
+                        onClick={handleApplyPlanningPreview}
+                        className="h-9 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-label text-[12.5px] font-bold disabled:opacity-45 shadow-xs"
+                      >
+                        ยืนยันลงทั้งหมด {aiPlanCheckedIsos.length} วัน
+                      </button>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[13px] border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 font-label text-[11.5px] text-slate-600 dark:text-slate-300">
+                          <th className="py-2 pl-4 pr-2 text-left">เลือก</th>
+                          <th className="py-2 px-2 text-left">วันขาย</th>
+                          <th className="py-2 px-2 text-right">กะ B (ไก่ตอน)</th>
+                          <th className="py-2 px-2 text-right">กะ A (ไก่ชำแหละ)</th>
+                          <th className="py-2 pl-2 pr-4 text-right">Remaining รวม</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {aiPlanPreview.map((g) => {
+                          const checked = aiPlanCheckedIsos.includes(g.saleDayIso);
+                          return (
+                            <tr
+                              key={g.saleDayIso}
+                              className="border-b border-slate-100 dark:border-slate-800 last:border-b-0"
+                            >
+                              <td className="py-2 pl-4 pr-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setAiPlanCheckedIsos((prev) =>
+                                      prev.includes(g.saleDayIso)
+                                        ? prev.filter((x) => x !== g.saleDayIso)
+                                        : [...prev, g.saleDayIso]
+                                    )
+                                  }
+                                  className="w-4 h-4 accent-emerald-600"
+                                />
+                              </td>
+                              <td className="py-2 px-2 font-semibold whitespace-nowrap">
+                                {formatFullThaiDate(g.saleDayIso)}
+                              </td>
+                              <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                                {g.B?.caponBirds
+                                  ? `${fmt(g.B.caponBirds)} ตัว (${fmt(g.B.caponAvgKg, 2)})`
+                                  : '—'}
+                              </td>
+                              <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                                {g.A?.broilerBirds
+                                  ? `${fmt(g.A.broilerBirds)} ตัว (${fmt(g.A.broilerAvgKg, 2)})`
+                                  : '—'}
+                              </td>
+                              <td className="py-2 pl-2 pr-4 text-right font-mono font-bold tabular-nums text-blue-700 dark:text-blue-300">
+                                {g.totalRemainingKg > 0 ? `${fmt(g.totalRemainingKg)} กก.` : 'คำนวณจากสูตร'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </section>
@@ -2715,7 +3238,35 @@ export const DailyControl: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 3: SALES-FRIENDLY CUTTING (7 Core Cuts + Custom Add/Remove + Optional 13 Factory SKUs) */}
+        {/* TAB 4 SUB-HEADER: MORE TOOLS (5 Channels / Cutting) */}
+        {(activeTab === 'dispatch' || activeTab === 'cutting') && (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-violet-200/80 dark:border-violet-800/70 bg-violet-50/60 dark:bg-violet-950/30 p-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('dispatch')}
+              className={`h-9 px-4 rounded-xl font-label text-[13px] font-bold transition-colors ${
+                activeTab === 'dispatch'
+                  ? 'bg-violet-600 text-white shadow-xs'
+                  : 'bg-white/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-white'
+              }`}
+            >
+              ตารางจ่าย 5 ช่องทาง (คงเหลือขาย)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('cutting')}
+              className={`h-9 px-4 rounded-xl font-label text-[13px] font-bold transition-colors ${
+                activeTab === 'cutting'
+                  ? 'bg-violet-600 text-white shadow-xs'
+                  : 'bg-white/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-white'
+              }`}
+            >
+              ตัดแต่งชิ้นส่วนเสริม &amp; สูตรโรงงาน 13 SKU
+            </button>
+          </div>
+        )}
+
+        {/* TAB 4A: SALES-FRIENDLY CUTTING (7 Core Cuts + Custom Add/Remove + Optional 13 Factory SKUs) */}
         {activeTab === 'cutting' && (
           <div className="flex flex-col gap-4">
             {/* Friendly Explanation Card: Where did 13 SKU come from? */}
@@ -3426,12 +3977,17 @@ export const DailyControl: React.FC = () => {
             </section>
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Mobile Bottom Tab Navigation */}
       <nav className="lg:hidden fixed bottom-2 left-2 right-2 z-30 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-2xl grid grid-cols-4 h-16 px-1">
         {tabs.map((tab) => {
-          const active = activeTab === tab.id;
+          const active =
+            tab.id === 'dispatch'
+              ? activeTab === 'dispatch' || activeTab === 'cutting'
+              : activeTab === tab.id;
           return (
             <button
               key={tab.id}
@@ -3443,9 +3999,9 @@ export const DailyControl: React.FC = () => {
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
               }`}
             >
-              <CuteIcon name={tab.icon} size={22} ambient={active} />
+              <CuteChickenSprite variant={tab.chicken} size={26} active={active} />
               <span className="font-label text-[11px] leading-tight truncate max-w-full">
-                {tab.label}
+                {tab.mobileLabel}
               </span>
             </button>
           );

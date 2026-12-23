@@ -73,7 +73,7 @@ interface PlanningVarianceAlertProps {
   onApplyAdjustment: () => void;
   onKeepPlan: () => void;
   onPushToPreorder: () => void;
-  onGoToTab: (tab: 'trucks' | 'planning') => void;
+  onGoToTab: (tab: 'trucks' | 'planning' | 'queue') => void;
   onSendToSurplus?: () => void;
   showSurplusButton?: boolean;
   flexibleCustomers?: { name: string; kg: number }[];
@@ -458,13 +458,22 @@ export const PlanningVarianceAlert: React.FC<PlanningVarianceAlertProps> = ({
                 <p className="font-display text-[14px] font-bold text-sky-900 dark:text-sky-100">
                   แก้จำนวนตัว &amp; น้ำหนักเฉลี่ย (ตามคิวไก่ประกันล่าสุด)
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onGoToTab('planning')}
-                  className="font-label text-[12px] font-semibold text-sky-700 dark:text-sky-300 hover:underline"
-                >
-                  ไปอัปโหลดไฟล์ Excel แพลนนิ่ง →
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onGoToTab('queue')}
+                    className="font-label text-[12px] font-semibold text-amber-700 dark:text-amber-300 hover:underline"
+                  >
+                    แนบไฟล์คิวไก่ประกัน →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onGoToTab('planning')}
+                    className="font-label text-[12px] font-semibold text-sky-700 dark:text-sky-300 hover:underline"
+                  >
+                    ไฟล์ Excel แพลนนิ่ง →
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="rounded-xl bg-white dark:bg-slate-900 p-3 flex flex-col gap-2 border border-orange-200/70 dark:border-orange-800/60">

@@ -294,7 +294,19 @@ async function parseAnalyzeResponse<T>(res: Response, fallbackMsg: string): Prom
   return parsed;
 }
 
-export async function prepareDocumentForAi(file: File): Promise<PreparedDocumentInput> {
+export async function listExcelSheetNames(file: File): Promise<string[]> {
+  const lowerName = file.name.toLowerCase();
+  if (!lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) return [];
+  const buf = await readFileAsArrayBuffer(file);
+  const XLSX = await import('xlsx');
+  const workbook = XLSX.read(buf, { type: 'array', bookSheets: true });
+  return workbook.SheetNames || [];
+}
+
+export async function prepareDocumentForAi(
+  file: File,
+  options?: { preferredSheetName?: string }
+): Promise<PreparedDocumentInput> {
   const lowerName = file.name.toLowerCase();
   const mime = file.type || '';
 
@@ -302,7 +314,11 @@ export async function prepareDocumentForAi(file: File): Promise<PreparedDocument
     const buf = await readFileAsArrayBuffer(file);
     const XLSX = await import('xlsx');
     const workbook = XLSX.read(buf, { type: 'array' });
-    const sheetsText = workbook.SheetNames.slice(0, 5)
+    const targetNames =
+      options?.preferredSheetName && workbook.SheetNames.includes(options.preferredSheetName)
+        ? [options.preferredSheetName]
+        : workbook.SheetNames.slice(0, 5);
+    const sheetsText = targetNames
       .map((sheetName) => {
         const sheet = workbook.Sheets[sheetName];
         const csv = XLSX.utils.sheet_to_csv(sheet, { blankrows: false });
@@ -501,8 +517,11 @@ export async function analyzePlanningDocument(params: {
   weekStartDate: string;
   file?: File | null;
   pastedText?: string;
+  preferredSheetName?: string;
 }): Promise<{ result: PlanningExtractionResult; prepared: PreparedDocumentInput | null }> {
-  const prepared = params.file ? await prepareDocumentForAi(params.file) : null;
+  const prepared = params.file
+    ? await prepareDocumentForAi(params.file, { preferredSheetName: params.preferredSheetName })
+    : null;
   const combinedText = [prepared?.textContent, params.pastedText?.trim()]
     .filter(Boolean)
     .join('\n\n');

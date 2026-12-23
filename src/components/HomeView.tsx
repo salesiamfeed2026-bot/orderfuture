@@ -18,7 +18,8 @@ import {
   getSundayIsoOf,
 } from '../utils/dateHelpers';
 import { computeTruckComparison } from '../utils/dailyControlEngine';
-import { CuteIcon, type CuteIconName } from './CuteIcons';
+import { CuteIcon } from './CuteIcons';
+import { CuteChickenSprite, type ChickenVariant } from './CuteChickenSprite';
 import {
   AnimatedNumber,
   AnimatedProgressBar,
@@ -57,6 +58,7 @@ export const HomeView: React.FC = () => {
   const {
     state,
     setScreen,
+    openDailyControl,
     setPreorderTab,
     setPreorderReserveMode,
     user,
@@ -206,19 +208,25 @@ export const HomeView: React.FC = () => {
     };
   }, [queueStats]);
 
-  const saturdaySteps: { num: string; title: string; desc: string; icon: CuteIconName; onClick: () => void }[] = [
+  const saturdaySteps: {
+    num: string;
+    title: string;
+    desc: string;
+    chicken: ChickenVariant;
+    onClick: () => void;
+  }[] = [
     {
       num: '1',
-      title: 'รับไฟล์แพลนนิ่ง & คิวไก่',
-      desc: 'อัปโหลดรูปหรือ Excel แพลนนิ่งกับตารางคิวไก่',
-      icon: 'upload',
-      onClick: () => setScreen('daily-control'),
+      title: 'ไฟล์แพลนนิ่งสัปดาห์',
+      desc: 'แนบ Excel หรือรูป 1 ไฟล์ ขึ้นครบทุกวันในชีทให้อัตโนมัติ',
+      chicken: 'planning',
+      onClick: () => openDailyControl('planning'),
     },
     {
       num: '2',
       title: 'หักศูนย์กระจายสินค้า',
       desc: 'หักยอดศูนย์และช่องทางออก เพื่อดูยอดผลิตสุทธิ',
-      icon: 'remove-cart',
+      chicken: 'table',
       onClick: () => {
         setPreorderTab('deduct');
         setScreen('preorder-hub');
@@ -226,41 +234,47 @@ export const HomeView: React.FC = () => {
     },
     {
       num: '3',
-      title: 'หักยอดลูกค้า & ดูเหลือขาย',
-      desc: 'เช็กตารางทั้งสัปดาห์ว่าเหลือขายได้เท่าไหร่',
-      icon: 'table',
-      onClick: () => setScreen('preorder-desktop'),
-    },
-    {
-      num: '4',
       title: `หยอดลูกค้าล่วงหน้า (กัน ${safetyBufferPct}%)`,
-      desc: 'ลงยอดจองล่วงหน้า พร้อมเผื่อของเหลือกันไก่ไม่ตรงแพลน',
-      icon: 'calendar',
+      desc: 'ลงยอดจอง 14 กะ พร้อมเผื่อของเหลือกันไก่ไม่ตรงแพลน',
+      chicken: 'preorder',
       onClick: () => {
         setPreorderTab('reserve');
         setPreorderReserveMode('single');
         setScreen('preorder-hub');
       },
     },
+    {
+      num: '4',
+      title: 'ส่งคอนเฟิร์ม LINE จบวันอาทิตย์',
+      desc: 'ไล่ติ๊กเช็กลิสต์และส่งการ์ดสรุปยอดให้ลูกค้าครบทุกคน',
+      chicken: 'confirm',
+      onClick: () => setScreen('customer-confirm'),
+    },
   ];
 
-  const dailySteps: { num: string; title: string; desc: string; icon: CuteIconName; onClick: () => void }[] = [
+  const dailySteps: {
+    num: string;
+    title: string;
+    desc: string;
+    chicken: ChickenVariant;
+    onClick: () => void;
+  }[] = [
     {
       num: '1',
-      title: 'เช็คคิวไก่เข้าเชือด',
+      title: 'คิวไก่ประกันวันนี้',
       desc:
         queueStats.internalPlanCount > 0
-          ? `ในคิว ${queueStats.internalPlanCount} คัน · รอรถ ${queueStats.planOnlyCount} · เพิ่ม ${queueStats.actualOnlyCount}`
-          : 'ตรวจสอบว่ามีลด เพิ่ม หรือแก้ไขคิวไก่และจับไก่ขนไหม',
-      icon: 'truck',
-      onClick: () => setScreen('daily-control'),
+          ? `ในคิว ${queueStats.internalPlanCount} คัน · แนบไฟล์แก้หรือเปลี่ยนจำนวนตัว/นน.`
+          : 'เปิดเมื่อมีไฟล์แก้ไข หรือแจ้งเปลี่ยนจำนวนตัว–นน.เฉลี่ย',
+      chicken: 'queue',
+      onClick: () => openDailyControl('queue'),
     },
     {
       num: '2',
-      title: 'เทียบแพลน & แนวทางจัดการ',
+      title: 'ลงไก่เข้าจริง (LINE) & เทียบแพลน',
       desc: `${dailyAdvice.label} — ${dailyAdvice.sub}`,
-      icon: 'analytics',
-      onClick: () => setScreen('daily-control'),
+      chicken: 'truck',
+      onClick: () => openDailyControl('trucks'),
     },
     {
       num: '3',
@@ -268,8 +282,8 @@ export const HomeView: React.FC = () => {
       desc:
         totalSurplusRemainingKg > 0
           ? `เหลือรอขาย ${totalSurplusRemainingKg.toLocaleString()} กก. · กดส่งราคาให้ลูกค้า`
-          : 'อัปเดตของเหลือ ส่งราคาลูกค้า และสรุปข้อเสนอส่งหัวหน้า',
-      icon: 'sell',
+          : 'อัปเดตของเหลือ ส่งราคาลูกค้า และรวมเคสลด/ยกเลิกออเดอร์',
+      chicken: 'surplus',
       onClick: () => setScreen('daily-surplus'),
     },
   ];
@@ -288,13 +302,9 @@ export const HomeView: React.FC = () => {
       <StaggerItem>
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <motion.div
-              whileHover={{ rotate: [0, -8, 8, 0], scale: 1.08 }}
-              whileTap={{ scale: 0.9 }}
-              className="w-12 h-12 rounded-2xl glass-card-amber flex items-center justify-center shrink-0"
-            >
-              <CuteIcon name="chicken" size={32} ambient />
-            </motion.div>
+            <div className="w-14 h-14 rounded-2xl glass-card-amber flex items-center justify-center shrink-0">
+              <CuteChickenSprite variant="home" size={44} active />
+            </div>
             <div>
               <h1 className="font-display text-[25px] md:text-[31px] font-bold bg-gradient-to-r from-slate-900 via-rose-700 to-sky-700 dark:from-white dark:via-rose-200 dark:to-emerald-200 bg-clip-text text-transparent leading-tight text-balance">
                 {isTodaySaturday ? 'วันเสาร์ · เตรียมแพลนสัปดาห์ใหม่' : 'ภาพรวมงานขายไก่สด'}
@@ -404,7 +414,7 @@ export const HomeView: React.FC = () => {
 
       {/* Adorable Live Cruising Poultry Truck Strip */}
       <StaggerItem>
-        <CruisingTruckStrip onOpenDaily={() => setScreen('daily-control')} />
+        <CruisingTruckStrip onOpenDaily={() => openDailyControl('trucks')} />
       </StaggerItem>
 
       {/* Alerts / Toast */}
@@ -454,7 +464,7 @@ export const HomeView: React.FC = () => {
               <span className="font-label text-[13px] font-semibold text-sky-900 dark:text-sky-200">
                 ผลิตสัปดาห์นี้
               </span>
-              <CuteIcon name="factory" size={30} ambient />
+              <CuteChickenSprite variant="planning" size={34} />
             </div>
             <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
               <AnimatedNumber value={totalWeeklyProductionKg} />
@@ -479,7 +489,7 @@ export const HomeView: React.FC = () => {
               >
                 {isWeeklyShortfall ? 'ขาดผลิตสะสม' : 'คงเหลือพร้อมขาย'}
               </span>
-              <CuteIcon name={isWeeklyShortfall ? 'error' : 'check'} size={30} ambient />
+              <CuteChickenSprite variant={isWeeklyShortfall ? 'truck' : 'confirm'} size={34} active={isWeeklyShortfall} />
             </div>
             <p
               className={`font-mono text-[27px] font-bold mt-2 leading-none ${
@@ -505,7 +515,7 @@ export const HomeView: React.FC = () => {
               <span className="font-label text-[13px] font-semibold text-amber-900 dark:text-amber-200">
                 ของเหลือรอขาย
               </span>
-              <CuteIcon name="sell" size={30} ambient />
+              <CuteChickenSprite variant="surplus" size={34} />
             </div>
             <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
               <AnimatedNumber value={totalSurplusRemainingKg} />
@@ -527,7 +537,7 @@ export const HomeView: React.FC = () => {
               <span className="font-label text-[13px] font-semibold text-violet-900 dark:text-violet-200">
                 ออเดอร์รอลงยอด
               </span>
-              <CuteIcon name="inbox" size={30} ambient />
+              <CuteChickenSprite variant="queue" size={34} active={pendingOrdersCount > 0} />
             </div>
             <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
               <AnimatedNumber value={pendingOrdersCount} />
@@ -543,19 +553,19 @@ export const HomeView: React.FC = () => {
       {/* TWO VIVID WORKFLOW BOARDS: Saturday (4 Steps) & Daily (3 Steps) */}
       <StaggerItem>
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch" aria-label="ขั้นตอนงานหลักและงานรายวัน">
-          {/* LEFT: งานทุกวันเสาร์ (4 ขั้นตอน) */}
+          {/* LEFT: งานรายสัปดาห์ (เสาร์–อาทิตย์) */}
           <div className="glass-card-sky rounded-3xl p-5 flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="font-label text-[12px] font-bold text-sky-700 dark:text-sky-300">
-                  ทำทุกวันเสาร์ · วางแผนทั้งสัปดาห์
+                  ทำทุกวันเสาร์–อาทิตย์ · วางแผนทั้งสัปดาห์
                 </p>
                 <h2 className="font-display text-[21px] font-bold text-slate-900 dark:text-white leading-snug mt-0.5">
-                  งานหลัก (4 ขั้นตอน)
+                  งานรายสัปดาห์ (4 ขั้นตอน)
                 </h2>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-white/75 dark:bg-sky-500/20 border border-sky-200/90 dark:border-sky-400/35 flex items-center justify-center shadow-sm shrink-0">
-                <CuteIcon name="calendar" size={30} ambient />
+              <div className="w-13 h-13 rounded-2xl bg-white/75 dark:bg-sky-500/20 border border-sky-200/90 dark:border-sky-400/35 flex items-center justify-center shadow-sm shrink-0">
+                <CuteChickenSprite variant="planning" size={40} active />
               </div>
             </div>
 
@@ -564,14 +574,14 @@ export const HomeView: React.FC = () => {
                 <motion.button
                   key={step.num}
                   type="button"
-                  whileHover={{ x: 6, scale: 1.01 }}
+                  whileHover={{ x: 6, scale: 1.015 }}
                   whileTap={{ scale: 0.975 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                   onClick={step.onClick}
-                  className="group w-full p-3 rounded-2xl bg-white/65 dark:bg-white/[0.06] hover:bg-white/95 dark:hover:bg-white/12 border border-white/80 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
+                  className="group w-full p-3 rounded-2xl bg-white/70 dark:bg-white/[0.06] hover:bg-white dark:hover:bg-white/12 border border-white/85 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-sky-500/12 dark:bg-sky-400/18 flex items-center justify-center shrink-0">
-                    <CuteIcon name={step.icon} size={26} />
+                  <div className="w-11 h-11 rounded-2xl bg-sky-500/10 dark:bg-sky-400/15 flex items-center justify-center shrink-0">
+                    <CuteChickenSprite variant={step.chicken} size={34} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="font-label text-[14.5px] font-bold text-slate-900 dark:text-white leading-tight truncate">
@@ -589,7 +599,7 @@ export const HomeView: React.FC = () => {
             </div>
           </div>
 
-          {/* RIGHT: งานรายวัน (3 ขั้นตอน) */}
+          {/* RIGHT: งานรายวัน (ทำทุกวัน) */}
           <div className="glass-card-rose rounded-3xl p-5 flex flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -600,8 +610,8 @@ export const HomeView: React.FC = () => {
                   งานรายวัน (3 ขั้นตอน)
                 </h2>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-white/75 dark:bg-rose-500/20 border border-rose-200/90 dark:border-rose-400/35 flex items-center justify-center shadow-sm shrink-0">
-                <CuteIcon name="truck" size={32} ambient />
+              <div className="w-13 h-13 rounded-2xl bg-white/75 dark:bg-rose-500/20 border border-rose-200/90 dark:border-rose-400/35 flex items-center justify-center shadow-sm shrink-0">
+                <CuteChickenSprite variant="truck" size={40} active />
               </div>
             </div>
 
@@ -610,14 +620,14 @@ export const HomeView: React.FC = () => {
                 <motion.button
                   key={step.num}
                   type="button"
-                  whileHover={{ x: 6, scale: 1.01 }}
+                  whileHover={{ x: 6, scale: 1.015 }}
                   whileTap={{ scale: 0.975 }}
                   transition={{ type: 'spring', stiffness: 420, damping: 24 }}
                   onClick={step.onClick}
-                  className="group w-full p-3 rounded-2xl bg-white/65 dark:bg-white/[0.06] hover:bg-white/95 dark:hover:bg-white/12 border border-white/80 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
+                  className="group w-full p-3 rounded-2xl bg-white/70 dark:bg-white/[0.06] hover:bg-white dark:hover:bg-white/12 border border-white/85 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-rose-500/12 dark:bg-rose-400/18 flex items-center justify-center shrink-0">
-                    <CuteIcon name={step.icon} size={26} />
+                  <div className="w-11 h-11 rounded-2xl bg-rose-500/10 dark:bg-rose-400/15 flex items-center justify-center shrink-0">
+                    <CuteChickenSprite variant={step.chicken} size={34} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="font-label text-[14.5px] font-bold text-slate-900 dark:text-white leading-tight truncate">
@@ -640,7 +650,7 @@ export const HomeView: React.FC = () => {
 
             <div className="pt-3 border-t border-rose-200/70 dark:border-white/12 text-[12.5px] text-slate-700 dark:text-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span className="font-label flex items-center gap-1.5">
-                <CuteIcon name="truck" size={20} />
+                <CuteChickenSprite variant="queue" size={22} />
                 <span>
                   คิววัน{DAYS_SHORT[selectedSummaryDay]} ({formatSaleDayNumMonth(state.weekStartDate, selectedSummaryDay)}):{' '}
                   <strong className="font-mono tabular-nums">
@@ -651,10 +661,10 @@ export const HomeView: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => setScreen('daily-control')}
+                onClick={() => openDailyControl('trucks')}
                 className="font-label font-bold text-brand-red dark:text-rose-300 hover:underline whitespace-nowrap shrink-0"
               >
-                เปิดเช็กคิว →
+                ลงไก่เข้าจริง →
               </button>
             </div>
           </div>
@@ -902,34 +912,44 @@ export const HomeView: React.FC = () => {
               </h3>
               {[
                 {
-                  id: 'preorder-desktop' as const,
+                  key: 's-table',
                   title: 'ตารางคอมพ์ 14 กะ',
                   desc: 'เปิดดูทั้งสัปดาห์แบบตารางกว้าง',
-                  icon: 'table' as CuteIconName,
+                  chicken: 'table' as ChickenVariant,
+                  onClick: () => setScreen('preorder-desktop'),
                 },
                 {
-                  id: 'customer-confirm' as const,
+                  key: 's-extra',
+                  title: '5 ช่องทาง / ตัดแต่งเสริม',
+                  desc: 'ตารางจ่ายโรงงาน 13 SKU และสูตรตัดแต่ง',
+                  chicken: 'extra' as ChickenVariant,
+                  onClick: () => openDailyControl('dispatch'),
+                },
+                {
+                  key: 's-confirm',
                   title: 'สรุปคอนเฟิร์มลูกค้า',
                   desc: 'ส่งข้อความยืนยันยอดและราคา',
-                  icon: 'fact-check' as CuteIconName,
+                  chicken: 'confirm' as ChickenVariant,
+                  onClick: () => setScreen('customer-confirm'),
                 },
                 {
-                  id: 'settings' as const,
+                  key: 's-settings',
                   title: 'ตั้งค่าสินค้า & ส่วนลด',
                   desc: 'แก้ราคาประกาศ ส่วนลด และเชื่อมทีม',
-                  icon: 'settings' as CuteIconName,
+                  chicken: 'settings' as ChickenVariant,
+                  onClick: () => setScreen('settings'),
                 },
               ].map((link) => (
                 <motion.button
-                  key={link.id}
+                  key={link.key}
                   type="button"
-                  whileHover={{ x: 6, scale: 1.01 }}
+                  whileHover={{ x: 6, scale: 1.015 }}
                   whileTap={{ scale: 0.975 }}
-                  onClick={() => setScreen(link.id)}
-                  className="group w-full p-3 rounded-2xl hover:bg-white/75 dark:hover:bg-white/10 flex items-center gap-3 text-left transition-colors"
+                  onClick={link.onClick}
+                  className="group w-full p-3 rounded-2xl hover:bg-white/80 dark:hover:bg-white/10 flex items-center gap-3 text-left transition-colors"
                 >
                   <div className="glass-control w-11 h-11 rounded-2xl flex items-center justify-center shrink-0">
-                    <CuteIcon name={link.icon} size={26} />
+                    <CuteChickenSprite variant={link.chicken} size={32} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="font-label text-[14px] font-bold text-slate-900 dark:text-white truncate">

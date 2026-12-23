@@ -11,6 +11,7 @@ interface NongKaiCompanionProps {
 
 const SCREEN_GREETINGS: Record<ScreenId, string[]> = {
   login: ['กรอกรหัสเลยจ้า!'],
+  'mode-select': ['เลือกโหมดทำงานเลย!'],
   home: ['วันนี้ลุยยอดไหนดี?', 'สู้ๆ นะครับ!', 'จิ้มน้องได้นะ!'],
   'daily-control': ['เช็กคิวรถกันเลย!', 'นน.เฉลี่ยพร้อมแล้ว', 'ส่งไวทันใจ!'],
   'preorder-hub': ['รดน้ำออเดอร์ให้งอกงาม!', 'จองล่วงหน้าไม่พลาด!', '14 กะพร้อมลุย!'],

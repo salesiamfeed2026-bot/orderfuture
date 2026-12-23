@@ -23,6 +23,7 @@ import type {
   ApprovalRequestType,
   ApprovalStatus,
   ArchivedWeekSummary,
+  DailyControlTabId,
   DiscountRules,
   PendingOrder,
   PendingOrderItem,
@@ -42,6 +43,7 @@ import type {
   SurplusTabId,
   WeeklyAllocationStrategy,
   WeeklyPlanSnapshot,
+  WorkMode,
 } from '../types';
 
 export const DAYS_FULL = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'] as const;
@@ -1279,6 +1281,13 @@ interface AppContextValue {
   setPreorderReserveMode: (mode: PreorderReserveMode) => void;
   surplusTab: SurplusTabId;
   setSurplusTab: (tab: SurplusTabId) => void;
+  dailyControlTab: DailyControlTabId;
+  setDailyControlTab: (tab: DailyControlTabId) => void;
+  openDailyControl: (tab: DailyControlTabId) => void;
+  workMode: WorkMode;
+  setWorkMode: (mode: WorkMode) => void;
+  enterWorkMode: (mode: WorkMode) => void;
+  openModeSelect: () => void;
   isDark: boolean;
   toggleTheme: () => void;
   setDarkTheme: (dark: boolean) => void;
@@ -1930,6 +1939,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [preorderTab, setPreorderTab] = useState<PreorderTabId>('prod');
   const [preorderReserveMode, setPreorderReserveMode] = useState<PreorderReserveMode>('queue');
   const [surplusTab, setSurplusTab] = useState<SurplusTabId>('stock');
+  const [dailyControlTab, setDailyControlTab] = useState<DailyControlTabId>('planning');
+  const [workMode, setWorkMode] = useState<WorkMode>('all');
+  const openDailyControl = (tab: DailyControlTabId) => {
+    setDailyControlTab(tab);
+    setScreen('daily-control');
+  };
+  const enterWorkMode = (mode: WorkMode) => {
+    setWorkMode(mode);
+    if (mode === 'weekly') {
+      setDailyControlTab('planning');
+      setScreen('daily-control');
+    } else if (mode === 'daily') {
+      setDailyControlTab('queue');
+      setScreen('daily-control');
+    } else {
+      setScreen('home');
+    }
+  };
+  const openModeSelect = () => {
+    setScreen('mode-select');
+  };
   const [isUnlocked, setIsUnlocked] = useState(!!initialQueryConfirm);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selectedConfirmCustomer, setSelectedConfirmCustomer] = useState<string>(
@@ -3097,7 +3127,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const unlockWithPin = (pinAttempt: string) => {
     if (pinAttempt === state.pin || pinAttempt === '') {
       setIsUnlocked(true);
-      setScreen('home');
+      setScreen('mode-select');
       return true;
     }
     return false;
@@ -3106,6 +3136,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lockApp = () => {
     setIsUnlocked(false);
     setIsDark(true);
+    setWorkMode('all');
     setScreen('login');
   };
 
@@ -6847,6 +6878,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPreorderReserveMode,
     surplusTab,
     setSurplusTab,
+    dailyControlTab,
+    setDailyControlTab,
+    openDailyControl,
+    workMode,
+    setWorkMode,
+    enterWorkMode,
+    openModeSelect,
     isDark,
     toggleTheme,
     setDarkTheme,

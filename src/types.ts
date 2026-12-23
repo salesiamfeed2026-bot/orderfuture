@@ -1,5 +1,6 @@
 export type ScreenId =
   | 'login'
+  | 'mode-select'
   | 'home'
   | 'daily-control'
   | 'preorder-hub'
@@ -8,9 +9,11 @@ export type ScreenId =
   | 'customer-confirm'
   | 'settings';
 
+export type WorkMode = 'all' | 'weekly' | 'daily';
+
 export type PreorderTabId = 'prod' | 'deduct' | 'reserve' | 'audit' | 'docs';
 export type SurplusTabId = 'stock' | 'bids' | 'boss' | 'analyze';
-export type DailyControlTabId = 'trucks' | 'planning' | 'cutting' | 'dispatch';
+export type DailyControlTabId = 'trucks' | 'planning' | 'queue' | 'cutting' | 'dispatch';
 export type ShiftCode = 'A' | 'B';
 export type ReservationStatus = 'จอง' | 'คอนเฟิร์ม' | 'ยกเลิก';
 export type SurplusCondition = 'ปกติ' | 'ดี' | 'พอใช้' | 'ควรรีบขาย';

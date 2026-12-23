@@ -7,6 +7,7 @@ import {
 } from '../store/useAppStore';
 import { motion } from 'motion/react';
 import { CuteIcon } from './CuteIcons';
+import { CuteChickenSprite } from './CuteChickenSprite';
 
 export const SystemSettings: React.FC = () => {
   const {
@@ -86,8 +87,8 @@ export const SystemSettings: React.FC = () => {
           >
             <CuteIcon name="arrow-back" size={20} />
           </motion.button>
-          <div className="w-10 h-10 rounded-2xl glass-card-violet items-center justify-center shrink-0 hidden sm:flex">
-            <CuteIcon name="settings" size={24} ambient />
+          <div className="w-11 h-11 rounded-2xl glass-card-violet items-center justify-center shrink-0 hidden sm:flex">
+            <CuteChickenSprite variant="settings" size={34} active />
           </div>
           <div className="min-w-0">
             <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-violet-600 via-fuchsia-600 to-sky-600 dark:from-violet-300 dark:via-fuchsia-300 dark:to-sky-300 bg-clip-text text-transparent">
