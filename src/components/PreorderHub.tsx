@@ -40,6 +40,12 @@ import {
   saveLocalApprovalAttachment,
 } from '../utils/aiDocumentClient';
 import {
+  CUSTOMER_PRIORITY_META,
+  getCustomerPriority,
+  readCustomerPriorityMap,
+} from '../utils/customerOpsStore';
+import { CancelToResellModal } from './CancelToResellModal';
+import {
   formatFullThaiDate,
   formatShortThaiDayDate,
   getDayOfWeekOf,
@@ -158,6 +164,7 @@ export const PreorderHub: React.FC = () => {
   const [userPinnedShiftKey, setUserPinnedShiftKey] = useState<string | null>(null);
   const [resProduct, setResProduct] = useState(state.products[0] || 'อก');
   const [resKg, setResKg] = useState('');
+  const [cancelResellResId, setCancelResellResId] = useState<string | null>(null);
   const [resUseAnnouncedPrice, setResUseAnnouncedPrice] = useState(true);
   const [resPrice, setResPrice] = useState('');
   const [resPaid, setResPaid] = useState(false);
@@ -3836,6 +3843,18 @@ export const PreorderHub: React.FC = () => {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <h4 className="font-title text-title-md">{item.customer}</h4>
+                            {(() => {
+                              const pr = getCustomerPriority(item.customer, readCustomerPriorityMap());
+                              if (pr === 'normal') return null;
+                              const meta = CUSTOMER_PRIORITY_META[pr];
+                              return (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full border font-label text-[10.5px] font-bold whitespace-nowrap ${meta.badgeClass}`}
+                                >
+                                  {meta.shortLabel}
+                                </span>
+                              );
+                            })()}
                             {item.status !== 'ยกเลิก' && (
                               <span
                                 className={`px-2 py-0.5 rounded-full font-label text-[11px] whitespace-nowrap ${
@@ -4205,6 +4224,13 @@ export const PreorderHub: React.FC = () => {
                               คอนเฟิร์ม
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setCancelResellResId(item.id)}
+                            className="px-3 py-1.5 min-h-[36px] rounded-sm bg-amber-500 hover:bg-amber-600 text-white font-label text-label-sm font-semibold"
+                          >
+                            ลด/ยกเลิก → ขายต่อ
+                          </button>
                           <button
                             type="button"
                             onClick={() => setReservationStatus(item.id, 'ยกเลิก')}
@@ -5445,6 +5471,14 @@ export const PreorderHub: React.FC = () => {
             : null
         }
         onClose={() => setModalEditResId(null)}
+      />
+      <CancelToResellModal
+        reservation={
+          cancelResellResId
+            ? state.reservations.find((r) => r.id === cancelResellResId) || null
+            : null
+        }
+        onClose={() => setCancelResellResId(null)}
       />
     </div>
   );

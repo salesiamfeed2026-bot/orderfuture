@@ -12,6 +12,15 @@ import {
 import type { ReservationItem, ShiftCode } from '../types';
 import { isItemAnnouncedPrice } from '../utils/customerExcelSummary';
 import { getWeekdayColor } from '../utils/weekdayColors';
+import {
+  CUSTOMER_PRIORITY_META,
+  getCustomerPriority,
+  readCustomerPriorityMap,
+  readSafetyBufferPct,
+  setCustomerPriority,
+  type CustomerPriority,
+} from '../utils/customerOpsStore';
+import { CancelToResellModal } from './CancelToResellModal';
 import { CuteIcon } from './CuteIcons';
 
 interface ReservationEditModalProps {
@@ -48,6 +57,8 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
   const [priceInput, setPriceInput] = useState('');
   const [useAnnouncedPrice, setUseAnnouncedPrice] = useState(false);
   const [paid, setPaid] = useState(false);
+  const [priority, setPriority] = useState<CustomerPriority>('normal');
+  const [showCancelResell, setShowCancelResell] = useState(false);
 
   useEffect(() => {
     if (!reservation) return;
@@ -64,6 +75,8 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
     setUseAnnouncedPrice(isAnnounced);
     setPriceInput(isAnnounced ? '' : String(reservation.price));
     setPaid(!!reservation.paid);
+    setPriority(getCustomerPriority(reservation.customer, readCustomerPriorityMap()));
+    setShowCancelResell(false);
   }, [reservation, initialShift, state.products]);
 
   useEffect(() => {
@@ -121,6 +134,66 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
   const cleanPrice = useAnnouncedPrice ? 0 : Math.max(0, Math.round(Number(priceInput) || 0));
   const lineTotal = cleanKg * cleanPrice;
   const projectedRemaining = activeSlotInfo.availableKg - cleanKg;
+  const bufferPct = readSafetyBufferPct();
+  const activeShiftStockObj =
+    shiftCode === 'A' ? dayInfo.currAShiftStock : dayInfo.tonightBShiftStock;
+  const activeRow = activeShiftStockObj.rows.find(
+    (r) => normalizeProductBaseName(r.product) === baseProd
+  );
+  const activeTotalCapacityKg = Math.max(
+    0,
+    activeRow?.netSupplyKg ?? activeSlotInfo.availableKg
+  );
+  const safetyBufferKg = Math.round(activeTotalCapacityKg * (bufferPct / 100));
+  const safeMaxSellKg = Math.max(0, Math.round(activeSlotInfo.availableKg - safetyBufferKg));
+  const isOverStock = projectedRemaining < 0;
+  const isEatingBuffer = !isOverStock && safetyBufferKg > 0 && projectedRemaining < safetyBufferKg;
+
+  // Find another open shift (same day other shift first, then other days) that can cover cleanKg
+  const altShiftSuggestion = useMemo(() => {
+    if (!isOverStock && !isEatingBuffer) return null;
+    const otherCode: ShiftCode = shiftCode === 'A' ? 'B' : 'A';
+    const otherInfo = otherCode === 'A' ? slotAInfo : slotBInfo;
+    if (!otherInfo.isClosed && otherInfo.availableKg >= cleanKg) {
+      return {
+        dayIndex,
+        shiftCode: otherCode,
+        availableKg: otherInfo.availableKg,
+        label: `วัน${DAYS_SHORT[dayIndex]} กะ ${otherCode} (เหลือ ${otherInfo.availableKg.toLocaleString()} กก.)`,
+      };
+    }
+    for (const d of SALE_DAY_ORDER) {
+      for (const sc of ['B', 'A'] as ShiftCode[]) {
+        if (d === dayIndex && sc === shiftCode) continue;
+        const dInfo = getSaleDayInfo(d);
+        const closed = sc === 'A' ? dInfo.isCurrAClosed : dInfo.isCurrBClosed;
+        if (closed) continue;
+        const st = sc === 'A' ? dInfo.currAShiftStock : dInfo.tonightBShiftStock;
+        const r = st.rows.find((row) => normalizeProductBaseName(row.product) === baseProd);
+        const avail = r?.signedRemainingKg ?? 0;
+        if (avail >= cleanKg) {
+          return {
+            dayIndex: d,
+            shiftCode: sc,
+            availableKg: avail,
+            label: `วัน${DAYS_SHORT[d]} ${formatThaiDayNumMonth(state.weekStartDate, d)} กะ ${sc} (เหลือ ${avail.toLocaleString()} กก.)`,
+          };
+        }
+      }
+    }
+    return null;
+  }, [
+    isOverStock,
+    isEatingBuffer,
+    shiftCode,
+    slotAInfo,
+    slotBInfo,
+    dayIndex,
+    cleanKg,
+    getSaleDayInfo,
+    baseProd,
+    state.weekStartDate,
+  ]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -396,15 +469,102 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
             </span>
             <span
               className={
-                projectedRemaining < 0
-                  ? 'text-light-error dark:text-dark-error font-semibold'
-                  : 'text-success dark:text-success-container font-semibold'
+                isOverStock
+                  ? 'text-rose-600 dark:text-rose-400 font-bold'
+                  : isEatingBuffer
+                    ? 'text-amber-600 dark:text-amber-400 font-bold'
+                    : 'text-success dark:text-success-container font-semibold'
               }
             >
-              {projectedRemaining < 0
+              {isOverStock
                 ? `หลังแก้จะขาด ${Math.abs(projectedRemaining).toLocaleString()} กก.`
-                : `หลังแก้เหลือ ${projectedRemaining.toLocaleString()} กก.`}
+                : isEatingBuffer
+                  ? `เหลือ ${projectedRemaining.toLocaleString()} กก. (ต่ำกว่ากันสำรอง ${bufferPct}%)`
+                  : `หลังแก้เหลือ ${projectedRemaining.toLocaleString()} กก.`}
             </span>
+          </div>
+
+          {/* 1-Click Shortage / Safety Buffer Helper */}
+          {(isOverStock || isEatingBuffer) && (
+            <div
+              className={`rounded-xl border p-3 flex flex-col gap-2 ${
+                isOverStock
+                  ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <CuteIcon name="warning" size={18} className="mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-display text-[13px] font-bold text-slate-900 dark:text-white">
+                    {isOverStock
+                      ? `ของกะนี้ไม่พอ ${Math.abs(projectedRemaining).toLocaleString()} กก. — เลือกทางแก้ด่วนได้เลย`
+                      : `ระวัง! ใกล้เหลือ 0 (แนะนำกันสำรอง ${bufferPct}% ≈ ${safetyBufferKg.toLocaleString()} กก.)`}
+                  </p>
+                  {altShiftSuggestion && (
+                    <p className="font-body text-[11.5px] text-slate-600 dark:text-slate-300 mt-0.5">
+                      พบยอดว่างพอทบได้ที่: <strong>{altShiftSuggestion.label}</strong>
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {altShiftSuggestion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDayIndex(altShiftSuggestion.dayIndex);
+                      setShiftCode(altShiftSuggestion.shiftCode);
+                      showToast(`สลับไปรอบ ${altShiftSuggestion.label} แล้ว`);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-label text-[11.5px] font-bold"
+                  >
+                    ย้ายไป {DAYS_SHORT[altShiftSuggestion.dayIndex]} กะ {altShiftSuggestion.shiftCode}
+                  </button>
+                )}
+                {safeMaxSellKg > 0 && safeMaxSellKg < cleanKg && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKgInput(String(safeMaxSellKg));
+                      showToast(`ปรับยอดเป็น ${safeMaxSellKg.toLocaleString()} กก. เหลือกันสำรอง ${bufferPct}%`);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-label text-[11.5px] font-bold"
+                  >
+                    ปรับเหลือ {safeMaxSellKg.toLocaleString()} กก. (กันสำรองไว้)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Customer Priority Tag (ห้ามตัด / ปกติ / เลื่อนได้) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-light-outline-variant dark:border-dark-outline-variant bg-slate-50/70 dark:bg-slate-800/40">
+            <span className="font-label text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+              กลุ่มลูกค้า (เวลาไก่ขาด):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {(['vip', 'normal', 'flexible'] as CustomerPriority[]).map((pKey) => {
+                const meta = CUSTOMER_PRIORITY_META[pKey];
+                const isActive = priority === pKey;
+                return (
+                  <button
+                    key={pKey}
+                    type="button"
+                    onClick={() => {
+                      setPriority(pKey);
+                      setCustomerPriority(customer.trim() || reservation.customer, pKey);
+                      showToast(`ตั้งป้าย "${meta.shortLabel}" ให้ ${customer.trim() || reservation.customer} แล้ว`);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border font-label text-[11.5px] font-bold transition-all ${
+                      isActive ? meta.activeBtnClass : meta.badgeClass
+                    }`}
+                  >
+                    {meta.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Payment Status Toggle */}
@@ -426,17 +586,28 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
 
         {/* Footer Actions */}
         <div className="px-4 py-3 border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center justify-between gap-2 bg-light-surface-container-low dark:bg-dark-surface-container rounded-b-xl">
-          <button
-            type="button"
-            onClick={handleCancelOrder}
-            className={`min-h-[40px] px-3 rounded-md font-label text-label-sm ${
-              reservation.status === 'ยกเลิก'
-                ? 'bg-success-container text-on-success-container'
-                : 'bg-light-error-container text-light-on-error-container'
-            }`}
-          >
-            {reservation.status === 'ยกเลิก' ? 'กู้คืนรายการนี้' : 'ยกเลิกบิลคืนสต็อก'}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleCancelOrder}
+              className={`min-h-[40px] px-3 rounded-md font-label text-label-sm ${
+                reservation.status === 'ยกเลิก'
+                  ? 'bg-success-container text-on-success-container'
+                  : 'bg-light-error-container text-light-on-error-container'
+              }`}
+            >
+              {reservation.status === 'ยกเลิก' ? 'กู้คืนรายการนี้' : 'ยกเลิกบิลคืนสต็อก'}
+            </button>
+            {reservation.status !== 'ยกเลิก' && (
+              <button
+                type="button"
+                onClick={() => setShowCancelResell(true)}
+                className="min-h-[40px] px-3 rounded-md bg-amber-500 hover:bg-amber-600 text-white font-label text-label-sm font-semibold"
+              >
+                ลด/ยกเลิก → หาคนซื้อใหม่
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-2 ml-auto">
             <button
               type="button"
@@ -455,6 +626,13 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
           </div>
         </div>
       </form>
+      <CancelToResellModal
+        reservation={showCancelResell ? reservation : null}
+        onClose={() => {
+          setShowCancelResell(false);
+          onClose();
+        }}
+      />
     </div>
   );
 

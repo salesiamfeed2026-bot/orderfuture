@@ -15,6 +15,18 @@ import {
 import { exportCustomerSummaryPdf, exportProductionSummaryPdf } from '../utils/pdfExport';
 import { buildProductionSummaryReportData } from '../utils/productionSummaryBuilder';
 import { getWeekdayColor } from '../utils/weekdayColors';
+import {
+  CUSTOMER_PRIORITY_META,
+  LINE_CONFIRM_STEP_META,
+  getCustomerPriority,
+  getLineConfirmStep,
+  readCustomerPriorityMap,
+  readLineChecklistMap,
+  setCustomerPriority,
+  setLineConfirmStep,
+  type CustomerPriority,
+  type LineConfirmStep,
+} from '../utils/customerOpsStore';
 import { motion } from 'motion/react';
 import { ReservationEditModal } from './ReservationEditModal';
 import { CuteIcon } from './CuteIcons';
@@ -49,6 +61,13 @@ export const CustomerConfirm: React.FC = () => {
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isDownloadingAllProdPdf, setIsDownloadingAllProdPdf] = useState(false);
   const [editingResId, setEditingResId] = useState<string | null>(null);
+  const [priorityMap, setPriorityMap] = useState<Record<string, CustomerPriority>>(() =>
+    readCustomerPriorityMap()
+  );
+  const [checklistMap, setChecklistMap] = useState<Record<string, LineConfirmStep>>(() =>
+    readLineChecklistMap()
+  );
+  const [checklistFilter, setChecklistFilter] = useState<'all' | LineConfirmStep>('all');
 
   const customerDirectory: CustomerDirectoryEntry[] = useMemo(() => {
     const map = new Map<string, CustomerDirectoryEntry>();
@@ -96,9 +115,39 @@ export const CustomerConfirm: React.FC = () => {
     [customerDirectory]
   );
 
+  const checklistStats = useMemo(() => {
+    let pending = 0;
+    let sent = 0;
+    let confirmed = 0;
+    customerDirectory.forEach((c) => {
+      const step = getLineConfirmStep(state.weekStartDate, c.name, checklistMap);
+      if (step === 'confirmed') confirmed += 1;
+      else if (step === 'sent') sent += 1;
+      else pending += 1;
+    });
+    const total = customerDirectory.length;
+    const doneCount = sent + confirmed;
+    const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+    return { pending, sent, confirmed, total, doneCount, pct };
+  }, [customerDirectory, state.weekStartDate, checklistMap]);
+
+  const filteredDirectory = useMemo(() => {
+    if (checklistFilter === 'all') return customerDirectory;
+    return customerDirectory.filter(
+      (c) => getLineConfirmStep(state.weekStartDate, c.name, checklistMap) === checklistFilter
+    );
+  }, [customerDirectory, checklistFilter, state.weekStartDate, checklistMap]);
+
   const activeCustomer = customerList.includes(selectedConfirmCustomer)
     ? selectedConfirmCustomer
     : customerList[0] || '';
+
+  const activePriority = activeCustomer
+    ? getCustomerPriority(activeCustomer, priorityMap)
+    : 'normal';
+  const activeLineStep = activeCustomer
+    ? getLineConfirmStep(state.weekStartDate, activeCustomer, checklistMap)
+    : 'pending';
 
   const activeItems = useMemo(
     () =>
@@ -213,9 +262,12 @@ export const CustomerConfirm: React.FC = () => {
 
     try {
       await navigator.clipboard.writeText(text);
-      showToast(`คัดลอกข้อความส่ง LINE สำหรับ ${activeCustomer} แล้ว`);
+      showToast(`คัดลอกข้อความส่ง LINE สำหรับ ${activeCustomer} แล้ว (ติ๊กส่งแล้วให้อัตโนมัติ)`);
     } catch {
       showToast('แสดงข้อความด้านล่างเพื่อคัดลอกแล้ว');
+    }
+    if (activeLineStep === 'pending') {
+      setChecklistMap(setLineConfirmStep(state.weekStartDate, activeCustomer, 'sent'));
     }
     setCopiedSummaryPreview(text);
   };
@@ -474,7 +526,10 @@ export const CustomerConfirm: React.FC = () => {
     a.href = url;
     a.download = `order-${activeCustomer}${resolvedShiftTab !== 'all' ? `-${resolvedShiftTab}` : ''}.png`;
     a.click();
-    showToast('บันทึกรูปตารางส่ง LINE เรียบร้อยแล้ว');
+    if (activeLineStep === 'pending') {
+      setChecklistMap(setLineConfirmStep(state.weekStartDate, activeCustomer, 'sent'));
+    }
+    showToast('บันทึกรูปตารางส่ง LINE เรียบร้อยแล้ว (ติ๊กส่งแล้วให้อัตโนมัติ)');
   };
 
   const renderExcelShiftCard = (table: CustomerShiftExcelTable) => {
@@ -711,6 +766,61 @@ export const CustomerConfirm: React.FC = () => {
           </motion.button>
         </div>
 
+        {/* Sunday LINE Confirmation Checklist Progress Card */}
+        {customerDirectory.length > 0 && (
+          <section className="rounded-3xl glass-card-emerald p-4 flex flex-col gap-2.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="font-display text-[14.5px] font-bold text-emerald-950 dark:text-emerald-100 flex items-center gap-1.5">
+                  <CuteIcon name="fact-check" size={18} />
+                  เช็กลิสต์ปิดงานส่ง LINE วันอาทิตย์
+                </h2>
+                <p className="font-label text-[11.5px] text-emerald-800/85 dark:text-emerald-200/85 tabular-nums">
+                  ส่งแล้ว/ตอบรับ {checklistStats.doneCount}/{checklistStats.total} ราย ({checklistStats.pct}%) · เหลือรอส่ง {checklistStats.pending} ราย
+                </p>
+              </div>
+              {checklistStats.pending === 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-label text-[11px] font-bold shrink-0">
+                  ปิดงานครบแล้ว!
+                </span>
+              )}
+            </div>
+
+            <div className="w-full h-2.5 rounded-full bg-white/70 dark:bg-black/30 overflow-hidden">
+              <motion.div
+                initial={{ width: 0 }}
+                animate={{ width: `${checklistStats.pct}%` }}
+                transition={{ duration: 0.4, ease: 'easeOut' }}
+                className="h-full rounded-full bg-gradient-to-r from-sky-500 via-emerald-500 to-teal-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `ทั้งหมด (${checklistStats.total})` },
+                  { id: 'pending', label: `รอส่ง (${checklistStats.pending})` },
+                  { id: 'sent', label: `ส่งแล้ว (${checklistStats.sent})` },
+                  { id: 'confirmed', label: `ตอบรับแล้ว (${checklistStats.confirmed})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setChecklistFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-xl font-label text-[11.5px] font-bold transition-all border ${
+                    checklistFilter === f.id
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-white/70 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-white/80 dark:border-white/15'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Customer & Shift Selector Card */}
         <section className="rounded-3xl glass-card-rose p-4 flex flex-col gap-3 shadow-md">
           <div className="flex items-center justify-between gap-2">
@@ -719,11 +829,11 @@ export const CustomerConfirm: React.FC = () => {
               <span>เลือกลูกค้า</span>
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-white/60 dark:bg-white/10 font-label text-xs font-bold text-rose-700 dark:text-rose-200 tabular-nums">
-              {customerDirectory.length} รายในสัปดาห์นี้
+              {filteredDirectory.length}/{customerDirectory.length} ราย
             </span>
           </div>
 
-          {customerList.length > 0 ? (
+          {filteredDirectory.length > 0 ? (
             <select
               aria-label="เลือกลูกค้า"
               value={activeCustomer}
@@ -734,15 +844,84 @@ export const CustomerConfirm: React.FC = () => {
               }}
               className="w-full min-h-[46px] px-3.5 rounded-2xl bg-white/85 dark:bg-dark-surface-container/90 border border-white/80 dark:border-white/20 font-title text-base font-bold shadow-xs"
             >
-              {customerDirectory.map((cust) => (
-                <option key={cust.name} value={cust.name}>
-                  {cust.name} ({cust.totalKg.toLocaleString()} กก.)
-                </option>
-              ))}
+              {filteredDirectory.map((cust) => {
+                const st = getLineConfirmStep(state.weekStartDate, cust.name, checklistMap);
+                const pr = getCustomerPriority(cust.name, priorityMap);
+                const stIcon = st === 'confirmed' ? '✅' : st === 'sent' ? '📤' : '⏳';
+                const prTag = pr === 'vip' ? ' [ห้ามตัด]' : pr === 'flexible' ? ' [เลื่อนได้]' : '';
+                return (
+                  <option key={cust.name} value={cust.name}>
+                    {stIcon} {cust.name}{prTag} ({cust.totalKg.toLocaleString()} กก.)
+                  </option>
+                );
+              })}
             </select>
           ) : (
             <div className="rounded-2xl bg-white/60 dark:bg-dark-surface-container/60 px-3.5 py-3 text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้
+              {customerDirectory.length === 0
+                ? 'ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้'
+                : 'ไม่มีลูกค้าในหมวดสถานะนี้'}
+            </div>
+          )}
+
+          {/* Active Customer Status + Priority Tag Quick Controls */}
+          {activeCustomer && (
+            <div className="flex flex-col gap-2 rounded-2xl bg-white/65 dark:bg-slate-900/45 p-2.5 border border-white/80 dark:border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="font-label text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  สถานะส่ง LINE:
+                </span>
+                <div className="flex flex-wrap gap-1">
+                  {(['pending', 'sent', 'confirmed'] as LineConfirmStep[]).map((stepKey) => {
+                    const meta = LINE_CONFIRM_STEP_META[stepKey];
+                    const isAct = activeLineStep === stepKey;
+                    return (
+                      <button
+                        key={stepKey}
+                        type="button"
+                        onClick={() => {
+                          setChecklistMap(setLineConfirmStep(state.weekStartDate, activeCustomer, stepKey));
+                          if (stepKey === 'confirmed') {
+                            showToast(`ยืนยัน ${activeCustomer} ตอบรับยอดแล้ว!`);
+                          }
+                        }}
+                        className={`px-2 py-0.5 rounded-lg border font-label text-[11px] font-bold transition-all ${
+                          isAct ? meta.activeBtnClass : meta.badgeClass
+                        }`}
+                      >
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-200/70 dark:border-white/10">
+                <span className="font-label text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  ป้ายกลุ่มเวลาไก่ขาด:
+                </span>
+                <div className="flex flex-wrap gap-1">
+                  {(['vip', 'normal', 'flexible'] as CustomerPriority[]).map((pKey) => {
+                    const meta = CUSTOMER_PRIORITY_META[pKey];
+                    const isAct = activePriority === pKey;
+                    return (
+                      <button
+                        key={pKey}
+                        type="button"
+                        onClick={() => {
+                          setPriorityMap(setCustomerPriority(activeCustomer, pKey));
+                          showToast(`ตั้งป้าย "${meta.shortLabel}" ให้ ${activeCustomer} แล้ว`);
+                        }}
+                        className={`px-2 py-0.5 rounded-lg border font-label text-[11px] font-bold transition-all ${
+                          isAct ? meta.activeBtnClass : meta.badgeClass
+                        }`}
+                      >
+                        {meta.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 

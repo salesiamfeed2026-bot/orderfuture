@@ -46,9 +46,14 @@ import {
 } from '../utils/dateHelpers';
 import { getWeekdayColor } from '../utils/weekdayColors';
 import { CuteIcon, mapLegacyIcon, type CuteIconName } from './CuteIcons';
-import { AnimatedNumber, JewelWeekdayButton, SpotlightCard } from './MotionUI';
+import { JewelWeekdayButton } from './MotionUI';
+import {
+  getCustomerPriority,
+  readCustomerPriorityMap,
+} from '../utils/customerOpsStore';
 import {
   PlanningVarianceAlert,
+  type ActualTruckChip,
   type PlanningBasisGroup,
 } from './PlanningVarianceAlert';
 
@@ -198,7 +203,7 @@ export const DailyControl: React.FC = () => {
   const selectedDayIdx = useMemo(() => getDayOfWeekOf(selectedDayKey), [selectedDayKey]);
   const activeWeekStartIso = useMemo(() => getSundayIsoOf(selectedDayKey), [selectedDayKey]);
 
-  const [activeTab, setActiveTab] = useState<DailyControlTabId>('trucks');
+  const [activeTab, setActiveTab] = useState<DailyControlTabId>('planning');
   const [showYieldEditor, setShowYieldEditor] = useState(false);
   const [showAdvancedFactory, setShowAdvancedFactory] = useState(false);
   const [salesRemMap, setSalesRemMap] = useState<Record<string, SalesRemainingDay>>(() =>
@@ -499,11 +504,11 @@ export const DailyControl: React.FC = () => {
     };
   }, [plan.planning, plan.actualTrucks, plan.yieldConfig]);
 
-  // Planning Reference Basis summary (จำนวนตัว + นน.เฉลี่ย + นน.รวม ของใบแพลนนิ่ง)
+  // Planning Reference Basis summary (แยกไก่เนื้อ+ตอน ออกจากไก่ย่าง/อินลุน เพื่อไม่ให้นน.เฉลี่ยเพี้ยน)
   const planningBasis = useMemo(() => {
     const groups: PlanningBasisGroup[] = [];
-    let totalBirds = 0;
-    let totalLiveKg = 0;
+    let meatTotalBirds = 0;
+    let meatTotalLiveKg = 0;
 
     (['B', 'A'] as ShiftCode[]).forEach((shift) => {
       const inp = plan.planning[shift];
@@ -515,8 +520,8 @@ export const DailyControl: React.FC = () => {
           avgKg: inp.caponAvgKg,
           wholeSaleBirds: inp.caponWholeSaleBirds || undefined,
         });
-        totalBirds += inp.caponBirds;
-        totalLiveKg += inp.caponBirds * (inp.caponAvgKg || 0);
+        meatTotalBirds += inp.caponBirds;
+        meatTotalLiveKg += inp.caponBirds * (inp.caponAvgKg || 0);
       }
       if (inp.broilerBirds > 0) {
         groups.push({
@@ -525,8 +530,8 @@ export const DailyControl: React.FC = () => {
           birds: inp.broilerBirds,
           avgKg: inp.broilerAvgKg,
         });
-        totalBirds += inp.broilerBirds;
-        totalLiveKg += inp.broilerBirds * (inp.broilerAvgKg || 0);
+        meatTotalBirds += inp.broilerBirds;
+        meatTotalLiveKg += inp.broilerBirds * (inp.broilerAvgKg || 0);
       }
       if (inp.roastBirds > 0) {
         groups.push({
@@ -535,43 +540,71 @@ export const DailyControl: React.FC = () => {
           birds: inp.roastBirds,
           avgKg: inp.roastAvgKg,
         });
-        totalBirds += inp.roastBirds;
-        totalLiveKg += inp.roastBirds * (inp.roastAvgKg || 0);
+      }
+      if (inp.inloonBirds > 0) {
+        groups.push({
+          shift,
+          chickenType: 'ไก่ย่างอินลุน',
+          birds: inp.inloonBirds,
+          avgKg: inp.inloonAvgKg,
+        });
       }
     });
 
-    const avgKg = totalBirds > 0 ? totalLiveKg / totalBirds : 0;
-    const actualBirds = plan.actualTrucks.reduce((s, t) => s + (t.birds || 0), 0);
-    const actualLiveKg = plan.actualTrucks.reduce(
+    const isMeatType = (t: ChickenType) => t === 'ไก่ชำแหละ' || t === 'ไก่ตอน';
+    const actualMeatTrucks = plan.actualTrucks.filter((t) => isMeatType(t.chickenType));
+    const actualMeatBirds = actualMeatTrucks.reduce((s, t) => s + (t.birds || 0), 0);
+    const actualMeatLiveKg = actualMeatTrucks.reduce(
       (s, t) => s + (t.birds || 0) * (t.avgWeightKg || 0),
       0
     );
-    const actualAvgKg = actualBirds > 0 ? actualLiveKg / actualBirds : 0;
+
+    const actualTruckChips: ActualTruckChip[] = plan.actualTrucks.map((t, idx) => {
+      const inp = plan.planning[t.shift];
+      let planAvgKg = 0;
+      if (t.chickenType === 'ไก่ชำแหละ') planAvgKg = inp.broilerAvgKg || 0;
+      else if (t.chickenType === 'ไก่ตอน') planAvgKg = inp.caponAvgKg || 0;
+      else if (t.chickenType === 'ไก่ย่าง') planAvgKg = inp.roastAvgKg || 0;
+      else if (t.chickenType === 'ไก่ย่างอินลุน') planAvgKg = inp.inloonAvgKg || 0;
+
+      const avgWeightKg = t.avgWeightKg || 0;
+      const diffAvgKg = planAvgKg > 0 && avgWeightKg > 0 ? avgWeightKg - planAvgKg : 0;
+
+      return {
+        id: t.id || `truck-${idx}`,
+        truckNo: t.truckNo || `คัน ${idx + 1}`,
+        shift: t.shift,
+        chickenType: t.chickenType,
+        birds: t.birds || 0,
+        avgWeightKg,
+        planAvgKg,
+        diffAvgKg,
+      };
+    });
 
     return {
       groups,
-      totalBirds,
-      totalLiveKg,
-      avgKg,
-      actualBirds,
-      actualLiveKg,
-      actualAvgKg,
-      hasBasis: totalBirds > 0 && avgKg > 0,
+      meatTotalBirds,
+      meatTotalLiveKg,
+      actualMeatBirds,
+      actualMeatLiveKg,
+      actualTruckChips,
+      hasBasis: meatTotalBirds > 0 && meatTotalLiveKg > 0,
     };
   }, [plan.planning, plan.actualTrucks]);
 
   const varianceSignature = useMemo(() => {
     return `${selectedDayKey}|${plan.actualTrucks.length}|${Math.round(
-      planningBasis.actualLiveKg
+      planningBasis.actualMeatLiveKg
     )}|${Math.round(avgWeightProjection.totalDeltaKg)}|${
-      planningBasis.totalBirds
-    }|${planningBasis.avgKg.toFixed(2)}`;
+      planningBasis.meatTotalBirds
+    }|${Math.round(planningBasis.meatTotalLiveKg)}`;
   }, [
     selectedDayKey,
     plan.actualTrucks.length,
-    planningBasis.actualLiveKg,
-    planningBasis.totalBirds,
-    planningBasis.avgKg,
+    planningBasis.actualMeatLiveKg,
+    planningBasis.meatTotalBirds,
+    planningBasis.meatTotalLiveKg,
     avgWeightProjection.totalDeltaKg,
   ]);
 
@@ -1116,10 +1149,10 @@ export const DailyControl: React.FC = () => {
   };
 
   const tabs: { id: DailyControlTabId; label: string; icon: CuteIconName }[] = [
-    { id: 'trucks', label: 'รถไก่จริง (LINE)', icon: 'truck' },
-    { id: 'planning', label: 'ยอดแพลนนิ่ง & นน.เฉลี่ย', icon: 'analytics' },
-    { id: 'cutting', label: 'ตัดแต่ง (เสริม)', icon: 'scissors' },
-    { id: 'dispatch', label: 'จ่าย & คงเหลือขาย', icon: 'box' },
+    { id: 'planning', label: '1. แพลนนิ่ง (Excel/รูป)', icon: 'analytics' },
+    { id: 'trucks', label: '2. รถจริง LINE', icon: 'truck' },
+    { id: 'dispatch', label: '3. คงเหลือขาย', icon: 'box' },
+    { id: 'cutting', label: 'เสริม: ตัดแต่ง', icon: 'scissors' },
   ];
 
   const updatePlanningField = (
@@ -1381,98 +1414,7 @@ export const DailyControl: React.FC = () => {
           })}
         </nav>
 
-        {/* 4 VIVID JEWEL GLASS KPI CARDS */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <SpotlightCard glowColor="rgba(14, 165, 233, 0.28)" className="glass-card-sky rounded-3xl p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-label text-[12.5px] font-semibold text-sky-900 dark:text-sky-200 truncate">
-                แพลนคิวโรงงาน ({plan.plannedTrucks.filter((t) => !t.isExternalContract).length} คัน)
-              </p>
-              <CuteIcon name="calendar" size={24} />
-            </div>
-            <p className="font-mono text-[22px] font-bold tabular-nums text-slate-900 dark:text-white mt-1.5">
-              <AnimatedNumber value={ts.internalPlanWeightKg} suffix=" กก." />
-            </p>
-            <p className="font-label text-[12px] text-sky-800/80 dark:text-sky-200/80 tabular-nums mt-1">
-              {fmt(ts.internalPlanBirds)} ตัว
-              {ts.externalPlanBirds > 0
-                ? ` · รับจ้าง +${fmt(ts.externalPlanBirds)}`
-                : ` · เฉลี่ย ${fmt(ts.avgPlanWeightKg, 2)} กก.`}
-            </p>
-          </SpotlightCard>
-
-          <SpotlightCard glowColor="rgba(245, 158, 11, 0.28)" className="glass-card-amber rounded-3xl p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-label text-[12.5px] font-semibold text-amber-900 dark:text-amber-200 truncate">
-                รถไก่จริง LINE ({plan.actualTrucks.length} คัน)
-              </p>
-              <CuteIcon name="truck" size={26} />
-            </div>
-            <p className="font-mono text-[22px] font-bold tabular-nums text-slate-900 dark:text-white mt-1.5">
-              <AnimatedNumber value={ts.totalActualWeightKg} suffix=" กก." />
-            </p>
-            <p className="font-label text-[12px] text-amber-900/80 dark:text-amber-200/80 tabular-nums mt-1">
-              {fmt(ts.totalActualBirds)} ตัว · {fmt(ts.totalActualBoxes)} กล่อง
-            </p>
-          </SpotlightCard>
-
-          <SpotlightCard
-            glowColor={ts.diffWeightKg < 0 ? 'rgba(225, 29, 72, 0.28)' : 'rgba(16, 185, 129, 0.28)'}
-            className={`${
-              !hasActualData || !hasPlanData
-                ? 'glass-card'
-                : ts.diffWeightKg < 0
-                  ? 'glass-card-rose'
-                  : 'glass-card-emerald'
-            } rounded-3xl p-4`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-label text-[12.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                ผลต่างจริงเทียบแพลน
-              </p>
-              <CuteIcon name={ts.diffWeightKg < 0 ? 'warning' : 'analytics'} size={24} />
-            </div>
-            <p
-              className={`font-mono text-[22px] font-bold tabular-nums mt-1.5 ${
-                !hasActualData || !hasPlanData
-                  ? 'text-slate-900 dark:text-white'
-                  : ts.diffWeightKg < 0
-                    ? 'text-rose-700 dark:text-rose-300'
-                    : 'text-emerald-700 dark:text-emerald-300'
-              }`}
-            >
-              {fmtSigned(ts.diffWeightKg, 0)} <span className="text-[13px] font-medium">กก.</span>
-            </p>
-            <p className="font-label text-[12px] text-slate-700/80 dark:text-slate-200/80 tabular-nums mt-1">
-              {ts.internalPlanWeightKg > 0
-                ? `${ts.diffWeightKg < 0 ? 'ขาดจากแพลน' : ts.diffWeightKg > 0 ? 'เกินแพลน' : 'ตรงแพลน'} ${fmtSigned(ts.diffPct, 1)}%`
-                : 'รอลงข้อมูลแพลน/รถจริง'}
-            </p>
-          </SpotlightCard>
-
-          <SpotlightCard glowColor="rgba(16, 185, 129, 0.28)" className="glass-card-emerald rounded-3xl p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-label text-[12.5px] font-semibold text-emerald-900 dark:text-emerald-200 truncate">
-                คงเหลือต้องขายเพิ่ม ({plan.supplyMode === 'actual' ? 'จริง' : 'แพลน'})
-              </p>
-              <CuteIcon name="sell" size={24} />
-            </div>
-            <p
-              className={`font-mono text-[22px] font-bold tabular-nums mt-1.5 ${
-                computed.totalRemainingToSell < 0
-                  ? 'text-rose-700 dark:text-rose-300'
-                  : 'text-emerald-950 dark:text-emerald-100'
-              }`}
-            >
-              <AnimatedNumber value={computed.totalRemainingToSell} suffix=" กก." />
-            </p>
-            <p className="font-label text-[12px] text-emerald-800/85 dark:text-emerald-200/85 tabular-nums mt-1">
-              {fmt(computed.totalRemainingToSellMt, 2)} ตัน · จ่าย {fmt(computed.totalDispatchA, 0)} กก.
-            </p>
-          </SpotlightCard>
-        </section>
-
-        {/* Unified Planning Reference Basis + Cute Nong Kai Variance Alert (Confirm Before Adjust) */}
+        {/* Calm Unified Summary Card (Replaces redundant 4 KPI cards + dense boxes) */}
         {(() => {
           const internalPlanRows = plan.plannedTrucks.filter((t) => !t.isExternalContract);
           const matchedRows = ts.rows.filter((r) => r.status === 'matched');
@@ -1486,14 +1428,16 @@ export const DailyControl: React.FC = () => {
               selectedDayKey={selectedDayKey}
               shiftBLabel={shiftBLabel}
               shiftALabel={shiftALabel}
+              planningShiftB={plan.planning.B}
+              planningShiftA={plan.planning.A}
               basisGroups={planningBasis.groups}
-              planTotalBirds={planningBasis.totalBirds}
-              planAvgKg={planningBasis.avgKg}
-              planTotalLiveKg={planningBasis.totalLiveKg}
+              meatPlanTotalBirds={planningBasis.meatTotalBirds}
+              meatPlanTotalLiveKg={planningBasis.meatTotalLiveKg}
+              actualTruckChips={planningBasis.actualTruckChips}
               actualTruckCount={plan.actualTrucks.length}
-              actualTotalBirds={planningBasis.actualBirds}
-              actualAvgKg={planningBasis.actualAvgKg}
-              actualTotalLiveKg={planningBasis.actualLiveKg}
+              actualMeatBirds={planningBasis.actualMeatBirds}
+              actualMeatLiveKg={planningBasis.actualMeatLiveKg}
+              remainingToSellKg={computed.totalRemainingToSell}
               internalPlanTruckCount={internalPlanRows.length}
               matchedTruckCount={matchedRows.length}
               planOnlyLabels={planOnlyRows.map(
@@ -1511,6 +1455,7 @@ export const DailyControl: React.FC = () => {
               hasActualData={hasActualData}
               hasPlanningBasis={planningBasis.hasBasis}
               isAppliedExternal={isCurrentVarianceApplied}
+              onUpdatePlanningField={updatePlanningField}
               onApplyAdjustment={handleApplyActualAdjustment}
               onKeepPlan={() =>
                 showToast('คงเลขแพลนเดิมไว้ก่อน — กดดูแจ้งเตือนผลต่างกลับมาปรับได้ทุกเมื่อ')
@@ -1519,6 +1464,28 @@ export const DailyControl: React.FC = () => {
               onGoToTab={(tab) => setActiveTab(tab)}
               onSendToSurplus={handleSendToSurplus}
               showSurplusButton={computed.totalRemainingToSell > 0}
+              {...(() => {
+                const prMap = readCustomerPriorityMap();
+                const flexMap = new Map<string, number>();
+                const vipMap = new Map<string, number>();
+                const prevIdx = (selectedDayIdx + 6) % 7;
+                const shiftBId = `${prevIdx}-B`;
+                const shiftAId = `${selectedDayIdx}-A`;
+                state.reservations.forEach((r) => {
+                  if (r.status === 'ยกเลิก') return;
+                  if (r.shiftId !== shiftBId && r.shiftId !== shiftAId) return;
+                  const name = r.customer.trim();
+                  if (!name) return;
+                  const pr = getCustomerPriority(name, prMap);
+                  if (pr === 'flexible') flexMap.set(name, (flexMap.get(name) || 0) + r.kg);
+                  else if (pr === 'vip') vipMap.set(name, (vipMap.get(name) || 0) + r.kg);
+                });
+                return {
+                  flexibleCustomers: Array.from(flexMap.entries()).map(([name, kg]) => ({ name, kg })),
+                  vipCustomers: Array.from(vipMap.entries()).map(([name, kg]) => ({ name, kg })),
+                  onGoToConfirm: () => setScreen('customer-confirm'),
+                };
+              })()}
             />
           );
         })()}
