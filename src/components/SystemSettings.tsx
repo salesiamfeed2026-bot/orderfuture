@@ -8,6 +8,17 @@ import {
 import { motion } from 'motion/react';
 import { CuteIcon } from './CuteIcons';
 import { CuteChickenSprite } from './CuteChickenSprite';
+import {
+  DEFAULT_MAIN_PRODUCT_NAMES,
+  DEFAULT_PLANNING_TRUST_RULES,
+  readPlanningTrustRules,
+  readProductCategories,
+  writePlanningTrustRules,
+  writeProductCategories,
+  type MainCategoryKey,
+  type PlanningTrustRules,
+  type ProductCategoryConfig,
+} from '../utils/planningOpsConfig';
 
 export const SystemSettings: React.FC = () => {
   const {
@@ -46,6 +57,7 @@ export const SystemSettings: React.FC = () => {
     updateDiscountRules,
     updatePin,
     resetDemoData,
+    showToast,
   } = useAppStore();
 
   const [newProdName, setNewProdName] = useState('');
@@ -55,6 +67,50 @@ export const SystemSettings: React.FC = () => {
   const [teamPasscodeDraft, setTeamPasscodeDraft] = useState('');
   const [joinPasscodeDraft, setJoinPasscodeDraft] = useState('');
   const [joinDeviceLabel, setJoinDeviceLabel] = useState('');
+  const [trustRules, setTrustRules] = useState<PlanningTrustRules>(() => readPlanningTrustRules());
+  const [categories, setCategories] = useState<ProductCategoryConfig[]>(() => readProductCategories());
+  const [newSubDrafts, setNewSubDrafts] = useState<Partial<Record<MainCategoryKey, string>>>({});
+
+  const updateTrustRule = (patch: Partial<PlanningTrustRules>) => {
+    setTrustRules((prev) => {
+      const next = { ...prev, ...patch };
+      writePlanningTrustRules(next);
+      return next;
+    });
+  };
+
+  const updateCategoryYield = (key: MainCategoryKey, val: string) => {
+    const num = Math.max(0, Math.min(100, Number(val) || 0));
+    setCategories((prev) => {
+      const next = prev.map((c) => (c.key === key ? { ...c, yieldPct: num } : c));
+      writeProductCategories(next);
+      return next;
+    });
+  };
+
+  const addCategorySubItem = (key: MainCategoryKey) => {
+    const clean = (newSubDrafts[key] || '').trim();
+    if (!clean) return;
+    setCategories((prev) => {
+      const next = prev.map((c) => {
+        if (c.key !== key || c.subItems.includes(clean)) return c;
+        return { ...c, subItems: [...c.subItems, clean] };
+      });
+      writeProductCategories(next);
+      return next;
+    });
+    setNewSubDrafts((p) => ({ ...p, [key]: '' }));
+  };
+
+  const removeCategorySubItem = (key: MainCategoryKey, sub: string) => {
+    setCategories((prev) => {
+      const next = prev.map((c) =>
+        c.key === key ? { ...c, subItems: c.subItems.filter((s) => s !== sub) } : c
+      );
+      writeProductCategories(next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     setPinInput(state.pin);
@@ -74,47 +130,50 @@ export const SystemSettings: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col text-light-on-background dark:text-dark-on-background">
-      {/* Vivid Frosted Glass Header */}
-      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 px-3.5 md:px-5 py-3 flex items-center justify-between gap-gutter-sm shadow-lg">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.08, x: -2 }}
-            whileTap={{ scale: 0.92 }}
-            onClick={() => setScreen('home')}
-            aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
-          >
-            <CuteIcon name="arrow-back" size={20} />
-          </motion.button>
-          <div className="w-11 h-11 rounded-2xl glass-card-violet items-center justify-center shrink-0 hidden sm:flex">
-            <CuteChickenSprite variant="settings" size={34} active />
-          </div>
-          <div className="min-w-0">
-            <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-violet-600 via-fuchsia-600 to-sky-600 dark:from-violet-300 dark:via-fuchsia-300 dark:to-sky-300 bg-clip-text text-transparent">
-              ตั้งค่าสินค้า &amp; ส่วนลด
-            </h1>
-            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-              เพิ่ม/แก้ไขได้ทันทีโดยไม่ต้องแก้โค้ด
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {toastMessage && (
-            <span className="px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
-              {toastMessage}
+      {/* Candy-Jewel Violet/Fuchsia Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel overflow-hidden border-2 border-violet-300/80 dark:border-violet-500/40 shadow-[0_12px_32px_-8px_rgba(139,92,246,0.34)]">
+        <div className="h-1.5 w-full bg-gradient-to-r from-violet-500 via-purple-500 to-fuchsia-500" />
+        <div className="px-4 md:px-5 py-3 flex items-center justify-between gap-gutter-sm bg-gradient-to-r from-violet-500/12 via-purple-500/8 to-fuchsia-500/12">
+          <div className="flex items-center gap-3 min-w-0">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.06 }}
+              whileTap={{ scale: 0.94 }}
+              onClick={() => setScreen('home')}
+              aria-label="กลับหน้าวันนี้"
+              className="w-10 h-10 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-500 text-white shadow-md shadow-violet-500/30 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <CuteIcon name="arrow-back" size={18} />
+            </motion.button>
+            <span className="hidden sm:inline-flex w-10 h-10 rounded-2xl bg-white/85 dark:bg-slate-900/70 border border-violet-200 dark:border-violet-500/30 shadow-sm items-center justify-center shrink-0">
+              <CuteChickenSprite variant="settings" size={30} active />
             </span>
-          )}
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.1, rotate: 10 }}
-            whileTap={{ scale: 0.9 }}
-            onClick={toggleTheme}
-            aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center"
-          >
-            <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
-          </motion.button>
+            <div className="min-w-0">
+              <h1 className="font-display text-[19px] md:text-[21px] font-extrabold leading-tight truncate bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 dark:from-violet-200 dark:via-purple-200 dark:to-fuchsia-200 bg-clip-text text-transparent">
+                ตั้งค่า
+              </h1>
+              <p className="font-label text-[12px] font-semibold text-violet-900/80 dark:text-violet-100/80 truncate">
+                จัดการสินค้า ช่องทางขาย เกณฑ์เช็กแพลนนิ่ง และ % Yield
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {toastMessage && (
+              <span className="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/50 text-emerald-800 dark:text-emerald-200 font-label text-[12px] font-bold whitespace-nowrap">
+                {toastMessage}
+              </span>
+            )}
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.1, rotate: 10 }}
+              whileTap={{ scale: 0.9 }}
+              onClick={toggleTheme}
+              aria-label="สลับโหมดสว่างหรือมืด"
+              className="w-10 h-10 rounded-2xl cta-amber-gradient text-white shadow-md flex items-center justify-center cursor-pointer"
+            >
+              <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+            </motion.button>
+          </div>
         </div>
       </header>
 
@@ -482,6 +541,21 @@ export const SystemSettings: React.FC = () => {
               </span>
             ))}
           </div>
+          {DEFAULT_MAIN_PRODUCT_NAMES.some((name) => !state.products.includes(name)) && (
+            <button
+              type="button"
+              onClick={() => {
+                let added = 0;
+                DEFAULT_MAIN_PRODUCT_NAMES.forEach((name) => {
+                  if (!state.products.includes(name) && addProduct(name)) added += 1;
+                });
+                if (added > 0) showToast(`เพิ่มหมวดสินค้าหลัก ${added} รายการแล้ว (ยอดเดิมไม่หาย)`);
+              }}
+              className="self-start h-9 px-3 rounded-xl border border-dashed border-sky-400 dark:border-sky-700 bg-sky-50/70 dark:bg-sky-950/35 text-sky-800 dark:text-sky-200 font-label text-[12px] font-semibold cursor-pointer"
+            >
+              + เติม 5 หมวดหลัก (อกคู่ · โครงไก่ · น่องติดสะโพก · สันใน · ปีก)
+            </button>
+          )}
           <div className="flex gap-2">
             <input
               type="text"
@@ -534,6 +608,23 @@ export const SystemSettings: React.FC = () => {
               </span>
             ))}
           </div>
+          {['ตลาดสด', 'หน้าโรง', 'เบทาโกร', 'เฟรชเก็ต', 'แมคโคร'].some(
+            (c) => !state.channels.includes(c)
+          ) && (
+            <button
+              type="button"
+              onClick={() => {
+                let added = 0;
+                ['ตลาดสด', 'หน้าโรง', 'เบทาโกร', 'เฟรชเก็ต', 'แมคโคร'].forEach((c) => {
+                  if (!state.channels.includes(c) && addChannel(c)) added += 1;
+                });
+                if (added > 0) showToast(`เพิ่มช่องทางหลัก ${added} ช่องแล้ว (ยอดเดิมไม่หาย)`);
+              }}
+              className="self-start h-9 px-3 rounded-xl border border-dashed border-sky-400 dark:border-sky-700 bg-sky-50/70 dark:bg-sky-950/35 text-sky-800 dark:text-sky-200 font-label text-[12px] font-semibold cursor-pointer"
+            >
+              + เติม 5 ช่องทางหลัก (ตลาดสด · หน้าโรง · เบทาโกร · เฟรชเก็ต · แมคโคร)
+            </button>
+          )}
           <div className="flex gap-2">
             <input
               type="text"
@@ -555,6 +646,166 @@ export const SystemSettings: React.FC = () => {
             >
               เพิ่ม
             </button>
+          </div>
+        </section>
+
+        {/* 2.5 เกณฑ์ความเชื่อถือแพลนนิ่ง (สัญญาณไฟ 3 สี) */}
+        <section className="surface-card rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-title text-title-md">เกณฑ์ความเชื่อถือของแพลนนิ่ง</h2>
+              <p className="font-body text-[12.5px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                ใช้เทียบระหว่างคิวรถ กะ A/B กับไฟล์แพลนนิ่ง (เกินเกณฑ์เหลืองจะแจ้งเตือนให้เช็กใหม่)
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTrustRules(DEFAULT_PLANNING_TRUST_RULES);
+                writePlanningTrustRules(DEFAULT_PLANNING_TRUST_RULES);
+                showToast('รีเซ็ตเกณฑ์ความเชื่อถือแพลนนิ่งเป็นค่าแนะนำแล้ว');
+              }}
+              className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-600 font-label text-[12px] cursor-pointer"
+            >
+              คืนค่าแนะนำ
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm">
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-emerald-700 dark:text-emerald-300">
+                ตรงได้: ตัวต่าง (±%)
+              </span>
+              <input
+                type="number"
+                step="0.5"
+                min={0.1}
+                max={20}
+                value={trustRules.greenBirdPct}
+                onChange={(e) => updateTrustRule({ greenBirdPct: Number(e.target.value) || 0.1 })}
+                className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-emerald-700 dark:text-emerald-300">
+                ตรงได้: นน.เฉลี่ย (±กก.)
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                min={0.01}
+                max={0.5}
+                value={trustRules.greenAvgDiffKg}
+                onChange={(e) => updateTrustRule({ greenAvgDiffKg: Number(e.target.value) || 0.01 })}
+                className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-amber-700 dark:text-amber-300">
+                เฝ้าระวัง: ตัวต่าง (±%)
+              </span>
+              <input
+                type="number"
+                step="0.5"
+                min={trustRules.greenBirdPct}
+                max={30}
+                value={trustRules.yellowBirdPct}
+                onChange={(e) => updateTrustRule({ yellowBirdPct: Number(e.target.value) || trustRules.greenBirdPct })}
+                className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-amber-700 dark:text-amber-300">
+                เฝ้าระวัง: นน.เฉลี่ย (±กก.)
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                min={trustRules.greenAvgDiffKg}
+                max={1}
+                value={trustRules.yellowAvgDiffKg}
+                onChange={(e) => updateTrustRule({ yellowAvgDiffKg: Number(e.target.value) || trustRules.greenAvgDiffKg })}
+                className="min-h-[42px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono tabular-nums"
+              />
+            </label>
+          </div>
+        </section>
+
+        {/* 2.6 5 หมวดสินค้าหลัก + รายการย่อย & % Yield ของแพลนนิ่ง */}
+        <section className="lg:col-span-2 surface-card rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <div>
+            <h2 className="font-title text-title-md">หมวดสินค้าหลัก 5 ตัว · รายการย่อย &amp; % Yield ของแพลนนิ่ง</h2>
+            <p className="font-body text-[12.5px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              ใส่ % ตามที่แพลนนิ่งใช้จริง เพื่อคำนวณประมาณการขาด/เกินชิ้นส่วนเวลารถจริงเข้าไม่ตรงแพลน และจัดการรายการย่อยข้างใต้แต่ละหมวด
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {categories.map((cat) => (
+              <div
+                key={cat.key}
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-[15px] font-bold text-slate-900 dark:text-white">
+                    {cat.name}
+                  </span>
+                  <label className="flex items-center gap-1.5 font-label text-[12px] text-slate-600 dark:text-slate-300">
+                    <span>Yield</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={100}
+                      value={cat.yieldPct}
+                      onChange={(e) => updateCategoryYield(cat.key, e.target.value)}
+                      className="w-[74px] h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-mono text-[13px] text-right tabular-nums"
+                    />
+                    <span>%</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 min-h-[28px]">
+                  {cat.subItems.map((sub) => (
+                    <span
+                      key={sub}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-label text-[12px]"
+                    >
+                      <span>{sub}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeCategorySubItem(cat.key, sub)}
+                        aria-label={`ลบ ${sub}`}
+                        className="w-4 h-4 rounded-full hover:bg-rose-500 hover:text-white flex items-center justify-center text-[11px] leading-none cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex gap-1.5 pt-1">
+                  <input
+                    type="text"
+                    value={newSubDrafts[cat.key] || ''}
+                    onChange={(e) => setNewSubDrafts((p) => ({ ...p, [cat.key]: e.target.value }))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addCategorySubItem(cat.key);
+                      }
+                    }}
+                    placeholder={`เพิ่มรายการย่อยใต้${cat.name}...`}
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[12.5px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addCategorySubItem(cat.key)}
+                    className="h-8 px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-label text-[12px] font-semibold cursor-pointer shrink-0"
+                  >
+                    เพิ่ม
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </section>
 

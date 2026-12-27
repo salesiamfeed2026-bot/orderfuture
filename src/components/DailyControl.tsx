@@ -48,8 +48,20 @@ import {
 } from '../utils/dateHelpers';
 import { getWeekdayColor } from '../utils/weekdayColors';
 import { CuteIcon, mapLegacyIcon, type CuteIconName } from './CuteIcons';
-import { CuteChickenSprite, type ChickenVariant } from './CuteChickenSprite';
+import { CuteChickenSprite } from './CuteChickenSprite';
+import {
+  WorkflowStepFooter,
+  WorkflowStepper,
+  type WorkflowStepItem,
+} from './WorkflowStepNav';
+
 import { JewelWeekdayButton } from './MotionUI';
+import { ShiftQueueVerificationCard } from './ShiftQueueVerificationCard';
+import {
+  evaluateActualVsPlan,
+  readPlanningTrustRules,
+  readProductCategories,
+} from '../utils/planningOpsConfig';
 import {
   getCustomerPriority,
   readCustomerPriorityMap,
@@ -1319,19 +1331,51 @@ export const DailyControl: React.FC = () => {
     }
   };
 
-  const tabs: {
-    id: DailyControlTabId;
-    label: string;
-    sub: string;
-    mobileLabel: string;
-    icon: CuteIconName;
-    chicken: ChickenVariant;
-  }[] = [
-    { id: 'planning', label: '1. แพลนนิ่ง', sub: 'รายสัปดาห์ · ทุกวันเสาร์', mobileLabel: 'แพลนนิ่ง', icon: 'analytics', chicken: 'planning' },
-    { id: 'queue', label: '2. คิวไก่ประกัน', sub: 'รายวัน · แนบไฟล์/แก้คิว', mobileLabel: 'คิวประกัน', icon: 'calendar', chicken: 'queue' },
-    { id: 'trucks', label: '3. ไก่เข้าจริง', sub: 'รายวัน · ลงจาก LINE', mobileLabel: 'ไก่เข้าจริง', icon: 'truck', chicken: 'truck' },
-    { id: 'dispatch', label: '4. เพิ่มเติม', sub: 'เสริม · 5 ช่องทาง/ตัดแต่ง', mobileLabel: 'เพิ่มเติม', icon: 'box', chicken: 'extra' },
+  const tabs: WorkflowStepItem<DailyControlTabId>[] = [
+    {
+      id: 'planning',
+      number: 1,
+      label: 'ข้อมูลแพลนนิ่ง',
+      sub: planningBasis.hasBasis
+        ? `${fmt(planningBasis.meatTotalBirds)} ตัว`
+        : 'กรอก/แนบไฟล์อ้างอิง',
+      status: planningBasis.hasBasis ? 'done' : 'pending',
+    },
+    {
+      id: 'queue',
+      number: 2,
+      label: 'คิวรถ กะ A/B',
+      sub:
+        plan.plannedTrucks.length > 0
+          ? `${plan.plannedTrucks.length} คัน · เทียบแพลน`
+          : 'รวมตัว·นน.เฉลี่ย เทียบแพลน',
+      status: plan.plannedTrucks.length > 0 ? 'done' : 'pending',
+    },
+    {
+      id: 'trucks',
+      number: 3,
+      label: 'รถเข้าจริง',
+      sub:
+        plan.actualTrucks.length > 0
+          ? `${plan.actualTrucks.length} คัน · ลง LINE แล้ว`
+          : 'ลงจาก LINE · ประเมิน % เนื้อ',
+      status: plan.actualTrucks.length > 0 ? 'done' : 'pending',
+    },
+    {
+      id: 'dispatch',
+      number: 4,
+      label: 'เสริม: ตัดแต่ง/ช่องทาง',
+      sub: 'ตารางโรงงาน (ข้ามได้)',
+      status: 'pending',
+    },
   ];
+  const normalizedDailyTab: DailyControlTabId =
+    activeTab === 'cutting' ? 'dispatch' : activeTab;
+  const dailyStepIdx = tabs.findIndex((t) => t.id === normalizedDailyTab);
+  const currentDailyStep = tabs[Math.max(0, dailyStepIdx)];
+  const prevDailyStep = dailyStepIdx > 0 ? tabs[dailyStepIdx - 1] : null;
+  const nextDailyStep =
+    dailyStepIdx >= 0 && dailyStepIdx < tabs.length - 1 ? tabs[dailyStepIdx + 1] : null;
 
   const updatePlanningField = (
     shift: ShiftCode,
@@ -1414,75 +1458,71 @@ export const DailyControl: React.FC = () => {
 
   return (
     <div className="min-h-screen text-slate-900 dark:text-slate-50 flex flex-col">
-      {/* Vivid Frosted Header with Cute Animated Smoking Truck */}
-      <header className="sticky top-[54px] lg:top-0 z-20 bg-white/76 dark:bg-[#0c1222]/76 backdrop-blur-2xl border-b border-white/80 dark:border-white/12 px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs no-print">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-12 h-12 rounded-2xl glass-card-rose flex items-center justify-center shrink-0">
-            <CuteChickenSprite
-              variant={
-                activeTab === 'planning'
-                  ? 'planning'
-                  : activeTab === 'queue'
-                    ? 'queue'
-                    : activeTab === 'trucks'
-                      ? 'truck'
-                      : 'extra'
-              }
-              size={38}
-              active
-            />
-          </div>
-          <div className="min-w-0">
-            <h1 className="font-display text-[17.5px] md:text-[20px] font-bold bg-gradient-to-r from-slate-900 to-rose-700 dark:from-white dark:to-rose-200 bg-clip-text text-transparent leading-tight truncate">
-              เทียบแพลน &amp; รถไก่จริง
-            </h1>
-            <p className="font-label text-[12px] text-slate-600 dark:text-slate-300 truncate">
-              วันขาย {shiftALabel} · กะ B ({shiftBLabel}) + กะ A ({shiftALabel})
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-2xl glass-control">
+      {/* Candy-Jewel Amber/Orange Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel overflow-hidden border-2 border-amber-300/80 dark:border-amber-500/40 shadow-[0_12px_32px_-8px_rgba(245,158,11,0.32)] no-print">
+        <div className="h-1.5 w-full bg-gradient-to-r from-amber-400 via-orange-500 to-yellow-400" />
+        <div className="px-4 md:px-5 py-3 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-amber-500/12 via-orange-400/8 to-yellow-300/12">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => savePlan(selectedDayKey, (p) => ({ ...p, supplyMode: 'plan' }))}
-              className={`px-3 py-1.5 rounded-xl font-label text-[12.5px] font-semibold whitespace-nowrap transition-all ${
-                plan.supplyMode === 'plan'
-                  ? 'bg-gradient-to-r from-sky-500 to-blue-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
+              onClick={() => setScreen('home')}
+              aria-label="กลับหน้าวันนี้"
+              className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md shadow-amber-500/30 flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform"
             >
-              ใช้ยอดแพลน
+              <CuteIcon name="arrow-back" size={18} />
             </button>
-            <button
-              type="button"
-              onClick={() => savePlan(selectedDayKey, (p) => ({ ...p, supplyMode: 'actual' }))}
-              className={`px-3 py-1.5 rounded-xl font-label text-[12.5px] font-semibold whitespace-nowrap transition-all ${
-                plan.supplyMode === 'actual'
-                  ? 'cta-animated-gradient text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              ใช้ยอดรถจริง
-            </button>
+            <span className="hidden sm:inline-flex w-10 h-10 rounded-2xl bg-white/85 dark:bg-slate-900/70 border border-amber-200 dark:border-amber-500/30 shadow-sm items-center justify-center shrink-0">
+              <CuteChickenSprite variant="truck" size={30} active />
+            </span>
+            <div className="min-w-0">
+              <h1 className="font-display text-[19px] md:text-[21px] font-extrabold bg-gradient-to-r from-amber-600 via-orange-600 to-rose-600 dark:from-amber-200 dark:via-orange-200 dark:to-yellow-200 bg-clip-text text-transparent leading-tight truncate">
+                1. คิวรถ &amp; แพลนนิ่ง
+              </h1>
+              <p className="font-label text-[12px] font-semibold text-amber-900/80 dark:text-amber-100/80 truncate">
+                วันขาย {shiftALabel} · ขั้นที่ {currentDailyStep.number} จาก {tabs.length} · กะ B ({shiftBLabel}) + กะ A ({shiftALabel})
+              </p>
+            </div>
           </div>
 
-          <motion.button
-            type="button"
-            whileHover={{ y: -1, scale: 1.03 }}
-            whileTap={{ scale: 0.94 }}
-            onClick={handleLoadSample2212}
-            className="h-9 px-3.5 rounded-2xl glass-card-amber text-amber-900 dark:text-amber-200 font-label text-[12.5px] font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5"
-          >
-            <CuteIcon name="sparkles" size={18} />
-            <span>โหลดตัวอย่าง 22/12</span>
-          </motion.button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-amber-200/80 dark:border-amber-500/30 shadow-inner">
+              <button
+                type="button"
+                onClick={() => savePlan(selectedDayKey, (p) => ({ ...p, supplyMode: 'plan' }))}
+                className={`px-3 py-1.5 rounded-xl font-label text-[12.5px] font-bold whitespace-nowrap cursor-pointer transition-all ${
+                  plan.supplyMode === 'plan'
+                    ? 'cta-amber-gradient text-white shadow-sm'
+                    : 'text-amber-900/75 dark:text-amber-200/80 hover:bg-amber-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                ใช้ยอดแพลน
+              </button>
+              <button
+                type="button"
+                onClick={() => savePlan(selectedDayKey, (p) => ({ ...p, supplyMode: 'actual' }))}
+                className={`px-3 py-1.5 rounded-xl font-label text-[12.5px] font-bold whitespace-nowrap cursor-pointer transition-all ${
+                  plan.supplyMode === 'actual'
+                    ? 'cta-emerald-gradient text-white shadow-sm'
+                    : 'text-amber-900/75 dark:text-amber-200/80 hover:bg-amber-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                ใช้ยอดรถจริง
+              </button>
+            </div>
 
-          <span className="hidden sm:inline-flex items-center gap-1 font-label text-[12px] text-emerald-700 dark:text-emerald-300 font-semibold whitespace-nowrap">
-            <CuteIcon name={syncState === 'synced' ? 'cloud-done' : 'cloud'} size={18} />
-            <span>{syncState === 'synced' ? 'ซิงก์แล้ว' : syncState === 'saving' ? 'กำลังบันทึก...' : 'ในเครื่อง'}</span>
-          </span>
+            <button
+              type="button"
+              onClick={handleLoadSample2212}
+              className="h-9 px-3.5 rounded-xl bg-white/90 dark:bg-slate-900/80 hover:bg-amber-50 dark:hover:bg-slate-800 border border-amber-300/80 dark:border-amber-500/40 text-amber-800 dark:text-amber-200 font-label text-[12.5px] font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer shadow-sm transition-transform hover:scale-[1.02]"
+            >
+              <span>โหลดตัวอย่าง 22/12</span>
+            </button>
+
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/40 font-label text-[12px] text-emerald-800 dark:text-emerald-200 font-bold whitespace-nowrap">
+              <CuteIcon name={syncState === 'synced' ? 'cloud-done' : 'cloud'} size={16} />
+              <span>{syncState === 'synced' ? 'ซิงก์แล้ว' : syncState === 'saving' ? 'กำลังบันทึก...' : 'ในเครื่อง'}</span>
+            </span>
+          </div>
         </div>
       </header>
 
@@ -1538,17 +1578,16 @@ export const DailyControl: React.FC = () => {
             </label>
 
             {selectedDayKey !== todayIso && (
-              <motion.button
+              <button
                 type="button"
-                whileTap={{ scale: 0.92 }}
                 onClick={() => {
                   setSelectedDayKey(todayIso);
                   showToast(`กลับมาวันนี้ (${formatFullThaiDate(todayIso)}) แล้ว`);
                 }}
-                className="h-9 px-3 rounded-xl cta-animated-gradient text-white font-label text-[12.5px] font-bold whitespace-nowrap shadow-sm"
+                className="h-9 px-3 rounded-md bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-950 font-label text-[12.5px] font-semibold whitespace-nowrap cursor-pointer"
               >
                 วันนี้
-              </motion.button>
+              </button>
             )}
 
             <motion.button
@@ -1584,43 +1623,13 @@ export const DailyControl: React.FC = () => {
           })}
         </section>
 
-        {/* ANIMATED 4-STEP GLASS WORKFLOW BAR */}
-        <nav className="grid grid-cols-2 lg:grid-cols-4 gap-2.5" aria-label="ขั้นตอนการทำงาน">
-          {tabs.map((tab) => {
-            const active =
-              tab.id === 'dispatch'
-                ? activeTab === 'dispatch' || activeTab === 'cutting'
-                : activeTab === tab.id;
-            const sc = stepColors[tab.id];
-            return (
-              <motion.button
-                key={tab.id}
-                type="button"
-                whileHover={{ y: -2, scale: 1.02 }}
-                whileTap={{ scale: 0.96 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3.5 py-2.5 rounded-2xl border flex items-center gap-2.5 font-label backdrop-blur-xl transition-all text-left min-w-0 ${
-                  active ? `${sc.active} shadow-lg` : `${sc.idle}`
-                }`}
-              >
-                <span className="w-10 h-10 rounded-xl bg-white/90 dark:bg-white/15 flex items-center justify-center shrink-0 shadow-2xs">
-                  <CuteChickenSprite variant={tab.chicken} size={32} active={active} />
-                </span>
-                <span className="min-w-0 flex flex-col leading-tight">
-                  <span className="text-[13.5px] font-bold truncate">{tab.label}</span>
-                  <span
-                    className={`text-[11px] font-medium truncate mt-0.5 ${
-                      active ? 'text-white/90' : 'opacity-75'
-                    }`}
-                  >
-                    {tab.sub}
-                  </span>
-                </span>
-              </motion.button>
-            );
-          })}
-        </nav>
+        {/* LINEAR 4-STEP WORKFLOW BAR */}
+        <WorkflowStepper
+          steps={tabs}
+          activeId={normalizedDailyTab}
+          onSelect={setActiveTab}
+          ariaLabel="ขั้นตอนตรวจคิวรถและแพลนนิ่ง"
+        />
 
         {/* SLIM 1-LINE SUMMARY STRIP (Keeps tab content RIGHT above the fold!) */}
         <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-slate-900/60 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] font-label">
@@ -1689,21 +1698,38 @@ export const DailyControl: React.FC = () => {
         {/* TAB 2: CONTRACT CHICKEN QUEUE (ไก่ประกัน — upload revisions / edit birds & avg weight) */}
         {activeTab === 'queue' && (
           <div className="flex flex-col gap-4">
+            <ShiftQueueVerificationCard
+              shiftALabel={shiftALabel}
+              shiftBLabel={shiftBLabel}
+              plannedTrucks={plan.plannedTrucks}
+              planningShiftA={plan.planning.A}
+              planningShiftB={plan.planning.B}
+              onAddTruck={(entry) => {
+                savePlan(selectedDayKey, (prev) => ({
+                  ...prev,
+                  plannedTrucks: [...prev.plannedTrucks, entry].slice(0, 80),
+                }));
+                showToast(`เพิ่ม ${entry.truckNo} (${entry.birds.toLocaleString()} ตัว) เข้ากะ ${entry.shift} แล้ว`);
+              }}
+              onRemoveTruck={(id) => {
+                savePlan(selectedDayKey, (prev) => ({
+                  ...prev,
+                  plannedTrucks: prev.plannedTrucks.filter((x) => x.id !== id),
+                }));
+              }}
+              onApplyQueueToPlanning={handleApplyQueueToPlanningBasis}
+            />
+
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               {/* AI Slaughter Queue Importer */}
-              <section className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-4 flex flex-col gap-3 shadow-xs">
-                <div className="flex items-start gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-white/90 dark:bg-amber-900/50 border border-amber-200 dark:border-amber-700 flex items-center justify-center shrink-0">
-                    <CuteChickenSprite variant="queue" size={34} active />
-                  </div>
-                  <div>
-                    <h2 className="font-display text-[17px] font-bold text-amber-950 dark:text-amber-100">
-                      แนบไฟล์คิวไก่ประกัน (Excel / รูป / PDF)
-                    </h2>
-                    <p className="font-body text-[13px] text-amber-900/80 dark:text-amber-200/80">
-                      เวลาไก่ประกันส่งไฟล์คิวมาใหม่หรือแจ้งแก้ไข แนบตรงนี้ได้เลย AI จะดึงจำนวนตัว นน.เฉลี่ย และเวลาเชือดให้อัตโนมัติ
-                    </p>
-                  </div>
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] p-4 flex flex-col gap-3">
+                <div>
+                  <h2 className="font-display text-[16px] font-bold text-slate-900 dark:text-white">
+                    แนบไฟล์คิวไก่ประกัน (Excel / รูป / PDF)
+                  </h2>
+                  <p className="font-body text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    เวลาไก่ประกันส่งไฟล์คิวมาใหม่หรือแจ้งแก้ไข แนบตรงนี้เพื่อดึงจำนวนตัว นน.เฉลี่ย และเวลาเชือดอัตโนมัติ
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -2047,9 +2073,71 @@ export const DailyControl: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 3: DAILY ACTUAL TRUCKS (ไก่เข้าจริงทุกวัน — Nong Kai variance card + LINE & manual entry) */}
+        {/* TAB 3: DAILY ACTUAL TRUCKS (ไก่เข้าจริงทุกวัน — Nong Kai variance card + % Yield cut estimate + LINE & manual entry) */}
         {activeTab === 'trucks' && (
           <div className="flex flex-col gap-4">
+            {/* Compact % Yield Shortage/Surplus Estimator based on Planning % */}
+            {(() => {
+              const cats = readProductCategories();
+              const rules = readPlanningTrustRules();
+              const targetBirds =
+                planningBasis.meatTotalBirds > 0
+                  ? planningBasis.meatTotalBirds
+                  : plan.plannedTrucks.filter((t) => !t.isExternalContract).reduce((s, t) => s + (Number(t.birds) || 0), 0);
+              const targetWeightKg =
+                planningBasis.meatTotalLiveKg > 0
+                  ? planningBasis.meatTotalLiveKg
+                  : plan.plannedTrucks
+                      .filter((t) => !t.isExternalContract)
+                      .reduce((s, t) => s + (Number(t.birds) || 0) * (Number(t.avgWeightKg) || 0), 0);
+              const avp = evaluateActualVsPlan(
+                planningBasis.actualMeatBirds,
+                planningBasis.actualMeatLiveKg,
+                targetBirds,
+                targetWeightKg,
+                cats,
+                rules
+              );
+              if (avp.tone === 'waiting' || avp.diffWeightKg === 0) return null;
+              return (
+                <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/70 p-4 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-[15px] font-bold text-slate-900 dark:text-white">
+                        {avp.headline} · ประมาณการขาด/เกินชิ้นส่วนจาก % แพลนนิ่ง
+                      </h3>
+                      <p className="font-body text-[12px] text-slate-500 dark:text-slate-400">
+                        ใช้เตือนล่วงหน้าคร่าว ๆ — เมื่อฝ่ายผลิตส่งยอดจริงแล้ว ให้ยึดยอดจริงจากฝ่ายผลิตเป็นหลัก (ปรับ % ได้ในหน้าตั้งค่า)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {avp.estimatedCutDiffs.map((c) => (
+                      <div
+                        key={c.key}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2"
+                      >
+                        <p className="font-label text-[11.5px] text-slate-600 dark:text-slate-300 truncate">
+                          {c.name} <span className="font-mono opacity-70">({c.yieldPct}%)</span>
+                        </p>
+                        <p
+                          className={`font-mono text-[15px] font-bold tabular-nums mt-0.5 ${
+                            c.diffKg < 0
+                              ? 'text-rose-600 dark:text-rose-300'
+                              : c.diffKg > 0
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {c.diffKg > 0 ? '+' : ''}
+                          {c.diffKg.toLocaleString()} กก.
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })()}
             {/* Nong Kai Real-Time Comparison Card right where Actual Trucks are entered! */}
             {(() => {
               const internalPlanRows = plan.plannedTrucks.filter((t) => !t.isExternalContract);
@@ -2672,21 +2760,30 @@ export const DailyControl: React.FC = () => {
         {/* TAB 2: SALES-FIRST PLANNING (Only the 2 zones Sales uses!) */}
         {activeTab === 'planning' && (
           <div className="flex flex-col gap-4">
+            {/* Slim Cross-Check Link to Verify Shift A / B Truck Queue vs Planning File */}
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] text-slate-700 dark:text-slate-200">
+                เช็กว่าจำนวนรถ กะ A / กะ B และน้ำหนักเฉลี่ยตรงกับไฟล์แพลนนิ่งหรือไม่
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('queue')}
+                className="h-8 px-3 rounded-md bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-label text-[12px] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                ตรวจคิวรถ กะ A / กะ B
+              </button>
+            </div>
+
             {/* AI Planning Importer (1 File -> All Days Preview & Confirm!) */}
-            <section className="rounded-2xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 p-4 flex flex-col gap-3">
+            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] p-4 flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-white/90 dark:bg-blue-900/50 border border-blue-200 dark:border-blue-700 flex items-center justify-center shrink-0">
-                    <CuteChickenSprite variant="planning" size={34} active />
-                  </div>
-                  <div>
-                    <h2 className="font-display text-[17px] font-bold text-blue-950 dark:text-blue-100">
-                      แนบไฟล์ Planning 1 ไฟล์ (ขึ้นครบทุกวันในชีทให้อัตโนมัติ)
-                    </h2>
-                    <p className="font-body text-[13px] text-blue-800/85 dark:text-blue-200/85">
-                      รองรับ Excel (.xlsx / .xls / .csv), รูปภาพ และ PDF — ระบบจะโชว์ตารางให้ตรวจทุกวันก่อนกดยืนยัน
-                    </p>
-                  </div>
+                <div>
+                  <h2 className="font-display text-[16px] font-bold text-slate-900 dark:text-white">
+                    แนบไฟล์แพลนนิ่ง 1 ไฟล์ (ดึงครบทุกวันในชีท)
+                  </h2>
+                  <p className="font-body text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    รองรับ Excel (.xlsx / .xls / .csv), รูปภาพ และ PDF — แสดงตารางให้ตรวจทุกวันก่อนกดยืนยัน
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -2830,7 +2927,7 @@ export const DailyControl: React.FC = () => {
 
             {/* ZONE 1 (GREEN — MATCHES USER'S TOP CROP): จำนวนตัว & น้ำหนักเฉลี่ยไก่ */}
             <section className="rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-dark-surface-container-low overflow-hidden shadow-xs">
-              <div className="px-4 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 py-3 bg-emerald-700 text-white flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-[16px] font-bold">
                     โซนบน · น้ำหนักไก่เฉลี่ย &amp; จำนวนตัว (เทียบกับ LINE จริง)
@@ -3405,15 +3502,13 @@ export const DailyControl: React.FC = () => {
                   />
                 </div>
                 <div className="sm:col-span-3">
-                  <motion.button
+                  <button
                     type="submit"
-                    whileHover={{ y: -1, scale: 1.02 }}
-                    whileTap={{ scale: 0.96 }}
-                    className="w-full h-10 rounded-xl cta-animated-gradient text-white font-label text-[13.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm"
+                    className="w-full h-10 rounded-md bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-950 font-label text-[13.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <CuteIcon name="plus" size={18} />
                     <span>เพิ่มรายการ</span>
-                  </motion.button>
+                  </button>
                 </div>
               </form>
 
@@ -3979,34 +4074,23 @@ export const DailyControl: React.FC = () => {
         )}
           </motion.div>
         </AnimatePresence>
+        <WorkflowStepFooter
+          currentStepLabel={`ขั้นที่ ${currentDailyStep.number}/${tabs.length} · ${currentDailyStep.label}`}
+          hint={currentDailyStep.sub}
+          prevLabel={prevDailyStep ? `ย้อนกลับ: ${prevDailyStep.label}` : 'กลับหน้าวันนี้'}
+          onPrev={
+            prevDailyStep ? () => setActiveTab(prevDailyStep.id) : () => setScreen('home')
+          }
+          nextLabel={
+            nextDailyStep
+              ? `ถัดไป: ${nextDailyStep.number}. ${nextDailyStep.label}`
+              : 'ไปขั้นต่อไป: 2. วางยอด & รับจอง'
+          }
+          onNext={
+            nextDailyStep ? () => setActiveTab(nextDailyStep.id) : () => setScreen('preorder-hub')
+          }
+        />
       </main>
-
-      {/* Mobile Bottom Tab Navigation */}
-      <nav className="lg:hidden fixed bottom-2 left-2 right-2 z-30 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-2xl grid grid-cols-4 h-16 px-1">
-        {tabs.map((tab) => {
-          const active =
-            tab.id === 'dispatch'
-              ? activeTab === 'dispatch' || activeTab === 'cutting'
-              : activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-1 ${
-                active
-                  ? 'text-brand-red'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-              }`}
-            >
-              <CuteChickenSprite variant={tab.chicken} size={26} active={active} />
-              <span className="font-label text-[11px] leading-tight truncate max-w-full">
-                {tab.mobileLabel}
-              </span>
-            </button>
-          );
-        })}
-      </nav>
 
       {/* Offscreen Light-Mode Report Card for PNG / PDF Export */}
       <div

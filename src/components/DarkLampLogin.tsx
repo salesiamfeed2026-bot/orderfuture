@@ -1,9 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, useMotionTemplate, useMotionValue } from 'motion/react';
+import { motion } from 'motion/react';
 import { useAppStore } from '../store/useAppStore';
+import { CuteChickenSprite } from './CuteChickenSprite';
 import { CuteIcon } from './CuteIcons';
-import { LoginMascotMood, PilotChickMascot, RocketLaunchOverlay } from './LoginRocketScene';
-import { EASE_SETTLE } from './MotionUI';
+import {
+  PilotChickMascot,
+  RocketLaunchOverlay,
+  type LoginMascotMood,
+} from './LoginRocketScene';
+import { TapSparkleLayer } from './MotionUI';
+
+const KEY_COLORS = [
+  'bg-gradient-to-br from-rose-200/90 to-pink-100/90 border-rose-300 text-rose-900 dark:from-rose-900/65 dark:to-pink-950/60 dark:border-rose-400/50 dark:text-rose-100',
+  'bg-gradient-to-br from-amber-200/90 to-yellow-100/90 border-amber-300 text-amber-950 dark:from-amber-900/65 dark:to-yellow-950/60 dark:border-amber-400/50 dark:text-amber-100',
+  'bg-gradient-to-br from-pink-200/90 to-fuchsia-100/90 border-pink-300 text-pink-950 dark:from-pink-900/65 dark:to-fuchsia-950/60 dark:border-pink-400/50 dark:text-pink-100',
+  'bg-gradient-to-br from-emerald-200/90 to-teal-100/90 border-emerald-300 text-emerald-950 dark:from-emerald-900/65 dark:to-teal-950/60 dark:border-emerald-400/50 dark:text-emerald-100',
+  'bg-gradient-to-br from-orange-200/90 to-amber-100/90 border-orange-300 text-orange-950 dark:from-orange-900/65 dark:to-amber-950/60 dark:border-orange-400/50 dark:text-orange-100',
+  'bg-gradient-to-br from-sky-200/90 to-cyan-100/90 border-sky-300 text-sky-950 dark:from-sky-900/65 dark:to-cyan-950/60 dark:border-sky-400/50 dark:text-sky-100',
+  'bg-gradient-to-br from-violet-200/90 to-purple-100/90 border-violet-300 text-violet-950 dark:from-violet-900/65 dark:to-purple-950/60 dark:border-violet-400/50 dark:text-violet-100',
+  'bg-gradient-to-br from-indigo-200/90 to-blue-100/90 border-indigo-300 text-indigo-950 dark:from-indigo-900/65 dark:to-blue-950/60 dark:border-indigo-400/50 dark:text-indigo-100',
+  'bg-gradient-to-br from-fuchsia-200/90 to-rose-100/90 border-fuchsia-300 text-fuchsia-950 dark:from-fuchsia-900/65 dark:to-rose-950/60 dark:border-fuchsia-400/50 dark:text-fuchsia-100',
+];
 
 export const DarkLampLogin: React.FC = () => {
   const {
@@ -24,36 +41,22 @@ export const DarkLampLogin: React.FC = () => {
 
   const [pinValue, setPinValue] = useState('');
   const [hasError, setHasError] = useState(false);
-  const [errorShakeKey, setErrorShakeKey] = useState(0);
-  const [mascotTapCount, setMascotTapCount] = useState(0);
-  const [isLaunching, setIsLaunching] = useState(false);
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
+  const [chickTapCount, setChickTapCount] = useState(0);
   const [showTeamJoin, setShowTeamJoin] = useState(false);
   const [teamPassInput, setTeamPassInput] = useState('');
   const [deviceLabelInput, setDeviceLabelInput] = useState('');
-  const launchTimerRef = useRef<number | null>(null);
-  const autoSubmitTimerRef = useRef<number | null>(null);
-  const keyFlashTimerRef = useRef<number | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
+  const launchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    // Ensure keyboard focus sits inside the login screen (helpful inside iframe)
     mainRef.current?.focus({ preventScroll: true });
     return () => {
       if (launchTimerRef.current !== null) window.clearTimeout(launchTimerRef.current);
-      if (autoSubmitTimerRef.current !== null) window.clearTimeout(autoSubmitTimerRef.current);
-      if (keyFlashTimerRef.current !== null) window.clearTimeout(keyFlashTimerRef.current);
     };
   }, []);
 
-  // Interactive cursor spotlight across the glass card
-  const spotX = useMotionValue(-300);
-  const spotY = useMotionValue(-300);
-  const cardSpotlight = useMotionTemplate`radial-gradient(360px circle at ${spotX}px ${spotY}px, ${
-    isDark ? 'rgba(255,255,255,0.14)' : 'rgba(225,29,72,0.10)'
-  }, transparent 72%)`;
-
-  const mascotMood: LoginMascotMood = isLaunching
+  const mascotMood: LoginMascotMood = launching
     ? 'launching'
     : hasError
       ? 'error'
@@ -63,53 +66,45 @@ export const DarkLampLogin: React.FC = () => {
           ? 'typing'
           : 'idle';
 
-  const triggerRocketLaunch = (code: string) => {
-    if (isLaunching) return;
-    setHasError(false);
-    setIsLaunching(true);
-    launchTimerRef.current = window.setTimeout(() => {
-      unlockWithPin(code);
-    }, 1160);
-  };
-
   const attemptSubmit = (code: string) => {
-    if (isLaunching) return;
-    if (code === state.pin || code === '') {
-      triggerRocketLaunch(code);
-      return;
+    if (launching) return;
+    if (code === state.pin || !state.pin) {
+      setHasError(false);
+      setLaunching(true);
+      launchTimerRef.current = window.setTimeout(() => {
+        const ok = unlockWithPin(code);
+        if (!ok) {
+          setLaunching(false);
+          setHasError(true);
+          setPinValue('');
+        }
+      }, 650);
+    } else {
+      setHasError(true);
+      setPinValue('');
     }
-    setHasError(true);
-    setErrorShakeKey((k) => k + 1);
-    setPinValue('');
   };
 
   const pressPin = (digit: string) => {
-    if (isLaunching || pinValue.length >= 4) return;
+    if (launching || pinValue.length >= 4) return;
     const next = pinValue + digit;
     setHasError(false);
     setPinValue(next);
     if (next.length === 4) {
-      if (autoSubmitTimerRef.current !== null) window.clearTimeout(autoSubmitTimerRef.current);
-      autoSubmitTimerRef.current = window.setTimeout(() => attemptSubmit(next), 220);
+      attemptSubmit(next);
     }
   };
 
   const backspacePin = () => {
-    if (isLaunching) return;
+    if (launching) return;
     setHasError(false);
     setPinValue((prev) => prev.slice(0, -1));
   };
 
   const clearPin = () => {
-    if (isLaunching) return;
+    if (launching) return;
     setHasError(false);
     setPinValue('');
-  };
-
-  const flashKey = (k: string) => {
-    setActiveKey(k);
-    if (keyFlashTimerRef.current !== null) window.clearTimeout(keyFlashTimerRef.current);
-    keyFlashTimerRef.current = window.setTimeout(() => setActiveKey(null), 160);
   };
 
   useEffect(() => {
@@ -118,563 +113,301 @@ export const DarkLampLogin: React.FC = () => {
       if (/^[0-9]$/.test(e.key)) return e.key;
       const thIdx = thaiDigits.indexOf(e.key);
       if (thIdx >= 0) return String(thIdx);
-      if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
-      if (/^Numpad[0-9]$/.test(e.code)) return e.code.slice(6);
+      if (/^Numpad[0-9]$/.test(e.code)) return e.code.slice(-1);
+      if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(-1);
       return null;
     };
-
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isLaunching || e.ctrlKey || e.metaKey || e.altKey) return;
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
-
-      const digit = resolveDigit(e);
-      if (digit !== null) {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const d = resolveDigit(e);
+      if (d !== null) {
         e.preventDefault();
-        flashKey(digit);
-        pressPin(digit);
-      } else if (e.key === 'Backspace' || e.code === 'Backspace') {
+        pressPin(d);
+      } else if (e.key === 'Backspace') {
         e.preventDefault();
-        flashKey('backspace');
         backspacePin();
-      } else if (e.key === 'Escape' || e.key === 'Delete') {
+      } else if (e.key === 'Escape') {
         e.preventDefault();
-        flashKey('clear');
         clearPin();
-      } else if (e.key === 'Enter' || e.code === 'NumpadEnter') {
-        if (pinValue.length > 0) {
-          e.preventDefault();
-          attemptSubmit(pinValue);
-        }
+      } else if (e.key === 'Enter' && pinValue.length > 0) {
+        e.preventDefault();
+        attemptSubmit(pinValue);
       }
     };
-    window.addEventListener('keydown', onKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   });
 
   const handleJoinTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLaunching) return;
-    if (!user) {
-      const signedOk = await signInWithGoogle();
-      if (!signedOk) return;
-    }
     const ok = await joinWorkspaceWithPasscode(teamPassInput, deviceLabelInput);
     if (ok) {
       setTeamPassInput('');
       setShowTeamJoin(false);
-      triggerRocketLaunch('');
+      setLaunching(true);
+      launchTimerRef.current = window.setTimeout(() => {
+        unlockWithPin('');
+      }, 650);
     }
   };
+
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
   return (
     <main
       ref={mainRef}
       tabIndex={-1}
-      className="relative min-h-screen w-full overflow-hidden bg-[#edf2fa] dark:bg-[#050811] text-slate-900 dark:text-white flex flex-col justify-between px-4 py-6 sm:px-8 transition-colors duration-300 outline-none"
+      className="relative min-h-screen w-full overflow-hidden bg-gradient-to-br from-rose-200 via-amber-100 to-sky-200 dark:from-[#12072b] dark:via-[#0d183b] dark:to-[#1e0832] text-slate-900 dark:text-slate-100 flex flex-col justify-between px-4 py-6 outline-none"
     >
-      {/* =======================================================
-          Animated Glassmorphism Silk Wave & Aurora Canvas
-          (Matches reference luminous flowing waves on dark glass)
-          ======================================================= */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-        {/* Soft moving luminous orbs behind glass (smooth radial gradients without heavy blur filter) */}
-        <div
-          className="aurora-wave-a absolute -top-28 -right-20 w-[620px] h-[620px] rounded-full"
-          style={{
-            background: isDark
-              ? 'radial-gradient(circle, rgba(16,185,129,0.46) 0%, rgba(6,182,212,0.18) 40%, transparent 70%)'
-              : 'radial-gradient(circle, rgba(16,185,129,0.28) 0%, rgba(14,165,233,0.16) 42%, transparent 72%)',
-          }}
-        />
-        <div
-          className="aurora-wave-b absolute -bottom-32 -left-24 w-[660px] h-[660px] rounded-full"
-          style={{
-            background: isDark
-              ? 'radial-gradient(circle, rgba(225,29,72,0.48) 0%, rgba(249,115,22,0.18) 40%, transparent 70%)'
-              : 'radial-gradient(circle, rgba(244,63,94,0.26) 0%, rgba(251,146,60,0.14) 42%, transparent 72%)',
-          }}
-        />
-        <div
-          className="aurora-wave-c absolute top-[24%] left-[34%] w-[520px] h-[520px] rounded-full"
-          style={{
-            background: isDark
-              ? 'radial-gradient(circle, rgba(139,92,246,0.34) 0%, rgba(56,189,248,0.12) 44%, transparent 72%)'
-              : 'radial-gradient(circle, rgba(59,130,246,0.20) 0%, rgba(168,85,247,0.12) 44%, transparent 72%)',
-          }}
-        />
+      {/* Ultra-Vivid Flowing Aurora + Rainbow Silk Waves */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden app-ambient-grid">
+        <div className="aurora-wave-a absolute -top-[18%] -left-[10%] w-[70vw] h-[70vw] max-w-[820px] max-h-[820px] rounded-full bg-gradient-to-br from-rose-400/75 via-pink-300/65 to-amber-300/65 dark:from-rose-600/52 dark:via-fuchsia-600/42 dark:to-amber-500/30 blur-[85px]" />
+        <div className="aurora-wave-b absolute top-[12%] -right-[14%] w-[66vw] h-[66vw] max-w-[780px] max-h-[780px] rounded-full bg-gradient-to-bl from-sky-400/75 via-cyan-300/60 to-violet-400/60 dark:from-sky-500/48 dark:via-indigo-500/42 dark:to-emerald-500/30 blur-[85px]" />
+        <div className="aurora-wave-c absolute -bottom-[18%] left-[18%] w-[62vw] h-[62vw] max-w-[740px] max-h-[740px] rounded-full bg-gradient-to-tr from-emerald-300/55 via-yellow-200/55 to-pink-400/55 dark:from-violet-600/42 dark:via-pink-600/36 dark:to-cyan-500/32 blur-[90px]" />
 
-        {/* Subtle technical glass grid */}
-        <div className="app-ambient-grid absolute inset-0 opacity-70" />
-
-        {/* Flowing Undulating Silk Wave Layer 1 */}
         <svg
-          className="wave-silk-a absolute -inset-x-[12%] bottom-[-4%] w-[124%] h-[68%]"
-          viewBox="0 0 1600 600"
+          className="wave-silk-a absolute -bottom-8 left-0 w-[125%] h-[260px] opacity-55 dark:opacity-35"
+          viewBox="0 0 1440 260"
+          fill="none"
           preserveAspectRatio="none"
         >
+          <path
+            d="M0,130 C260,40 500,210 760,120 C1020,30 1240,190 1440,110 L1440,260 L0,260 Z"
+            fill="url(#loginSilk)"
+          />
           <defs>
-            <linearGradient id="silkFillA" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor={isDark ? '#e11d48' : '#fb7185'} stopOpacity={isDark ? '0.36' : '0.18'} />
-              <stop offset="50%" stopColor={isDark ? '#a855f7' : '#818cf8'} stopOpacity={isDark ? '0.26' : '0.16'} />
-              <stop offset="100%" stopColor={isDark ? '#10b981' : '#34d399'} stopOpacity={isDark ? '0.32' : '0.18'} />
-            </linearGradient>
-            <linearGradient id="silkStrokeA" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#fb7185" stopOpacity="0.9" />
-              <stop offset="50%" stopColor="#c084fc" stopOpacity="0.8" />
-              <stop offset="100%" stopColor="#34d399" stopOpacity="0.9" />
+            <linearGradient id="loginSilk" x1="0" y1="0" x2="1440" y2="0" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#f43f5e" />
+              <stop offset="25%" stopColor="#facc15" />
+              <stop offset="50%" stopColor="#34d399" />
+              <stop offset="75%" stopColor="#38bdf8" />
+              <stop offset="100%" stopColor="#a855f7" />
             </linearGradient>
           </defs>
-          <path
-            d="M0,340 C260,180 480,460 800,300 C1120,140 1320,380 1600,220 L1600,600 L0,600 Z"
-            fill="url(#silkFillA)"
-          />
-          <path
-            d="M0,340 C260,180 480,460 800,300 C1120,140 1320,380 1600,220"
-            fill="none"
-            stroke="url(#silkStrokeA)"
-            strokeWidth={isDark ? '2.5' : '2'}
-            strokeOpacity={isDark ? '0.55' : '0.45'}
-          />
-          {/* Animated luminous traveling light streak */}
-          <path
-            d="M0,340 C260,180 480,460 800,300 C1120,140 1320,380 1600,220"
-            fill="none"
-            stroke={isDark ? '#ffffff' : '#e11d48'}
-            strokeWidth="3"
-            strokeLinecap="round"
-            className="ribbon-flow-1"
-            opacity={isDark ? '0.75' : '0.55'}
-          />
         </svg>
 
-        {/* Flowing Undulating Silk Wave Layer 2 */}
-        <svg
-          className="wave-silk-b absolute -inset-x-[12%] top-[-2%] w-[124%] h-[62%]"
-          viewBox="0 0 1600 540"
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <linearGradient id="silkStrokeB" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#10b981" stopOpacity="0.85" />
-              <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.85" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M0,180 C300,340 600,40 940,220 C1240,380 1420,120 1600,190"
-            fill="none"
-            stroke="url(#silkStrokeB)"
-            strokeWidth="2"
-            opacity={isDark ? '0.42' : '0.32'}
-          />
-          <path
-            d="M0,180 C300,340 600,40 940,220 C1240,380 1420,120 1600,190"
-            fill="none"
-            stroke={isDark ? '#6ee7b7' : '#0ea5e9'}
-            strokeWidth="3"
-            strokeLinecap="round"
-            className="ribbon-flow-2"
-            opacity={isDark ? '0.8' : '0.5'}
-          />
-          <path
-            d="M0,260 C340,120 680,410 1060,210 C1300,90 1440,270 1600,150"
-            fill="none"
-            stroke={isDark ? '#fda4af' : '#f43f5e'}
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            className="ribbon-flow-3"
-            opacity={isDark ? '0.68' : '0.42'}
-          />
-        </svg>
-
-        {/* Pure-CSS GPU drifting sparkles (zero main-thread JS overhead) */}
-        {[
-          { left: '12%', top: '24%', size: 6, delay: '0s', cls: 'sparkle-drift-a' },
-          { left: '28%', top: '68%', size: 8, delay: '0.8s', cls: 'sparkle-drift-b' },
-          { left: '54%', top: '18%', size: 5, delay: '1.4s', cls: 'sparkle-drift-a' },
-          { left: '72%', top: '76%', size: 7, delay: '0.5s', cls: 'sparkle-drift-b' },
-          { left: '86%', top: '34%', size: 6, delay: '1.1s', cls: 'sparkle-drift-a' },
-          { left: '42%', top: '82%', size: 5, delay: '1.8s', cls: 'sparkle-drift-b' },
-        ].map((dot, idx) => (
-          <span
-            key={idx}
-            className={`absolute rounded-full ${dot.cls} ${
-              isDark ? 'bg-white/55' : 'bg-rose-400/45'
-            }`}
-            style={{
-              left: dot.left,
-              top: dot.top,
-              width: dot.size,
-              height: dot.size,
-              animationDelay: dot.delay,
-            }}
-          />
-        ))}
+        <span className="sparkle-drift-a absolute top-[18%] left-[16%] text-[22px] text-amber-400 drop-shadow-[0_0_10px_rgba(251,191,36,0.9)]">✦</span>
+        <span className="sparkle-drift-b absolute top-[26%] right-[16%] text-[20px] text-pink-500 drop-shadow-[0_0_10px_rgba(236,72,153,0.9)]">★</span>
+        <span className="sparkle-drift-a absolute bottom-[22%] left-[22%] text-[18px] text-sky-400 drop-shadow-[0_0_10px_rgba(56,189,248,0.9)]">✦</span>
+        <span className="sparkle-drift-b absolute bottom-[28%] right-[24%] text-[18px] text-violet-500 drop-shadow-[0_0_10px_rgba(139,92,246,0.9)]">★</span>
       </div>
 
-      {/* Top Bar (Minimal & Crisp) */}
-      <header className="relative z-10 w-full max-w-[1160px] mx-auto flex items-center justify-between gap-4">
-        <motion.div
-          initial={{ opacity: 0, y: -12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: EASE_SETTLE }}
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
-        >
-          <motion.div
-            whileHover={{ rotate: -8, scale: 1.08 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 18 }}
-            className="w-11 h-11 rounded-2xl cta-animated-gradient text-white flex items-center justify-center shadow-[0_8px_24px_-6px_rgba(225,29,72,0.6)]"
-          >
-            <CuteIcon name="chicken" size={28} ambient />
-          </motion.div>
-          <span className="font-display text-[18px] font-bold tracking-tight">
-            S&amp;F ขายไก่สด
-          </span>
-        </motion.div>
+      <TapSparkleLayer />
 
-        <motion.button
+      {/* Top Brand Bar */}
+      <header className="relative z-10 w-full max-w-[420px] mx-auto flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <span className="w-10 h-10 rounded-2xl cta-rainbow-gradient p-[2px] shadow-md">
+            <span className="w-full h-full rounded-[14px] bg-gradient-to-br from-yellow-200 to-rose-200 flex items-center justify-center">
+              <CuteChickenSprite variant="home" size={28} active />
+            </span>
+          </span>
+          <div className="leading-tight">
+            <p className="font-display text-[16px] font-bold bg-gradient-to-r from-rose-600 via-fuchsia-600 to-amber-500 dark:from-amber-200 dark:via-pink-300 dark:to-sky-300 bg-clip-text text-transparent">
+              S&amp;F ขายไก่สด
+            </p>
+            <p className="font-label text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              SIAM FEED &amp; FOOD
+            </p>
+          </div>
+        </div>
+        <button
           type="button"
-          whileHover={{ scale: 1.05, y: -1 }}
-          whileTap={{ scale: 0.94 }}
           onClick={toggleTheme}
           aria-label="สลับโหมดสว่างหรือมืด"
-          className="glass-control h-10 px-4 rounded-xl flex items-center gap-2 font-label text-[13px] font-semibold backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+          className="h-9 px-3.5 rounded-xl cta-amber-gradient text-white text-[12.5px] font-label font-bold flex items-center gap-1.5 cursor-pointer hover:scale-105 transition-transform"
         >
-          <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
-          <span>{isDark ? 'โหมดสว่าง' : 'โหมดมืด'}</span>
-        </motion.button>
+          <CuteIcon name={isDark ? 'sun' : 'moon'} size={15} />
+          <span>{isDark ? 'สว่าง' : 'มืด'}</span>
+        </button>
       </header>
 
-      {/* Center Glassmorphism Split Layout */}
-      <section className="relative z-10 flex-1 w-full max-w-[1060px] mx-auto py-8 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-        {/* Left Editorial Hero (Desktop) */}
-        <motion.div
-          initial={{ opacity: 0, x: -28 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.55, ease: EASE_SETTLE }}
-          className="hidden lg:flex lg:col-span-6 flex-col gap-6"
-        >
-          <h1 className="font-display text-[42px] xl:text-[46px] font-bold leading-[1.16] text-balance text-slate-900 dark:text-white">
-            เทียบแพลน เช็กคิวรถ{' '}
-            <span className="bg-gradient-to-r from-rose-500 via-pink-500 to-amber-500 dark:from-emerald-300 dark:via-cyan-300 dark:to-rose-300 bg-clip-text text-transparent">
-              ปิดยอดขายแม่นยำทุกวัน
-            </span>
-          </h1>
-          <p className="font-body text-[15.5px] leading-relaxed text-slate-600 dark:text-slate-300 max-w-md">
-            รวมงานวันเสาร์และงานรายวันไว้ในหน้าเดียว ดึงยอด Remaining Meat และน้ำหนักเฉลี่ยจริงจาก LINE เพื่อกันยอดขายพลาด
-          </p>
+      {/* Center Interactive Pilot Chick + Luminous Crystal Glass PIN Card */}
+      <div className="relative z-10 w-full max-w-[400px] mx-auto flex flex-col items-center">
+        <PilotChickMascot
+          mood={mascotMood}
+          pinLength={pinValue.length}
+          tapCount={chickTapCount}
+          onTap={() => setChickTapCount((c) => c + 1)}
+        />
 
-          <div className="flex flex-col gap-3 pt-1 max-w-md">
-            {[
-              { icon: 'truck' as const, text: 'เช็กคิวไก่ & เทียบน้ำหนักจริงจากกลุ่ม LINE' },
-              { icon: 'analytics' as const, text: 'ดูยอดหักศูนย์แล้ว พร้อมปรับตาม นน.เฉลี่ยทันที' },
-              { icon: 'box' as const, text: 'บริหารขายล่วงหน้า 14 กะ & ของเหลือรายวัน' },
-            ].map((item, idx) => (
-              <motion.div
-                key={item.text}
-                initial={{ opacity: 0, x: -16 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.18 + idx * 0.1, duration: 0.42, ease: EASE_SETTLE }}
-                whileHover={{ x: 6 }}
-                className="flex items-center gap-3.5 text-[14.5px] text-slate-700 dark:text-slate-200 cursor-default"
-              >
-                <span className="glass-control w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 backdrop-blur-lg">
-                  <CuteIcon name={item.icon} size={26} />
-                </span>
-                <span>{item.text}</span>
-              </motion.div>
-            ))}
-          </div>
-        </motion.div>
-
-        {/* Right Floating Glassmorphism Card with Interactive Pilot Chick Mascot */}
-        <motion.div
-          initial={{ opacity: 0, y: 30, scale: 0.94 }}
+        <motion.section
+          initial={{ opacity: 0, y: 18, scale: 0.96 }}
           animate={
-            isLaunching
-              ? { opacity: 0.2, y: 40, scale: 0.88 }
+            hasError
+              ? { opacity: 1, y: 0, scale: 1, x: [0, -8, 8, -5, 5, 0] }
               : { opacity: 1, y: 0, scale: 1 }
           }
-          transition={{ duration: isLaunching ? 0.32 : 0.52, ease: EASE_SETTLE }}
-          className="lg:col-span-6 flex justify-center lg:justify-end"
+          transition={{ type: 'tween', duration: hasError ? 0.4 : 0.42, ease: 'easeOut' }}
+          className="w-full glass-panel glass-shimmer rounded-3xl border-2 border-white/95 dark:border-white/25 overflow-hidden shadow-2xl"
         >
-          <div className="float-gentle w-full max-w-[396px] flex flex-col items-center">
-            {/* Cute Interactive Pilot Chick sitting playfully on the card */}
-            <PilotChickMascot
-              mood={mascotMood}
-              pinLength={pinValue.length}
-              tapCount={mascotTapCount}
-              onTap={() => setMascotTapCount((c) => c + 1)}
-            />
+          <div className="h-1.5 w-full cta-rainbow-gradient" />
+          <div className="pt-8 px-6 pb-6 sm:px-7 flex flex-col gap-5">
+            <div className="text-center">
+              <h1 className="font-display text-[25px] font-bold tracking-tight bg-gradient-to-r from-rose-600 via-fuchsia-600 to-sky-600 dark:from-amber-200 dark:via-pink-300 dark:to-sky-300 bg-clip-text text-transparent">
+                เข้าสู่ระบบ
+              </h1>
+              <p className="font-body text-[13px] font-medium text-slate-700 dark:text-slate-200 mt-1">
+                กรอกรหัส PIN 4 หลัก แล้วพุ่งเข้าหน้า “วันนี้” เลย!
+              </p>
+            </div>
 
-            <div
-              onMouseMove={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                spotX.set(e.clientX - rect.left);
-                spotY.set(e.clientY - rect.top);
-              }}
-              onMouseLeave={() => {
-                spotX.set(-300);
-                spotY.set(-300);
-              }}
-              className="glass-panel glass-shimmer relative w-full rounded-[30px] pt-9 px-6 pb-6 sm:px-7 sm:pb-7 flex flex-col gap-5"
-            >
-              {/* Cursor-reactive glass reflection */}
-              <motion.div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-[30px]"
-                style={{ background: cardSpotlight }}
-              />
-
-              <div className="relative z-10 flex flex-col gap-5">
-                <div className="text-center flex flex-col gap-1.5">
-                  <h2 className="font-display text-[26px] font-bold tracking-tight text-slate-900 dark:text-white">
-                    เข้าสู่ระบบ
-                  </h2>
-                  <p className="font-body text-[13.5px] text-slate-600 dark:text-slate-300">
-                    กรอกรหัส PIN 4 หลัก แล้วน้องไก่จะพาบินเข้าไป!
-                  </p>
-                </div>
-
-                {/* Animated PIN Dots with Glow Pop Ring & Shake */}
-                <motion.div
-                  key={errorShakeKey}
-                  animate={hasError ? { x: [0, -12, 12, -9, 9, -5, 5, 0] } : { x: 0 }}
-                  transition={{ type: 'tween', duration: 0.4 }}
-                  className="flex items-center justify-center gap-4 py-1"
-                  aria-label="รหัสผ่าน 4 หลัก"
-                >
-                  {[0, 1, 2, 3].map((idx) => {
-                    const filled = idx < pinValue.length;
-                    return (
-                      <div key={idx} className="relative w-5 h-5 flex items-center justify-center">
-                        {filled && (
-                          <span
-                            key={`ring-${idx}-${pinValue.length}`}
-                            aria-hidden="true"
-                            className="tap-ring-pop pointer-events-none absolute left-1/2 top-1/2 w-5 h-5 rounded-full border-2 border-amber-400"
-                          />
-                        )}
-                        <motion.span
-                          animate={{
-                            scale: filled ? 1.32 : 1,
-                          }}
-                          transition={{ type: 'spring', stiffness: 460, damping: 18 }}
-                          className={`w-4 h-4 rounded-full border-2 transition-colors ${
-                            filled
-                              ? 'bg-gradient-to-br from-amber-300 via-rose-500 to-brand-red border-white shadow-[0_0_16px_rgba(244,63,94,0.8)]'
-                              : hasError
-                                ? 'bg-rose-300/60 dark:bg-rose-900/70 border-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.5)]'
-                                : 'bg-white/50 dark:bg-white/10 border-slate-400/50 dark:border-white/35'
-                          }`}
-                        />
-                      </div>
-                    );
-                  })}
-                </motion.div>
-
-                <AnimatePresence>
-                  {hasError && (
-                    <motion.p
-                      role="alert"
-                      initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      className="text-center font-label text-[13px] font-semibold text-rose-600 dark:text-rose-400"
-                    >
-                      รหัส PIN ไม่ถูกต้อง กรุณาลองอีกครั้ง
-                    </motion.p>
-                  )}
-                </AnimatePresence>
-
-                {/* Tactile Glass Keypad (clickable & flashes when typed on physical keyboard!) */}
-                <div className="grid grid-cols-3 gap-2.5">
-                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit, i) => {
-                    const isPressed = activeKey === digit;
-                    return (
-                      <motion.button
-                        key={digit}
-                        type="button"
-                        initial={{ opacity: 0, scale: 0.85 }}
-                        animate={{ opacity: 1, scale: isPressed ? 0.92 : 1 }}
-                        transition={{ delay: isPressed ? 0 : 0.12 + i * 0.025, duration: isPressed ? 0.08 : 0.28, ease: EASE_SETTLE }}
-                        whileHover={{ scale: 1.05, y: -1 }}
-                        whileTap={{ scale: 0.9 }}
-                        onClick={() => pressPin(digit)}
-                        className={`h-12 rounded-2xl font-mono text-[19px] font-semibold tabular-nums backdrop-blur-md transition-colors focus-visible:outline-2 focus-visible:outline-brand-red ${
-                          isPressed
-                            ? 'bg-gradient-to-br from-rose-500 to-amber-400 text-white border border-white shadow-[0_0_20px_rgba(244,63,94,0.65)]'
-                            : 'glass-control'
-                        }`}
-                      >
-                        {digit}
-                      </motion.button>
-                    );
-                  })}
-                  <motion.button
-                    type="button"
-                    animate={{ scale: activeKey === 'clear' ? 0.92 : 1 }}
-                    transition={{ duration: 0.08 }}
-                    whileHover={{ scale: 1.04 }}
-                    whileTap={{ scale: 0.9 }}
-                    onClick={clearPin}
-                    className={`h-12 rounded-2xl font-label text-[13.5px] font-semibold backdrop-blur-md transition-colors ${
-                      activeKey === 'clear'
-                        ? 'bg-rose-500 text-white'
-                        : 'glass-control text-rose-600 dark:text-rose-300'
-                    }`}
-                  >
-                    ล้าง
-                  </motion.button>
-                  <motion.button
-                    type="button"
-                    animate={{ scale: activeKey === '0' ? 0.92 : 1 }}
-                    transition={{ duration: 0.08 }}
-                    whileHover={{ scale: 1.05, y: -1 }}
-                    whileTap={{ scale: 0.9 }}
-                    onClick={() => pressPin('0')}
-                    className={`h-12 rounded-2xl font-mono text-[19px] font-semibold tabular-nums backdrop-blur-md transition-colors ${
-                      activeKey === '0'
-                        ? 'bg-gradient-to-br from-rose-500 to-amber-400 text-white border border-white shadow-[0_0_20px_rgba(244,63,94,0.65)]'
-                        : 'glass-control'
-                    }`}
-                  >
-                    0
-                  </motion.button>
-                  <motion.button
-                    type="button"
-                    animate={{ scale: activeKey === 'backspace' ? 0.92 : 1 }}
-                    transition={{ duration: 0.08 }}
-                    whileHover={{ scale: 1.04 }}
-                    whileTap={{ scale: 0.9 }}
-                    onClick={backspacePin}
-                    aria-label="ลบตัวเลข"
-                    className={`h-12 rounded-2xl flex items-center justify-center backdrop-blur-md transition-colors ${
-                      activeKey === 'backspace'
-                        ? 'bg-rose-500 text-white'
-                        : 'glass-control'
-                    }`}
-                  >
-                    <CuteIcon name="backspace" size={22} />
-                  </motion.button>
-                </div>
-
-                {/* Single Primary Animated Gradient CTA */}
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -2, scale: 1.015 }}
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() => attemptSubmit(pinValue)}
-                  className="cta-animated-gradient h-12 w-full rounded-2xl text-white font-label text-[15px] font-bold shadow-[0_12px_32px_-8px_rgba(225,29,72,0.72)] transition-shadow hover:shadow-[0_16px_40px_-8px_rgba(225,29,72,0.85)]"
-                >
-                  เข้าใช้งานระบบ
-                </motion.button>
-
-                {/* Secondary Google Sign-In */}
-                <motion.button
-                  type="button"
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.97 }}
-                  disabled={isSigningInGoogle || isLaunching}
-                  onClick={async () => {
-                    if (!user) {
-                      const ok = await signInWithGoogle();
-                      if (ok && !showTeamJoin) triggerRocketLaunch('');
-                    } else {
-                      triggerRocketLaunch('');
-                    }
-                  }}
-                  className="glass-control h-11 w-full px-4 rounded-2xl font-label text-[13.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 backdrop-blur-md transition-colors"
-                >
-                  <CuteIcon
-                    name={cloudStatus === 'synced' ? 'cloud-done' : 'cloud-upload'}
-                    size={22}
-                    ambient={isSigningInGoogle}
-                  />
-                  <span className="truncate">
-                    {isSigningInGoogle
-                      ? 'กำลังเปิด Google...'
-                      : user
-                        ? `เข้าใช้งานต่อ (${user.email})`
-                        : 'เข้าสู่ระบบด้วย Google'}
-                  </span>
-                </motion.button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowTeamJoin((v) => !v)}
-                  className="text-center font-label text-[12.5px] text-slate-600 dark:text-slate-300 hover:text-brand-red dark:hover:text-rose-300 transition-colors"
-                >
-                  {showTeamJoin ? 'ซ่อนช่องใส่รหัสเชื่อมทีม' : 'เชื่อมข้อมูลกับทีมด้วยรหัสเชื่อม'}
-                </button>
-
-                <AnimatePresence initial={false}>
-                  {showTeamJoin && (
-                    <motion.form
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.25, ease: EASE_SETTLE }}
-                      onSubmit={(e) => void handleJoinTeam(e)}
-                      className="overflow-hidden"
-                    >
-                      <div className="glass-control rounded-2xl p-3.5 flex flex-col gap-2">
-                        <input
-                          type="password"
-                          value={teamPassInput}
-                          onChange={(e) => setTeamPassInput(e.target.value)}
-                          placeholder="รหัสเชื่อมทีม (อย่างน้อย 6 ตัว)"
-                          className="h-10 px-3 rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-300/70 dark:border-white/15 font-mono text-[13.5px]"
-                        />
-                        <input
-                          type="text"
-                          value={deviceLabelInput}
-                          onChange={(e) => setDeviceLabelInput(e.target.value)}
-                          placeholder="ชื่อเครื่อง/ผู้ใช้งาน"
-                          className="h-10 px-3 rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-300/70 dark:border-white/15 text-[13.5px]"
-                        />
-                        <button
-                          type="submit"
-                          disabled={isSyncingTeamLink || isSigningInGoogle}
-                          className="h-10 px-3 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-label text-[13px] font-semibold disabled:opacity-60"
-                        >
-                          {isSyncingTeamLink ? 'กำลังเชื่อม...' : 'ยืนยันเชื่อมทีม'}
-                        </button>
-                      </div>
-                    </motion.form>
-                  )}
-                </AnimatePresence>
-
-                {authError && (
-                  <div
-                    role="alert"
-                    className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3 py-2 flex items-start justify-between gap-2"
-                  >
-                    <p className="font-body text-[12.5px] text-rose-700 dark:text-rose-200">{authError}</p>
-                    <button type="button" onClick={clearAuthError} className="shrink-0">
-                      <CuteIcon name="close" size={18} />
-                    </button>
-                  </div>
-                )}
-
-                {!authError && toastMessage && (
-                  <p className="text-center font-label text-[12.5px] font-semibold text-rose-600 dark:text-rose-400">
-                    {toastMessage}
-                  </p>
-                )}
+            {/* 4 Glowing Candy-Rainbow PIN Dots */}
+            <div className="flex flex-col items-center gap-2 py-0.5">
+              <div className="flex items-center gap-4" aria-label={`กรอกแล้ว ${pinValue.length} จาก 4 หลัก`}>
+                {[0, 1, 2, 3].map((idx) => {
+                  const filled = idx < pinValue.length;
+                  const dotGrads = [
+                    'from-rose-500 to-pink-500 shadow-[0_0_16px_rgba(244,63,94,0.85)]',
+                    'from-amber-400 to-orange-500 shadow-[0_0_16px_rgba(245,158,11,0.85)]',
+                    'from-emerald-400 to-teal-500 shadow-[0_0_16px_rgba(16,185,129,0.85)]',
+                    'from-sky-400 to-violet-500 shadow-[0_0_16px_rgba(139,92,246,0.85)]',
+                  ];
+                  return (
+                    <motion.span
+                      key={idx}
+                      animate={filled ? { scale: [1, 1.4, 1] } : { scale: 1 }}
+                      transition={{ type: 'tween', duration: 0.22 }}
+                      className={`w-5 h-5 rounded-full border-2 transition-all ${
+                        hasError
+                          ? 'border-white bg-rose-600 shadow-[0_0_16px_rgba(225,29,72,0.9)]'
+                          : filled
+                            ? `border-white bg-gradient-to-br ${dotGrads[idx]}`
+                            : 'border-white/90 dark:border-white/30 bg-white/60 dark:bg-slate-900/50 shadow-inner'
+                      }`}
+                    />
+                  );
+                })}
               </div>
+              {hasError ? (
+                <p className="font-label text-[12.5px] text-rose-600 dark:text-rose-300 font-bold">
+                  รหัส PIN ไม่ถูกต้อง ลองใหม่อีกครั้งนะครับ
+                </p>
+              ) : (
+                <p className="font-label text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                  {state.pin ? 'กดตัวเลขบนจอหรือแป้นพิมพ์ได้เลย' : 'กดตกลงเพื่อเข้าใช้งาน'}
+                </p>
+              )}
+            </div>
+
+            {/* Colorful Candy Jewel Keypad */}
+            <div className="grid grid-cols-3 gap-2.5">
+              {keys.map((d, i) => (
+                <motion.button
+                  key={d}
+                  type="button"
+                  whileHover={{ scale: 1.07, y: -2 }}
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => pressPin(d)}
+                  className={`h-12 rounded-2xl border-2 font-mono text-[20px] font-bold tabular-nums cursor-pointer shadow-sm ${KEY_COLORS[i]}`}
+                >
+                  {d}
+                </motion.button>
+              ))}
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.9 }}
+                onClick={clearPin}
+                className="h-12 rounded-2xl cta-animated-gradient text-white border-2 border-white/80 font-label text-[13px] font-bold cursor-pointer"
+              >
+                ล้าง
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.07, y: -2 }}
+                whileTap={{ scale: 0.9 }}
+                onClick={() => pressPin('0')}
+                className="h-12 rounded-2xl bg-gradient-to-br from-cyan-200/90 to-emerald-100/90 border-2 border-cyan-300 text-cyan-950 dark:from-cyan-900/65 dark:to-emerald-950/60 dark:border-cyan-400/50 dark:text-cyan-100 font-mono text-[20px] font-bold tabular-nums cursor-pointer shadow-sm"
+              >
+                0
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.9 }}
+                onClick={backspacePin}
+                aria-label="ลบตัวเลข"
+                className="h-12 rounded-2xl cta-amber-gradient text-white border-2 border-white/80 font-label text-[13px] font-bold cursor-pointer"
+              >
+                ลบ
+              </motion.button>
+            </div>
+
+            {authError && (
+              <div className="rounded-xl glass-card-rose px-3 py-2 flex items-center justify-between gap-2 text-[12.5px] font-semibold text-rose-900 dark:text-rose-100">
+                <span>{authError}</span>
+                <button type="button" onClick={clearAuthError} className="underline text-[12px] cursor-pointer">
+                  ปิด
+                </button>
+              </div>
+            )}
+
+            {/* Google & Team Sync */}
+            <div className="pt-4 border-t border-white/60 dark:border-white/15 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={isSigningInGoogle}
+                onClick={() => void signInWithGoogle()}
+                className={`h-10 w-full rounded-xl font-label text-[13px] font-bold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-transform hover:scale-[1.02] ${
+                  cloudStatus === 'synced' ? 'cta-emerald-gradient' : 'cta-sky-gradient'
+                }`}
+              >
+                <CuteIcon name={cloudStatus === 'synced' ? 'cloud-done' : 'cloud-upload'} size={16} />
+                <span>
+                  {isSigningInGoogle
+                    ? 'กำลังเชื่อมต่อ...'
+                    : user
+                      ? `ซิงก์แล้ว: ${user.email}`
+                      : 'เข้าด้วยบัญชี Google เพื่อซิงก์ทีม'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowTeamJoin((v) => !v)}
+                className="h-8 text-[12.5px] font-label font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-pink-300 cursor-pointer"
+              >
+                {showTeamJoin ? 'ซ่อนการเข้าร่วมทีม' : 'เข้าร่วมข้อมูลทีมด้วยรหัสผ่าน'}
+              </button>
+
+              {showTeamJoin && (
+                <form onSubmit={handleJoinTeam} className="flex flex-col gap-2 pt-1">
+                  <input
+                    type="password"
+                    value={teamPassInput}
+                    onChange={(e) => setTeamPassInput(e.target.value)}
+                    placeholder="รหัสผ่านทีม"
+                    className="h-9 px-3 rounded-xl glass-control text-[13px]"
+                  />
+                  <input
+                    type="text"
+                    value={deviceLabelInput}
+                    onChange={(e) => setDeviceLabelInput(e.target.value)}
+                    placeholder="ชื่อเครื่อง (เช่น เครื่องหน้าร้าน)"
+                    className="h-9 px-3 rounded-xl glass-control text-[13px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSyncingTeamLink || !teamPassInput.trim()}
+                    className="h-9 rounded-xl cta-violet-gradient text-white font-label text-[13px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isSyncingTeamLink ? 'กำลังเชื่อม...' : 'เชื่อมข้อมูลทีม'}
+                  </button>
+                </form>
+              )}
             </div>
           </div>
-        </motion.div>
-      </section>
+        </motion.section>
+      </div>
 
-      <footer className="relative z-10 w-full max-w-[1160px] mx-auto text-center lg:text-left font-label text-[12px] text-slate-500 dark:text-slate-400">
-        SIAM FEED &amp; FOOD · ระบบบริหารการขายไก่สด
+      <footer className="relative z-10 w-full max-w-[420px] mx-auto text-center font-label text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+        {toastMessage || 'SIAM FEED & FOOD · ระบบบริหารการขายไก่สด'}
       </footer>
 
-      {/* Full-screen Rocket Launch Transition on Login Success */}
-      <RocketLaunchOverlay active={isLaunching} isDark={isDark} />
+      {/* Dramatic Cute Rocket Launch Straight Into "วันนี้" */}
+      <RocketLaunchOverlay active={launching} isDark={isDark} />
     </main>
   );
 };

@@ -1,39 +1,34 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
 import { useAppStore } from '../store/useAppStore';
-import type { ScreenId } from '../types';
+import type { DailyControlTabId, ScreenId } from '../types';
 import { ActionFeedbackOverlay } from './ActionFeedbackOverlay';
-import { CuteIcon, type CuteIconName } from './CuteIcons';
 import { CuteChickenSprite, type ChickenVariant } from './CuteChickenSprite';
-import { EASE_SETTLE, PageTransition, TapSparkleLayer } from './MotionUI';
+import { CuteIcon } from './CuteIcons';
+import { PageTransition, TapSparkleLayer } from './MotionUI';
 import { NongKaiCompanion } from './NongKaiCompanion';
-import { type ActiveScreenTransition, ScreenTransitionScene } from './ScreenTransitionScene';
-import type { DailyControlTabId } from '../types';
+import {
+  ScreenTransitionScene,
+  type ActiveScreenTransition,
+} from './ScreenTransitionScene';
 
 interface NavItem {
   key: string;
   id: ScreenId;
   dailyTab?: DailyControlTabId;
   label: string;
-  icon: CuteIconName;
   chicken: ChickenVariant;
   badge?: number;
-}
-
-interface NavGroup {
-  heading: string;
-  items: NavItem[];
+  idleClass: string;
+  activeClass: string;
+  iconBg: string;
 }
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     screen,
     setScreen,
-    dailyControlTab,
     openDailyControl,
-    workMode,
-    setWorkMode,
-    openModeSelect,
     isDark,
     toggleTheme,
     lockApp,
@@ -46,688 +41,443 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useAppStore();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [activeTransition, setActiveTransition] = useState<ActiveScreenTransition | null>(null);
-  const prevScreenRef = useRef<ScreenId>(screen);
-  const transitionIdRef = useRef(0);
-  const transitionTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (prevScreenRef.current !== screen) {
-      prevScreenRef.current = screen;
-      transitionIdRef.current += 1;
-      setActiveTransition({ id: transitionIdRef.current, target: screen });
-      if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
-      transitionTimerRef.current = window.setTimeout(() => {
-        setActiveTransition(null);
-      }, 780);
-    }
-  }, [screen]);
+  const [activeTransition, setActiveTransition] =
+    useState<ActiveScreenTransition | null>(null);
+  const transIdRef = useRef(0);
+  const transTimerRef = useRef<number | null>(null);
+  const lastScreenRef = useRef<ScreenId>(screen);
 
   useEffect(() => {
     return () => {
-      if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+      if (transTimerRef.current !== null) window.clearTimeout(transTimerRef.current);
     };
   }, []);
 
-  const navGroups: NavGroup[] = [
+  useEffect(() => {
+    if (lastScreenRef.current === screen) return;
+    lastScreenRef.current = screen;
+    if (screen === 'login' || screen === 'mode-select') return;
+    transIdRef.current += 1;
+    const id = transIdRef.current;
+    setActiveTransition({ id, target: screen });
+    if (transTimerRef.current !== null) window.clearTimeout(transTimerRef.current);
+    transTimerRef.current = window.setTimeout(() => {
+      setActiveTransition((prev) => (prev && prev.id === id ? null : prev));
+    }, 620);
+  }, [screen]);
+
+  const overviewNav: NavItem[] = [
     {
-      heading: 'หน้าหลัก',
-      items: [
-        { key: 'home', id: 'home', label: 'ภาพรวมงานทั้งหมด', icon: 'dashboard', chicken: 'home' },
-      ],
-    },
-    {
-      heading: 'งานรายสัปดาห์ (เสาร์–อาทิตย์)',
-      items: [
-        {
-          key: 'weekly-plan',
-          id: 'daily-control',
-          dailyTab: 'planning',
-          label: '1. ไฟล์แพลนนิ่ง',
-          icon: 'analytics',
-          chicken: 'planning',
-        },
-        {
-          key: 'weekly-preorder',
-          id: 'preorder-hub',
-          label: '2. รับจอง 14 กะ',
-          icon: 'calendar',
-          chicken: 'preorder',
-          badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
-        },
-        {
-          key: 'weekly-confirm',
-          id: 'customer-confirm',
-          label: '3. ส่งคอนเฟิร์ม LINE',
-          icon: 'fact-check',
-          chicken: 'confirm',
-        },
-        {
-          key: 'weekly-desktop',
-          id: 'preorder-desktop',
-          label: 'ตารางคอมพ์ 14 กะ',
-          icon: 'table',
-          chicken: 'table',
-        },
-      ],
-    },
-    {
-      heading: 'งานรายวัน (ทำทุกวัน)',
-      items: [
-        {
-          key: 'daily-queue',
-          id: 'daily-control',
-          dailyTab: 'queue',
-          label: '1. คิวไก่ประกัน',
-          icon: 'calendar',
-          chicken: 'queue',
-        },
-        {
-          key: 'daily-trucks',
-          id: 'daily-control',
-          dailyTab: 'trucks',
-          label: '2. ไก่เข้าจริง (LINE)',
-          icon: 'truck',
-          chicken: 'truck',
-        },
-        {
-          key: 'daily-surplus',
-          id: 'daily-surplus',
-          label: '3. ขายของเหลือรายวัน',
-          icon: 'box',
-          chicken: 'surplus',
-        },
-      ],
-    },
-    {
-      heading: 'ตั้งค่า & เครื่องมือเสริม',
-      items: [
-        {
-          key: 'extra-tools',
-          id: 'daily-control',
-          dailyTab: 'dispatch',
-          label: '5 ช่องทาง / ตัดแต่ง',
-          icon: 'scissors',
-          chicken: 'extra',
-        },
-        {
-          key: 'settings',
-          id: 'settings',
-          label: 'สินค้า & ส่วนลด',
-          icon: 'settings',
-          chicken: 'settings',
-        },
-      ],
+      key: 'home',
+      id: 'home',
+      label: 'วันนี้ (ภาพรวม)',
+      chicken: 'home',
+      idleClass:
+        'bg-gradient-to-r from-rose-100/85 via-pink-50/75 to-amber-100/75 text-rose-900 border border-rose-200/80 hover:border-rose-400 dark:from-rose-950/60 dark:via-pink-950/45 dark:to-amber-950/45 dark:text-rose-100 dark:border-rose-500/35',
+      activeClass:
+        'cta-animated-gradient jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-rose-200 to-amber-200 dark:from-rose-500/40 dark:to-amber-500/40',
     },
   ];
 
+  const primaryNav: NavItem[] = [
+    {
+      key: 'queue-data',
+      id: 'daily-control',
+      dailyTab: 'planning',
+      label: '1. คิวรถ & แพลนนิ่ง',
+      chicken: 'truck',
+      idleClass:
+        'bg-gradient-to-r from-amber-100/85 via-orange-50/75 to-yellow-100/75 text-amber-950 border border-amber-300/80 hover:border-orange-400 dark:from-amber-950/60 dark:via-orange-950/45 dark:to-yellow-950/40 dark:text-amber-100 dark:border-amber-500/35',
+      activeClass:
+        'cta-amber-gradient jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-amber-200 to-orange-200 dark:from-amber-500/40 dark:to-orange-500/40',
+    },
+    {
+      key: 'preorder',
+      id: 'preorder-hub',
+      label: '2. วางยอด & รับจอง',
+      chicken: 'preorder',
+      badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
+      idleClass:
+        'bg-gradient-to-r from-emerald-100/85 via-green-50/75 to-teal-100/75 text-emerald-950 border border-emerald-300/80 hover:border-emerald-400 dark:from-emerald-950/60 dark:via-green-950/45 dark:to-teal-950/45 dark:text-emerald-100 dark:border-emerald-500/35',
+      activeClass:
+        'cta-emerald-gradient jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-emerald-200 to-teal-200 dark:from-emerald-500/40 dark:to-teal-500/40',
+    },
+    {
+      key: 'confirm',
+      id: 'customer-confirm',
+      label: '3. สรุปลูกค้า (LINE)',
+      chicken: 'confirm',
+      idleClass:
+        'bg-gradient-to-r from-sky-100/85 via-cyan-50/75 to-blue-100/75 text-sky-950 border border-sky-300/80 hover:border-sky-400 dark:from-sky-950/60 dark:via-cyan-950/45 dark:to-blue-950/45 dark:text-sky-100 dark:border-sky-500/35',
+      activeClass:
+        'cta-sky-gradient jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-sky-200 to-cyan-200 dark:from-sky-500/40 dark:to-cyan-500/40',
+    },
+    {
+      key: 'surplus',
+      id: 'daily-surplus',
+      label: '4. ขายของเหลือ',
+      chicken: 'surplus',
+      idleClass:
+        'bg-gradient-to-r from-pink-100/85 via-rose-50/75 to-orange-100/75 text-pink-950 border border-pink-300/80 hover:border-pink-400 dark:from-pink-950/60 dark:via-rose-950/45 dark:to-orange-950/40 dark:text-pink-100 dark:border-pink-500/35',
+      activeClass:
+        'bg-gradient-to-r from-pink-500 via-rose-500 to-orange-400 shadow-[0_10px_26px_-6px_rgba(236,72,153,0.65)] jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-pink-200 to-orange-200 dark:from-pink-500/40 dark:to-orange-500/40',
+    },
+  ];
+
+  const secondaryNav: NavItem[] = [
+    {
+      key: 'desktop',
+      id: 'preorder-desktop',
+      label: 'ตารางคอมพ์ 14 กะ',
+      chicken: 'table',
+      idleClass:
+        'bg-gradient-to-r from-indigo-100/80 via-blue-50/70 to-violet-100/75 text-indigo-950 border border-indigo-200/80 hover:border-indigo-400 dark:from-indigo-950/55 dark:via-blue-950/40 dark:to-violet-950/45 dark:text-indigo-100 dark:border-indigo-500/35',
+      activeClass:
+        'bg-gradient-to-r from-indigo-500 via-blue-500 to-violet-500 shadow-[0_10px_26px_-6px_rgba(99,102,241,0.65)] jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-indigo-200 to-violet-200 dark:from-indigo-500/40 dark:to-violet-500/40',
+    },
+    {
+      key: 'settings',
+      id: 'settings',
+      label: 'ตั้งค่า',
+      chicken: 'settings',
+      idleClass:
+        'bg-gradient-to-r from-violet-100/80 via-purple-50/70 to-fuchsia-100/75 text-violet-950 border border-violet-200/80 hover:border-violet-400 dark:from-violet-950/55 dark:via-purple-950/40 dark:to-fuchsia-950/45 dark:text-violet-100 dark:border-violet-500/35',
+      activeClass:
+        'cta-violet-gradient jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-violet-200 to-fuchsia-200 dark:from-violet-500/40 dark:to-fuchsia-500/40',
+    },
+  ];
+
+  const mobilePrimary: NavItem[] = [
+    overviewNav[0],
+    { ...primaryNav[0], label: '1. คิวรถ' },
+    { ...primaryNav[1], label: '2. รับจอง' },
+    { ...primaryNav[3], label: '4. ของเหลือ' },
+  ];
+
   const isNavActive = (item: NavItem): boolean => {
-    if (screen !== item.id) return false;
-    if (!item.dailyTab) return true;
-    if (item.dailyTab === 'dispatch') {
-      return dailyControlTab === 'dispatch' || dailyControlTab === 'cutting';
-    }
-    return dailyControlTab === item.dailyTab;
+    if (item.id === 'home') return screen === 'home' || screen === 'mode-select';
+    return screen === item.id;
   };
 
-  const handleNavigateItem = (item: NavItem) => {
-    if (item.key.startsWith('weekly-')) setWorkMode('weekly');
-    else if (item.key.startsWith('daily-')) setWorkMode('daily');
-    else if (item.key === 'home') setWorkMode('all');
-
+  const handleNavigate = (item: NavItem) => {
     if (item.dailyTab) openDailyControl(item.dailyTab);
     else setScreen(item.id);
     setMobileMenuOpen(false);
   };
 
-  const handleNavigate = (id: ScreenId) => {
-    if (id === 'home') setWorkMode('all');
-    setScreen(id);
-    setMobileMenuOpen(false);
-  };
-
-  const mobilePrimary: NavItem[] = [
-    { key: 'm-home', id: 'home', label: 'หน้าหลัก', icon: 'dashboard', chicken: 'home' },
-    { key: 'm-plan', id: 'daily-control', dailyTab: 'planning', label: 'สัปดาห์', icon: 'analytics', chicken: 'planning' },
-    { key: 'm-trucks', id: 'daily-control', dailyTab: 'trucks', label: 'ไก่จริง', icon: 'truck', chicken: 'truck' },
-    { key: 'm-surplus', id: 'daily-surplus', label: 'ของเหลือ', icon: 'box', chicken: 'surplus' },
-  ];
-
-  return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#eef3fb] dark:bg-[#060913] text-slate-900 dark:text-slate-50 flex flex-col lg:flex-row transition-colors duration-300">
-      {/* ================================================================
-          Luminous Silk Wave Backdrop (Matches Login Screen Beauty Inside!)
-          ================================================================ */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden z-0 no-print" aria-hidden="true">
-        {/* Vivid Moving Aurora Orbs (pure radial gradients — zero expensive filter:blur!) */}
-        <div
-          className="aurora-wave-a absolute -top-32 right-[2%] w-[640px] h-[640px] rounded-full opacity-70 dark:opacity-50"
-          style={{
-            background: isDark
-              ? 'radial-gradient(circle, rgba(16,185,129,0.5) 0%, rgba(14,165,233,0.18) 42%, transparent 70%)'
-              : 'radial-gradient(circle, rgba(56,189,248,0.38) 0%, rgba(16,185,129,0.16) 44%, transparent 72%)',
-          }}
-        />
-        <div
-          className="aurora-wave-b absolute -bottom-36 left-[6%] w-[660px] h-[660px] rounded-full opacity-65 dark:opacity-48"
-          style={{
-            background: isDark
-              ? 'radial-gradient(circle, rgba(225,29,72,0.52) 0%, rgba(249,115,22,0.16) 42%, transparent 70%)'
-              : 'radial-gradient(circle, rgba(251,113,133,0.32) 0%, rgba(251,191,36,0.14) 44%, transparent 72%)',
-          }}
-        />
-        <div
-          className="aurora-wave-c absolute top-[28%] left-[40%] w-[540px] h-[540px] rounded-full opacity-55 dark:opacity-38"
-          style={{
-            background: isDark
-              ? 'radial-gradient(circle, rgba(139,92,246,0.44) 0%, rgba(236,72,153,0.12) 45%, transparent 72%)'
-              : 'radial-gradient(circle, rgba(167,139,250,0.28) 0%, rgba(244,114,182,0.12) 46%, transparent 72%)',
-          }}
-        />
-
-        <div className="app-ambient-grid absolute inset-0 opacity-55" />
-
-        {/* Flowing Silk Wave Ribbon 1 */}
-        <svg
-          className="wave-silk-a absolute -inset-x-[12%] bottom-[-4%] w-[124%] h-[58%] opacity-75 dark:opacity-70"
-          viewBox="0 0 1600 540"
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <linearGradient id="appSilkFillA" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor={isDark ? '#e11d48' : '#fb7185'} stopOpacity={isDark ? '0.26' : '0.16'} />
-              <stop offset="50%" stopColor={isDark ? '#8b5cf6' : '#818cf8'} stopOpacity={isDark ? '0.20' : '0.14'} />
-              <stop offset="100%" stopColor={isDark ? '#10b981' : '#34d399'} stopOpacity={isDark ? '0.24' : '0.16'} />
-            </linearGradient>
-            <linearGradient id="appSilkStrokeA" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#fb7185" stopOpacity="0.85" />
-              <stop offset="50%" stopColor="#a78bfa" stopOpacity="0.75" />
-              <stop offset="100%" stopColor="#34d399" stopOpacity="0.85" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M0,330 C280,170 520,440 820,270 C1140,110 1340,360 1600,210 L1600,540 L0,540 Z"
-            fill="url(#appSilkFillA)"
-          />
-          <path
-            d="M0,330 C280,170 520,440 820,270 C1140,110 1340,360 1600,210"
-            fill="none"
-            stroke="url(#appSilkStrokeA)"
-            strokeWidth="2.2"
-            strokeOpacity={isDark ? '0.52' : '0.42'}
-          />
-          <path
-            d="M0,330 C280,170 520,440 820,270 C1140,110 1340,360 1600,210"
-            fill="none"
-            stroke={isDark ? '#ffffff' : '#e11d48'}
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            className="ribbon-flow-1"
-            opacity={isDark ? '0.6' : '0.45'}
-          />
-        </svg>
-
-        {/* Flowing Silk Wave Ribbon 2 */}
-        <svg
-          className="wave-silk-b absolute -inset-x-[12%] top-[-2%] w-[124%] h-[48%] opacity-60 dark:opacity-55"
-          viewBox="0 0 1600 460"
-          preserveAspectRatio="none"
-        >
-          <path
-            d="M0,150 C310,310 640,30 980,200 C1280,350 1440,100 1600,170"
-            fill="none"
-            stroke={isDark ? '#6ee7b7' : '#0ea5e9'}
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            className="ribbon-flow-2"
-            opacity={isDark ? '0.68' : '0.42'}
-          />
-          <path
-            d="M0,230 C350,100 710,370 1090,180 C1320,70 1460,250 1600,140"
-            fill="none"
-            stroke={isDark ? '#fda4af' : '#f43f5e'}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            className="ribbon-flow-3"
-            opacity={isDark ? '0.55' : '0.35'}
-          />
-        </svg>
-
-        {/* Pure CSS GPU ambient sparkles (zero JS main-thread cost!) */}
-        {[
-          { left: '16%', top: '18%', size: 7, dur: 4.8, delay: 0 },
-          { left: '34%', top: '72%', size: 8, dur: 5.4, delay: 0.6 },
-          { left: '58%', top: '24%', size: 6, dur: 4.6, delay: 1.1 },
-          { left: '78%', top: '66%', size: 7, dur: 5.2, delay: 0.3 },
-          { left: '90%', top: '22%', size: 7, dur: 5.8, delay: 0.9 },
-          { left: '46%', top: '86%', size: 6, dur: 5.0, delay: 1.4 },
-        ].map((p, idx) => (
+  const renderNavButton = (item: NavItem) => {
+    const active = isNavActive(item);
+    return (
+      <button
+        key={item.key}
+        type="button"
+        onClick={() => handleNavigate(item)}
+        className={`relative overflow-hidden w-full h-12 px-2.5 rounded-2xl flex items-center justify-between gap-2 text-[13.5px] font-label transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer hover:scale-[1.02] hover:translate-x-0.5 active:scale-[0.98] ${
+          active ? `${item.activeClass} font-bold` : `${item.idleClass} font-semibold shadow-2xs`
+        }`}
+      >
+        <span className="flex items-center gap-2.5 min-w-0 relative z-10">
           <span
-            key={idx}
-            className={`absolute rounded-full ${
-              idx % 2 === 0 ? 'sparkle-drift-a' : 'sparkle-drift-b'
-            } ${isDark ? 'bg-white/60' : 'bg-rose-400/50'}`}
-            style={{
-              left: p.left,
-              top: p.top,
-              width: p.size,
-              height: p.size,
-              animationDuration: `${p.dur}s`,
-              animationDelay: `${p.delay}s`,
-            }}
-          />
-        ))}
-      </div>
-
-      {/* Global Cute Tap Sparkle Burst */}
-      <TapSparkleLayer />
-
-      {/* Desktop Frosted Glass Sidebar (264px) */}
-      <aside className="relative z-20 hidden lg:flex lg:flex-col lg:w-[264px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white/80 dark:bg-[#0c1222]/80 backdrop-blur-md border-r border-white/80 dark:border-white/12 shadow-[6px_0_28px_-20px_rgba(15,23,42,0.16)] no-print">
-        {/* Clean Brand Zone with Cute Bouncing Store & Chick */}
-        <div className="px-5 py-4 border-b border-slate-200/70 dark:border-white/10 shrink-0 flex flex-col gap-3">
-          <button
-            type="button"
-            onClick={() => handleNavigate('home')}
-            className="flex items-center gap-3 text-left w-full focus-visible:outline-none group"
-          >
-            <motion.div
-              whileHover={{ rotate: -6, scale: 1.08 }}
-              whileTap={{ scale: 0.92 }}
-              transition={{ type: 'spring', stiffness: 400, damping: 16 }}
-              className="w-11 h-11 rounded-2xl cta-animated-gradient text-white flex items-center justify-center shrink-0 shadow-[0_10px_24px_-6px_rgba(225,29,72,0.62)]"
-            >
-              <CuteIcon name="chicken" size={28} ambient />
-            </motion.div>
-            <span className="font-display text-[17.5px] font-bold bg-gradient-to-r from-slate-900 to-rose-700 dark:from-white dark:to-rose-200 bg-clip-text text-transparent tracking-tight truncate">
-              S&amp;F ขายไก่สด
-            </span>
-          </button>
-
-          {/* 1-Tap Return to Big 2-Button Weekly/Daily Mode Selector */}
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.02, y: -1 }}
-            whileTap={{ scale: 0.96 }}
-            onClick={openModeSelect}
-            className={`w-full h-9 px-3 rounded-xl border flex items-center justify-between gap-2 font-label text-[12px] font-bold transition-colors ${
-              workMode === 'weekly'
-                ? 'bg-gradient-to-r from-rose-500/12 to-indigo-500/12 border-rose-300/80 dark:border-rose-400/40 text-rose-700 dark:text-rose-200'
-                : workMode === 'daily'
-                  ? 'bg-gradient-to-r from-amber-400/15 to-emerald-500/15 border-emerald-300/80 dark:border-emerald-400/40 text-emerald-800 dark:text-emerald-200'
-                  : 'glass-control text-slate-700 dark:text-slate-200'
+            className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border ${
+              active
+                ? 'bg-white/25 border-white/60 shadow-inner'
+                : `${item.iconBg} border-white/80 dark:border-white/20`
             }`}
           >
-            <span className="flex items-center gap-1.5 truncate">
-              <CuteChickenSprite
-                variant={workMode === 'weekly' ? 'planning' : workMode === 'daily' ? 'truck' : 'home'}
-                size={20}
-              />
-              <span className="truncate">
-                {workMode === 'weekly'
-                  ? 'โหมด: รายสัปดาห์'
-                  : workMode === 'daily'
-                    ? 'โหมด: รายวัน'
-                    : 'สลับโหมดงาน'}
+            <CuteChickenSprite variant={item.chicken} size={26} active={active} />
+          </span>
+          <span className="truncate">{item.label}</span>
+        </span>
+        {item.badge !== undefined && (
+          <span
+            className={`relative z-10 px-2 py-0.5 rounded-full font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+              active
+                ? 'bg-white text-rose-600 shadow-xs'
+                : 'bg-gradient-to-r from-rose-500 to-pink-500 text-white shadow-sm'
+            }`}
+          >
+            {item.badge}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div className="relative min-h-screen bg-gradient-to-br from-rose-100 via-amber-50 to-sky-100 dark:from-[#0f0a24] dark:via-[#0d1633] dark:to-[#180b2a] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row overflow-x-clip">
+      {/* Ultra-Vivid Flowing Aurora + Rainbow Silk Waves Layer (Fixed, GPU-Only) */}
+      <div
+        aria-hidden="true"
+        className="no-print pointer-events-none fixed inset-0 z-0 overflow-hidden app-ambient-grid"
+      >
+        {/* Big Saturated Aurora Orbs */}
+        <div className="aurora-wave-a absolute -top-[16%] -left-[10%] w-[64vw] h-[64vw] max-w-[820px] max-h-[820px] rounded-full bg-gradient-to-br from-rose-400/65 via-pink-300/55 to-amber-300/60 dark:from-rose-600/45 dark:via-fuchsia-600/38 dark:to-amber-500/28 blur-[80px]" />
+        <div className="aurora-wave-b absolute top-[10%] -right-[14%] w-[60vw] h-[60vw] max-w-[780px] max-h-[780px] rounded-full bg-gradient-to-bl from-sky-400/65 via-cyan-300/55 to-emerald-300/58 dark:from-sky-500/42 dark:via-cyan-500/34 dark:to-emerald-500/32 blur-[85px]" />
+        <div className="aurora-wave-c absolute -bottom-[20%] left-[20%] w-[60vw] h-[60vw] max-w-[760px] max-h-[760px] rounded-full bg-gradient-to-tr from-violet-400/60 via-fuchsia-300/50 to-yellow-200/55 dark:from-violet-600/42 dark:via-purple-600/36 dark:to-rose-500/30 blur-[85px]" />
+        <div className="aurora-wave-a absolute top-[45%] left-[42%] w-[44vw] h-[44vw] max-w-[540px] max-h-[540px] rounded-full bg-gradient-to-r from-orange-300/45 via-yellow-200/45 to-emerald-300/45 dark:from-orange-500/22 dark:via-pink-500/22 dark:to-cyan-500/24 blur-[90px]" />
+
+        {/* Flowing Silky Rainbow SVG Waves */}
+        <svg
+          className="wave-silk-a absolute -bottom-8 left-0 w-[125%] h-[280px] opacity-45 dark:opacity-28"
+          viewBox="0 0 1440 280"
+          fill="none"
+          preserveAspectRatio="none"
+        >
+          <path
+            d="M0,140 C240,60 480,220 720,140 C960,60 1200,220 1440,140 L1440,280 L0,280 Z"
+            fill="url(#silkGrad1)"
+          />
+          <defs>
+            <linearGradient id="silkGrad1" x1="0" y1="0" x2="1440" y2="0" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#fb7185" />
+              <stop offset="25%" stopColor="#fbbf24" />
+              <stop offset="50%" stopColor="#34d399" />
+              <stop offset="75%" stopColor="#38bdf8" />
+              <stop offset="100%" stopColor="#c084fc" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <svg
+          className="wave-silk-b absolute -top-10 left-0 w-[125%] h-[220px] opacity-35 dark:opacity-22"
+          viewBox="0 0 1440 220"
+          fill="none"
+          preserveAspectRatio="none"
+        >
+          <path
+            d="M0,80 C280,170 560,10 840,95 C1120,180 1280,30 1440,90 L1440,0 L0,0 Z"
+            fill="url(#silkGrad2)"
+          />
+          <defs>
+            <linearGradient id="silkGrad2" x1="0" y1="0" x2="1440" y2="0" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#a78bfa" />
+              <stop offset="35%" stopColor="#f472b6" />
+              <stop offset="68%" stopColor="#facc15" />
+              <stop offset="100%" stopColor="#38bdf8" />
+            </linearGradient>
+          </defs>
+        </svg>
+
+        {/* Sparkling Floating Stars */}
+        <span className="sparkle-drift-a absolute top-[12%] left-[24%] text-[18px] text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]">✦</span>
+        <span className="sparkle-drift-b absolute top-[28%] right-[12%] text-[16px] text-pink-500 drop-shadow-[0_0_8px_rgba(236,72,153,0.9)]">★</span>
+        <span className="sparkle-drift-a absolute bottom-[24%] left-[54%] text-[15px] text-sky-400 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)]">✦</span>
+        <span className="sparkle-drift-b absolute bottom-[18%] right-[28%] text-[14px] text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.9)]">✦</span>
+        <span className="sparkle-drift-a hidden md:block absolute top-[58%] left-[18%] text-[15px] text-violet-500 drop-shadow-[0_0_8px_rgba(139,92,246,0.85)]">★</span>
+      </div>
+
+      {/* Interactive Pointer Tap Sparkles */}
+      <TapSparkleLayer />
+
+      {/* Desktop Vibrant Frosted Glass Sidebar (260px) */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-[260px] lg:shrink-0 lg:sticky lg:top-0 lg:h-screen z-20 glass-panel border-y-0 border-l-0 border-r-2 border-white/80 dark:border-white/20 no-print">
+        {/* Top Rainbow Accent Bar */}
+        <div className="h-1.5 w-full cta-rainbow-gradient shrink-0" />
+
+        {/* Cute Glowing Brand Lockup with Animated Nong Kai */}
+        <div className="h-[72px] px-4 border-b border-white/60 dark:border-white/15 flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={() => setScreen('home')}
+            className="text-left flex items-center gap-3 cursor-pointer whitespace-nowrap group"
+          >
+            <span className="w-11 h-11 rounded-2xl cta-rainbow-gradient p-[2px] shadow-md shrink-0 transition-transform duration-200 group-hover:scale-110 group-hover:rotate-3">
+              <span className="w-full h-full rounded-[14px] bg-gradient-to-br from-yellow-200 via-amber-100 to-rose-200 flex items-center justify-center">
+                <CuteChickenSprite variant="home" size={32} active />
               </span>
             </span>
-            <span className="shrink-0 text-[11px] opacity-80">เปลี่ยน ⇄</span>
-          </motion.button>
+            <div className="flex flex-col leading-tight">
+              <span className="font-display text-[17px] font-bold tracking-tight bg-gradient-to-r from-rose-600 via-fuchsia-600 to-amber-500 dark:from-amber-200 dark:via-pink-300 dark:to-sky-300 bg-clip-text text-transparent">
+                S&amp;F ขายไก่สด
+              </span>
+              <span className="font-label text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                SIAM FEED &amp; FOOD
+              </span>
+            </div>
+          </button>
         </div>
 
-        {/* Navigation Groups with Cute Animated Icons & Spring Active Pill */}
-        <nav className="flex-1 overflow-y-auto px-3 py-5 flex flex-col gap-5" aria-label="เมนูหลัก">
-          {navGroups.map((group) => (
-            <div key={group.heading} className="flex flex-col gap-1">
-              <p className="px-3 pb-1 font-label text-[11.5px] font-semibold text-slate-400 dark:text-slate-500">
-                {group.heading}
-              </p>
-              {group.items.map((item) => {
-                const active = isNavActive(item);
-                return (
-                  <motion.button
-                    key={item.key}
-                    type="button"
-                    whileHover={{ x: active ? 0 : 4 }}
-                    whileTap={{ scale: 0.96 }}
-                    onClick={() => handleNavigateItem(item)}
-                    className={`relative w-full px-3 py-2 rounded-2xl flex items-center justify-between gap-2 font-label text-[13.5px] transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'text-brand-red dark:text-white font-bold'
-                        : 'text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="sidebar-active-pill"
-                        transition={{ type: 'spring', stiffness: 380, damping: 26 }}
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-white via-rose-50/95 to-sky-50/85 dark:from-rose-500/25 dark:via-white/12 dark:to-sky-500/20 border border-rose-200/90 dark:border-rose-300/40 shadow-[0_8px_22px_-8px_rgba(225,29,72,0.4)]"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-                      <CuteChickenSprite variant={item.chicken} size={28} active={active} />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {item.badge !== undefined && (
-                      <motion.span
-                        animate={{ scale: [1, 1.12, 1] }}
-                        transition={{ duration: 1.8, repeat: Infinity }}
-                        className="relative z-10 px-2 py-0.5 rounded-lg cta-animated-gradient text-white font-mono text-[11px] font-bold tabular-nums shrink-0 shadow-sm"
-                      >
-                        {item.badge}
-                      </motion.span>
-                    )}
-                  </motion.button>
-                );
-              })}
-            </div>
-          ))}
+        {/* Colorful Jewel Nav Sections */}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 flex flex-col gap-4" aria-label="เมนูหลัก">
+          <div className="flex flex-col gap-2">
+            <p className="px-2 font-label text-[11.5px] font-bold text-rose-600 dark:text-rose-300">
+              ★ ภาพรวม
+            </p>
+            {overviewNav.map(renderNavButton)}
+          </div>
+
+          <div className="flex flex-col gap-2 pt-3 border-t border-white/60 dark:border-white/15">
+            <p className="px-2 font-label text-[11.5px] font-bold text-emerald-700 dark:text-emerald-300">
+              ✦ ลำดับงานขาย (1 → 4)
+            </p>
+            {primaryNav.map(renderNavButton)}
+          </div>
+
+          <div className="flex flex-col gap-2 pt-3 border-t border-white/60 dark:border-white/15">
+            <p className="px-2 font-label text-[11.5px] font-bold text-violet-700 dark:text-violet-300">
+              ◆ เครื่องมือเสริม
+            </p>
+            {secondaryNav.map(renderNavButton)}
+          </div>
         </nav>
 
-        {/* Bottom Clean Glass Controls */}
-        <div className="p-3.5 border-t border-slate-200/70 dark:border-white/10 flex flex-col gap-2 shrink-0">
-          <motion.button
+        {/* Vibrant Account & Theme Controls */}
+        <div className="p-3 border-t border-white/60 dark:border-white/15 flex flex-col gap-2 shrink-0">
+          <button
             type="button"
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.96 }}
             disabled={isSigningInGoogle}
             onClick={() => {
               if (!user) void signInWithGoogle();
-              else handleNavigate('settings');
+              else setScreen('settings');
             }}
-            className={`w-full h-11 px-3 rounded-2xl border flex items-center gap-2 font-label text-[12.5px] font-semibold transition-colors disabled:opacity-60 whitespace-nowrap ${
+            className={`w-full h-10 px-3 rounded-xl text-[12.5px] font-label font-bold flex items-center gap-2 transition-all whitespace-nowrap disabled:opacity-60 cursor-pointer hover:scale-[1.02] ${
               cloudStatus === 'synced'
-                ? 'glass-card-emerald text-emerald-800 dark:text-emerald-200'
-                : 'glass-control text-slate-700 dark:text-slate-200'
+                ? 'cta-emerald-gradient text-white'
+                : 'cta-sky-gradient text-white'
             }`}
           >
             <CuteIcon
               name={cloudStatus === 'synced' ? 'cloud-done' : 'cloud-upload'}
-              size={22}
-              ambient={isSigningInGoogle}
+              size={18}
             />
             <span className="truncate">
               {isSigningInGoogle
                 ? 'กำลังเชื่อม...'
                 : cloudStatus === 'synced'
                   ? user?.email || 'ซิงก์แล้ว'
-                  : 'ซิงก์บัญชี Google'}
+                  : 'ซิงก์ Google'}
             </span>
-          </motion.button>
+          </button>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            <motion.button
+          <div className="grid grid-cols-2 gap-2">
+            <button
               type="button"
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.94 }}
               onClick={toggleTheme}
-              aria-label="สลับโหมดสว่างหรือมืด"
-              className="glass-control h-10 px-2 rounded-2xl flex items-center justify-center gap-1.5 font-label text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+              className="h-9 px-2 rounded-xl cta-amber-gradient text-white text-[12.5px] font-label font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap hover:scale-[1.03] transition-transform"
             >
-              <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+              <CuteIcon name={isDark ? 'sun' : 'moon'} size={16} />
               <span>{isDark ? 'สว่าง' : 'มืด'}</span>
-            </motion.button>
-            <motion.button
+            </button>
+            <button
               type="button"
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.94 }}
               onClick={lockApp}
-              aria-label="ล็อกหน้าจอ"
-              className="glass-control h-10 px-2 rounded-2xl flex items-center justify-center gap-1.5 font-label text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+              className="h-9 px-2 rounded-xl cta-violet-gradient text-white text-[12.5px] font-label font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap hover:scale-[1.03] transition-transform"
             >
-              <CuteIcon name="lock" size={20} />
+              <CuteIcon name="lock" size={16} />
               <span>ล็อกจอ</span>
-            </motion.button>
+            </button>
           </div>
         </div>
       </aside>
 
-      {/* Mobile Frosted Top Header (54px) */}
-      <div className="lg:hidden sticky top-0 z-40 h-[54px] px-3.5 bg-white/78 dark:bg-[#0c1222]/78 backdrop-blur-2xl border-b border-white/80 dark:border-white/12 flex items-center justify-between gap-2 no-print">
+      {/* Mobile Compact Vibrant Top Header (54px) */}
+      <header className="lg:hidden sticky top-0 z-40 h-[54px] px-3 glass-panel border-x-0 border-t-0 flex items-center justify-between gap-2 no-print overflow-hidden">
+        <div className="absolute inset-x-0 top-0 h-1 cta-rainbow-gradient" />
         <button
           type="button"
-          onClick={() => handleNavigate('home')}
-          className="flex items-center gap-2 whitespace-nowrap shrink-0"
+          onClick={() => setScreen('home')}
+          className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <span className="w-8 h-8 rounded-xl cta-animated-gradient text-white flex items-center justify-center shadow-sm">
-            <CuteIcon name="chicken" size={22} />
+          <span className="w-8 h-8 rounded-xl cta-rainbow-gradient p-[1.5px] shadow-sm">
+            <span className="w-full h-full rounded-[10px] bg-gradient-to-br from-yellow-200 to-rose-200 flex items-center justify-center">
+              <CuteChickenSprite variant="home" size={24} active />
+            </span>
           </span>
-          <span className="font-display text-[15.5px] font-bold">S&amp;F ขายไก่สด</span>
+          <span className="font-display text-[15.5px] font-bold bg-gradient-to-r from-rose-600 via-fuchsia-600 to-amber-500 dark:from-amber-200 dark:to-pink-300 bg-clip-text text-transparent">
+            S&amp;F ขายไก่สด
+          </span>
         </button>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={toggleTheme}
             aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-white/60 dark:hover:bg-white/10"
+            className="w-9 h-9 rounded-xl cta-amber-gradient text-white flex items-center justify-center cursor-pointer"
           >
-            <CuteIcon name={isDark ? 'sun' : 'moon'} size={22} />
+            <CuteIcon name={isDark ? 'sun' : 'moon'} size={17} />
           </button>
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label="เปิดเมนูทั้งหมด"
-            className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-white/60 dark:hover:bg-white/10"
+            className="w-9 h-9 rounded-xl cta-violet-gradient text-white flex items-center justify-center cursor-pointer"
           >
-            <CuteIcon name={mobileMenuOpen ? 'close' : 'menu'} size={22} />
+            <CuteIcon name={mobileMenuOpen ? 'close' : 'menu'} size={18} />
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Animated Mobile Drawer */}
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="lg:hidden fixed inset-x-0 top-[54px] bottom-0 z-50 bg-slate-950/50 backdrop-blur-sm no-print"
-            onClick={() => setMobileMenuOpen(false)}
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="lg:hidden fixed inset-x-0 top-[54px] bottom-0 z-50 bg-slate-950/45 backdrop-blur-xs no-print"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <nav
+            className="glass-panel rounded-b-3xl p-4 flex flex-col gap-4 max-h-[82vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
           >
-            <motion.nav
-              initial={{ y: -24, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: -16, opacity: 0 }}
-              transition={{ duration: 0.26, ease: EASE_SETTLE }}
-              className="bg-white/95 dark:bg-[#0f172a]/95 backdrop-blur-2xl border-b border-slate-200 dark:border-white/10 p-4 flex flex-col gap-4 max-h-[82vh] overflow-y-auto shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="flex flex-col gap-2">
+              <p className="px-2 font-label text-[11.5px] font-bold text-rose-600 dark:text-rose-300">★ ภาพรวม</p>
+              {overviewNav.map(renderNavButton)}
+            </div>
+            <div className="flex flex-col gap-2 pt-3 border-t border-white/60 dark:border-white/15">
+              <p className="px-2 font-label text-[11.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                ✦ ลำดับงานขาย (1 → 4)
+              </p>
+              {primaryNav.map(renderNavButton)}
+            </div>
+            <div className="flex flex-col gap-2 pt-3 border-t border-white/60 dark:border-white/15">
+              <p className="px-2 font-label text-[11.5px] font-bold text-violet-700 dark:text-violet-300">
+                ◆ เครื่องมือเสริม
+              </p>
+              {secondaryNav.map(renderNavButton)}
+            </div>
+            <div className="pt-3 border-t border-white/60 dark:border-white/15 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  openModeSelect();
+                  if (!user) void signInWithGoogle();
+                  else setScreen('settings');
                 }}
-                className="w-full h-11 px-3.5 rounded-2xl bg-gradient-to-r from-rose-500/12 via-amber-400/12 to-emerald-500/12 border border-rose-200/80 dark:border-white/15 flex items-center justify-between font-label text-[13.5px] font-bold text-slate-800 dark:text-white"
+                className="h-10 px-3 rounded-xl cta-sky-gradient text-white font-label text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <span className="flex items-center gap-2">
-                  <CuteChickenSprite variant={workMode === 'daily' ? 'truck' : 'planning'} size={24} />
-                  <span>
-                    {workMode === 'weekly'
-                      ? 'โหมดปัจจุบัน: งานรายสัปดาห์'
-                      : workMode === 'daily'
-                        ? 'โหมดปัจจุบัน: งานรายวัน'
-                        : 'เลือกโหมด: รายสัปดาห์ / รายวัน'}
-                  </span>
-                </span>
-                <span className="text-[12px] text-rose-600 dark:text-amber-300">สลับ ⇄</span>
+                <CuteIcon name={cloudStatus === 'synced' ? 'cloud-done' : 'cloud-upload'} size={16} />
+                <span>{cloudStatus === 'synced' ? 'ซิงก์แล้ว' : 'Google'}</span>
               </button>
-              {navGroups.map((group) => (
-                <div key={group.heading} className="flex flex-col gap-1">
-                  <p className="px-2 font-label text-[11.5px] font-semibold text-slate-400">
-                    {group.heading}
-                  </p>
-                  {group.items.map((item) => {
-                    const active = isNavActive(item);
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => handleNavigateItem(item)}
-                        className={`w-full px-3 py-2 rounded-2xl flex items-center justify-between gap-2 font-label text-[14px] ${
-                          active
-                            ? 'bg-gradient-to-r from-rose-50 to-sky-50 dark:from-rose-500/25 dark:to-sky-500/20 text-brand-red dark:text-white font-bold border border-rose-200/80 dark:border-rose-400/35'
-                            : 'text-slate-700 dark:text-slate-200'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <CuteChickenSprite variant={item.chicken} size={26} active={active} />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.badge !== undefined && (
-                          <span className="px-2 py-0.5 rounded-lg cta-animated-gradient text-white font-mono text-[11px] font-bold">
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-              <div className="pt-3 border-t border-slate-200 dark:border-white/10 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    if (!user) void signInWithGoogle();
-                    else handleNavigate('settings');
-                  }}
-                  className="glass-control h-10 px-3 rounded-2xl font-label text-[13px] font-semibold flex items-center justify-center gap-1.5"
-                >
-                  <CuteIcon name={cloudStatus === 'synced' ? 'cloud-done' : 'cloud-upload'} size={20} />
-                  <span>{cloudStatus === 'synced' ? 'ซิงก์แล้ว' : 'Google'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={lockApp}
-                  className="glass-card-rose h-10 px-3 rounded-2xl text-brand-red dark:text-rose-200 font-label text-[13px] font-semibold flex items-center justify-center gap-1.5"
-                >
-                  <CuteIcon name="lock" size={20} />
-                  <span>ล็อกจอ</span>
-                </button>
-              </div>
-            </motion.nav>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Main Content with Smooth Page Transitions & Guided Step Bar */}
-      <div className="relative z-10 flex-1 min-w-0 flex flex-col pb-[64px] lg:pb-0">
-        {(workMode === 'weekly' || workMode === 'daily') && (
-          <div className="no-print px-3 pt-3 sm:px-6 sm:pt-4">
-            <div
-              className={`max-w-[1440px] mx-auto rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 border backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shadow-sm ${
-                workMode === 'weekly'
-                  ? 'bg-gradient-to-r from-rose-50/90 via-white/90 to-indigo-50/90 dark:from-rose-950/60 dark:via-slate-900/75 dark:to-indigo-950/60 border-rose-200/80 dark:border-rose-400/30'
-                  : 'bg-gradient-to-r from-amber-50/90 via-white/90 to-emerald-50/90 dark:from-amber-950/55 dark:via-slate-900/75 dark:to-emerald-950/60 border-emerald-200/80 dark:border-emerald-400/30'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <span
-                  className={`font-label text-[12px] font-bold px-2.5 py-1 rounded-xl shrink-0 ${
-                    workMode === 'weekly'
-                      ? 'bg-rose-500 text-white'
-                      : 'bg-emerald-600 text-white'
-                  }`}
-                >
-                  {workMode === 'weekly' ? 'รายสัปดาห์' : 'รายวัน'}
-                </span>
-                {(workMode === 'weekly'
-                  ? [
-                      {
-                        key: 'w1',
-                        label: '1. แพลนนิ่ง',
-                        chicken: 'planning' as ChickenVariant,
-                        active: screen === 'daily-control' && dailyControlTab === 'planning',
-                        onClick: () => openDailyControl('planning'),
-                      },
-                      {
-                        key: 'w2',
-                        label: '2. รับจอง 14 กะ',
-                        chicken: 'preorder' as ChickenVariant,
-                        active: screen === 'preorder-hub' || screen === 'preorder-desktop',
-                        onClick: () => handleNavigate('preorder-hub'),
-                      },
-                      {
-                        key: 'w3',
-                        label: '3. คอนเฟิร์ม LINE',
-                        chicken: 'confirm' as ChickenVariant,
-                        active: screen === 'customer-confirm',
-                        onClick: () => handleNavigate('customer-confirm'),
-                      },
-                    ]
-                  : [
-                      {
-                        key: 'd1',
-                        label: '1. คิวไก่ประกัน',
-                        chicken: 'queue' as ChickenVariant,
-                        active: screen === 'daily-control' && dailyControlTab === 'queue',
-                        onClick: () => openDailyControl('queue'),
-                      },
-                      {
-                        key: 'd2',
-                        label: '2. ไก่เข้าจริง LINE',
-                        chicken: 'truck' as ChickenVariant,
-                        active: screen === 'daily-control' && dailyControlTab === 'trucks',
-                        onClick: () => openDailyControl('trucks'),
-                      },
-                      {
-                        key: 'd3',
-                        label: '3. ขายของเหลือ',
-                        chicken: 'surplus' as ChickenVariant,
-                        active: screen === 'daily-surplus',
-                        onClick: () => handleNavigate('daily-surplus'),
-                      },
-                    ]
-                ).map((step, idx) => (
-                  <React.Fragment key={step.key}>
-                    {idx > 0 && (
-                      <span className="text-slate-400 dark:text-slate-500 text-[12px] font-bold">
-                        →
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={step.onClick}
-                      className={`h-8 px-2.5 sm:px-3 rounded-xl flex items-center gap-1.5 font-label text-[12px] sm:text-[12.5px] transition-all whitespace-nowrap cursor-pointer ${
-                        step.active
-                          ? workMode === 'weekly'
-                            ? 'bg-white dark:bg-rose-500/30 text-rose-700 dark:text-white font-bold border border-rose-300 dark:border-rose-300/60 shadow-sm'
-                            : 'bg-white dark:bg-emerald-500/30 text-emerald-800 dark:text-white font-bold border border-emerald-300 dark:border-emerald-300/60 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-white/10 font-medium'
-                      }`}
-                    >
-                      <CuteChickenSprite variant={step.chicken} size={20} active={step.active} />
-                      <span>{step.label}</span>
-                    </button>
-                  </React.Fragment>
-                ))}
-              </div>
-
               <button
                 type="button"
-                onClick={openModeSelect}
-                className="h-8 px-3 rounded-xl glass-control font-label text-[12px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer"
+                onClick={lockApp}
+                className="h-10 px-3 rounded-xl cta-violet-gradient text-white font-label text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                สลับโหมด ⇄
+                <CuteIcon name="lock" size={16} />
+                <span>ล็อกจอ</span>
               </button>
             </div>
-          </div>
-        )}
+          </nav>
+        </div>
+      )}
 
+      {/* Main Content with Smooth Page Entrance */}
+      <main className="relative z-10 flex-1 min-w-0 flex flex-col pb-[72px] lg:pb-0">
         <AnimatePresence mode="wait">
-          <PageTransition key={screen} className="flex-1 flex flex-col min-w-0">
+          <PageTransition key={screen} className="flex-1 flex flex-col">
             {children}
           </PageTransition>
         </AnimatePresence>
-      </div>
+      </main>
 
-      {/* Mobile Frosted Bottom Nav with Cute Icons & Spring Active Bar */}
+      {/* Mobile Vibrant Jewel Bottom Nav (Single, Zero Overlap!) */}
       <nav
-        className="lg:hidden fixed inset-x-0 bottom-0 z-30 h-[60px] bg-white/82 dark:bg-[#0c1222]/86 backdrop-blur-2xl border-t border-white/80 dark:border-white/12 grid grid-cols-4 no-print"
+        className="lg:hidden fixed inset-x-2 bottom-2 z-30 h-[62px] glass-panel rounded-2xl grid grid-cols-4 gap-1 p-1 no-print"
         aria-label="เมนูล่าง"
       >
         {mobilePrimary.map((item) => {
@@ -736,36 +486,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               key={item.key}
               type="button"
-              onClick={() => handleNavigateItem(item)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-label whitespace-nowrap transition-colors ${
+              onClick={() => handleNavigate(item)}
+              className={`relative overflow-hidden flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-label whitespace-nowrap cursor-pointer transition-all ${
                 active
-                  ? 'text-brand-red dark:text-rose-300 font-bold'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? `${item.activeClass} font-bold`
+                  : `${item.idleClass} font-semibold`
               }`}
             >
-              {active && (
-                <motion.span
-                  layoutId="mobile-active-bar"
-                  transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-                  className="absolute top-0 inset-x-4 h-[3px] rounded-full cta-animated-gradient shadow-[0_2px_12px_rgba(225,29,72,0.7)]"
-                  aria-hidden="true"
-                />
-              )}
-              <CuteChickenSprite variant={item.chicken} size={26} active={active} />
-              <span>{item.label}</span>
+              <CuteChickenSprite variant={item.chicken} size={22} active={active} />
+              <span className="leading-none">{item.label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Floating Nong Kai Mascot Companion reacting to every screen & action */}
-      <NongKaiCompanion screen={screen} toastMessage={toastMessage} />
-
-      {/* Unique Themed Full-Screen Transition Scene when navigating */}
+      {/* Cute Animated Screen Transition Scene */}
       <ScreenTransitionScene transition={activeTransition} isDark={isDark} />
 
-      {/* Expressive Confetti / Stamp / Shake Action Feedback Overlay on EVERY page */}
+      {/* Expressive Confetti / Paper-Plane Action Feedback */}
       <ActionFeedbackOverlay message={toastMessage} />
+
+      {/* Floating Adorable Nong Kai Companion (with minimize button) */}
+      <NongKaiCompanion screen={screen} toastMessage={toastMessage} />
     </div>
   );
 };

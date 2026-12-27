@@ -143,58 +143,61 @@ export const PreorderDesktop: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Vivid Frosted Glass Header */}
-      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 px-4 md:px-6 py-3 flex items-center justify-between gap-gutter-md shadow-lg">
-        <div className="flex items-center gap-3 min-w-0">
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.08, x: -2 }}
-            whileTap={{ scale: 0.92 }}
-            onClick={() => setScreen('home')}
-            aria-label="กลับหน้าแรก"
-            className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
-          >
-            <CuteIcon name="arrow-back" size={20} />
-          </motion.button>
-          <div className="w-10 h-10 rounded-2xl glass-card-violet items-center justify-center shrink-0 hidden sm:flex">
-            <CuteIcon name="table" size={24} ambient />
+    <div className="min-h-screen flex flex-col text-light-on-background dark:text-dark-on-background">
+      {/* Candy-Jewel Indigo/Violet Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel overflow-hidden border-2 border-indigo-300/80 dark:border-indigo-500/40 shadow-[0_12px_32px_-8px_rgba(99,102,241,0.34)]">
+        <div className="h-1.5 w-full bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500" />
+        <div className="px-4 md:px-6 py-3 flex items-center justify-between gap-gutter-md bg-gradient-to-r from-indigo-500/12 via-violet-500/8 to-fuchsia-500/12">
+          <div className="flex items-center gap-3 min-w-0">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.08, x: -2 }}
+              whileTap={{ scale: 0.92 }}
+              onClick={() => setScreen('home')}
+              aria-label="กลับหน้าแรก"
+              className="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-500/30 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <CuteIcon name="arrow-back" size={20} />
+            </motion.button>
+            <div className="w-10 h-10 rounded-2xl bg-white/85 dark:bg-slate-900/70 border border-indigo-200 dark:border-indigo-500/30 shadow-sm items-center justify-center shrink-0 hidden sm:flex">
+              <CuteIcon name="table" size={24} ambient />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-headline text-headline-md font-extrabold leading-tight truncate bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-200 dark:via-violet-200 dark:to-fuchsia-200 bg-clip-text text-transparent">
+                ตารางขายล่วงหน้า 14 กะ (มุมมองคอมพิวเตอร์)
+              </h1>
+              <p className="font-label text-label-sm font-semibold text-indigo-900/80 dark:text-indigo-100/80 truncate">
+                รอบ {formatThaiWeekRange(state.weekStartDate)} · แยก กะ A เช้า (06:00–15:40) และ กะ B ค่ำ (20:00–04:00) · ทบยอดเหลือสะสมอัตโนมัติทุกวัน
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="font-headline text-headline-md leading-tight truncate bg-gradient-to-r from-violet-600 via-sky-600 to-rose-600 dark:from-violet-300 dark:via-sky-300 dark:to-rose-300 bg-clip-text text-transparent">
-              ตารางขายล่วงหน้า 14 กะ (มุมมองคอมพิวเตอร์)
-            </h1>
-            <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-              รอบ {formatThaiWeekRange(state.weekStartDate)} · แยก กะ A เช้า (06:00–15:40) และ กะ B ค่ำ (20:00–04:00) · ทบยอดเหลือสะสมอัตโนมัติทุกวัน
-            </p>
+          <div className="flex items-center gap-2 shrink-0">
+            {(toastMessage || cloudStatus === 'synced') && (
+              <span className="px-3 py-1.5 rounded-2xl cta-emerald-gradient text-white shadow-sm font-label text-label-sm font-bold whitespace-nowrap">
+                {toastMessage || (cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง')}
+              </span>
+            )}
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.04 }}
+              whileTap={{ scale: 0.94 }}
+              onClick={() => setScreen('preorder-hub')}
+              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl cta-sky-gradient text-white shadow-sm font-label text-label-sm font-bold whitespace-nowrap cursor-pointer"
+            >
+              <CuteIcon name="phone" size={18} />
+              <span>มุมมองมือถือ</span>
+            </motion.button>
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.1, rotate: 10 }}
+              whileTap={{ scale: 0.9 }}
+              onClick={toggleTheme}
+              aria-label="สลับโหมดสว่างหรือมืด"
+              className="w-10 h-10 rounded-2xl cta-amber-gradient text-white shadow-md flex items-center justify-center cursor-pointer"
+            >
+              <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
+            </motion.button>
           </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {(toastMessage || cloudStatus === 'synced') && (
-            <span className="px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
-              {toastMessage || (cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง')}
-            </span>
-          )}
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.94 }}
-            onClick={() => setScreen('preorder-hub')}
-            className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl glass-card-sky font-label text-label-sm font-bold whitespace-nowrap"
-          >
-            <CuteIcon name="phone" size={18} />
-            <span>มุมมองมือถือ</span>
-          </motion.button>
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.1, rotate: 10 }}
-            whileTap={{ scale: 0.9 }}
-            onClick={toggleTheme}
-            aria-label="สลับโหมดสว่างหรือมืด"
-            className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center"
-          >
-            <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
-          </motion.button>
         </div>
       </header>
 

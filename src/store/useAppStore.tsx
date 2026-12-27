@@ -297,8 +297,8 @@ function makeDocId(prefix: string): string {
   return `${clean}-${Date.now()}-${rand}`.slice(0, 64);
 }
 
-const DEFAULT_PRODUCTS = ['อก', 'โครง', 'น่องติดสะโพก', 'สันใน'];
-const DEFAULT_CHANNELS = ['ลูกค้าพิเศษ', 'แมคโคร', 'เบทาโกร', 'ตลาด'];
+const DEFAULT_PRODUCTS = ['อกคู่', 'โครงไก่', 'น่องติดสะโพก', 'สันใน', 'ปีก'];
+const DEFAULT_CHANNELS = ['ตลาดสด', 'หน้าโรง', 'เบทาโกร', 'เฟรชเก็ต', 'แมคโคร'];
 
 const DEMO_CLEANED_KEY = 'siam_poultry_demo_cleaned_v1';
 const DEMO_RESERVATION_IDS = new Set(['res-1', 'res-2', 'res-3', 'res-4']);
@@ -1948,11 +1948,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const enterWorkMode = (mode: WorkMode) => {
     setWorkMode(mode);
     if (mode === 'weekly') {
-      setDailyControlTab('planning');
-      setScreen('daily-control');
+      setPreorderTab('prod');
+      setScreen('preorder-hub');
     } else if (mode === 'daily') {
-      setDailyControlTab('queue');
-      setScreen('daily-control');
+      setScreen('home');
     } else {
       setScreen('home');
     }
@@ -3127,7 +3126,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const unlockWithPin = (pinAttempt: string) => {
     if (pinAttempt === state.pin || pinAttempt === '') {
       setIsUnlocked(true);
-      setScreen('mode-select');
+      setScreen('home');
       return true;
     }
     return false;

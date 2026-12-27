@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { CuteChickenSprite } from './CuteChickenSprite';
+
 import {
   DAYS_FULL,
   DAYS_SHORT,
@@ -58,7 +58,13 @@ import { ReservationEditModal } from './ReservationEditModal';
 import { SignedNumberInput } from './SignedNumberInput';
 import { motion } from 'motion/react';
 import { ExcelScheduleSheet } from './ExcelScheduleSheet';
-import { CuteIcon, mapLegacyIcon } from './CuteIcons';
+import { CuteIcon } from './CuteIcons';
+import { CuteChickenSprite } from './CuteChickenSprite';
+import {
+  WorkflowStepFooter,
+  WorkflowStepper,
+  type WorkflowStepItem,
+} from './WorkflowStepNav';
 import { exportCustomerSummaryPdf, exportProductionSummaryPdf } from '../utils/pdfExport';
 import {
   buildProductionSummaryLineText,
@@ -132,6 +138,9 @@ export const PreorderHub: React.FC = () => {
     exportBackupJson,
     restoreBackupJson,
     reconciliationRows,
+    totalWeeklyProductionKg,
+    totalChannelsDeductedKg,
+    totalReservedKg,
   } = useAppStore();
 
   // Tab 1 state (ยอดผลิต 14 กะ — เรียง กะ A เช้า 06:00–15:40 → กะ B ค่ำ 20:00–04:00)
@@ -1148,126 +1157,121 @@ export const PreorderHub: React.FC = () => {
     return r.shiftLabel.includes(resFilter);
   });
 
-  const tabs: { id: PreorderTabId; label: string; icon: string }[] = [
-    { id: 'prod', label: 'ยอดผลิต', icon: 'inventory_2' },
-    { id: 'deduct', label: 'หักยอด', icon: 'content_cut' },
-    { id: 'reserve', label: 'จอง', icon: 'bookmark_added' },
-    { id: 'audit', label: 'ตรวจ/ย้าย', icon: 'fact_check' },
-    { id: 'docs', label: 'เอกสาร', icon: 'description' },
-  ];
+  const preorderSteps: WorkflowStepItem<PreorderTabId>[] = (() => {
+    const deficitDaysCount = SALE_DAY_ORDER.filter((d) => getSaleDayInfo(d).hasDeficit).length;
+    return [
+      {
+        id: 'prod',
+        number: 1,
+        label: 'ยอดผลิต',
+        sub: totalWeeklyProductionKg > 0 ? `ลงแล้ว ${totalWeeklyProductionKg.toLocaleString()} กก.` : 'กรอกยอดหลังหักศูนย์ฯ',
+        status: totalWeeklyProductionKg > 0 ? 'done' : 'pending',
+      },
+      {
+        id: 'deduct',
+        number: 2,
+        label: 'หัก 5 ช่องทาง',
+        sub: totalChannelsDeductedKg > 0 ? `หักแล้ว ${totalChannelsDeductedKg.toLocaleString()} กก.` : 'ตลาด·หน้าโรง·ฯลฯ',
+        status: totalChannelsDeductedKg > 0 ? 'done' : 'pending',
+      },
+      {
+        id: 'reserve',
+        number: 3,
+        label: 'รับจองลูกค้า',
+        sub: pendingOrdersCount > 0 ? `รอลง ${pendingOrdersCount} รายการ` : totalReservedKg > 0 ? `จองแล้ว ${totalReservedKg.toLocaleString()} กก.` : 'ลงยอดจองลูกค้า',
+        status: pendingOrdersCount > 0 ? 'warning' : totalReservedKg > 0 ? 'done' : 'pending',
+        badgeText: pendingOrdersCount > 0 ? `${pendingOrdersCount}` : undefined,
+      },
+      {
+        id: 'audit',
+        number: 4,
+        label: 'ตรวจ/ย้ายยอด',
+        sub: deficitDaysCount > 0 ? `ยอดขาด ${deficitDaysCount} วัน` : 'ไม่พบวันติดลบ',
+        status: deficitDaysCount > 0 ? 'warning' : totalReservedKg > 0 ? 'done' : 'pending',
+        badgeText: deficitDaysCount > 0 ? `${deficitDaysCount}` : undefined,
+      },
+      {
+        id: 'docs',
+        number: 5,
+        label: 'เอกสาร & ราคา',
+        sub: 'แนบหลักฐานประกอบ',
+        status: 'pending',
+      },
+    ];
+  })();
+
+  const activeStepIdx = preorderSteps.findIndex((s) => s.id === preorderTab);
+  const currentPreorderStep = preorderSteps[Math.max(0, activeStepIdx)];
+  const prevPreorderStep = activeStepIdx > 0 ? preorderSteps[activeStepIdx - 1] : null;
+  const nextPreorderStep =
+    activeStepIdx >= 0 && activeStepIdx < preorderSteps.length - 1
+      ? preorderSteps[activeStepIdx + 1]
+      : null;
 
   const isWideExcelView = preorderTab === 'reserve' && reserveMode === 'single';
 
   return (
-    <div className="min-h-screen flex flex-col pb-24 md:pb-10 text-light-on-background dark:text-dark-on-background">
-      {/* Vivid Frosted Glass Header */}
-      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-lg no-print">
-        <div className="px-3.5 md:px-5 py-3 flex items-center justify-between gap-gutter-sm">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <motion.button
+    <div className="min-h-screen flex flex-col pb-8 text-light-on-background dark:text-dark-on-background">
+      {/* Candy-Jewel Emerald/Teal Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel overflow-hidden border-2 border-emerald-300/80 dark:border-emerald-500/40 shadow-[0_12px_32px_-8px_rgba(16,185,129,0.32)] no-print">
+        <div className="h-1.5 w-full bg-gradient-to-r from-emerald-400 via-green-500 to-teal-500" />
+        <div className="px-4 md:px-5 py-3 flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-500/12 via-green-400/8 to-teal-400/12">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
               type="button"
-              whileHover={{ scale: 1.08, x: -2 }}
-              whileTap={{ scale: 0.92 }}
               onClick={() => setScreen('home')}
-              aria-label="กลับหน้าแรก"
-              className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
+              aria-label="กลับหน้าวันนี้"
+              className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-md shadow-emerald-500/30 flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform"
             >
-              <CuteIcon name="arrow-back" size={20} />
-            </motion.button>
-            <div className="w-11 h-11 rounded-2xl glass-card-rose items-center justify-center shrink-0 hidden sm:flex">
-              <CuteChickenSprite variant="preorder" size={34} active />
-            </div>
+              <CuteIcon name="arrow-back" size={18} />
+            </button>
+            <span className="hidden sm:inline-flex w-10 h-10 rounded-2xl bg-white/85 dark:bg-slate-900/70 border border-emerald-200 dark:border-emerald-500/30 shadow-sm items-center justify-center shrink-0">
+              <CuteChickenSprite variant="preorder" size={30} active />
+            </span>
             <div className="min-w-0">
-              <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-rose-600 via-fuchsia-600 to-sky-600 dark:from-rose-300 dark:via-fuchsia-300 dark:to-sky-300 bg-clip-text text-transparent">
-                ขายล่วงหน้า
+              <h1 className="font-display text-[19px] md:text-[21px] font-extrabold leading-tight truncate bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 dark:from-emerald-200 dark:via-teal-200 dark:to-cyan-200 bg-clip-text text-transparent">
+                2. วางยอด &amp; รับจอง
               </h1>
-              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                รอบ {formatThaiWeekRange(state.weekStartDate)} ·{' '}
-                {cloudStatus === 'synced' ? 'ซิงก์คลาวด์แล้ว' : 'บันทึกในเครื่อง'}
+              <p className="font-label text-[12px] font-semibold text-emerald-900/80 dark:text-emerald-100/80 truncate">
+                รอบ {formatThaiWeekRange(state.weekStartDate)} · ขั้นที่ {currentPreorderStep.number} จาก {preorderSteps.length}
               </p>
             </div>
           </div>
 
-          {/* Desktop Center Workspace Nav Tabs (md+) */}
-          <nav
-            aria-label="เมนูโมดูลขายล่วงหน้า"
-            className="hidden md:flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 dark:bg-black/25 border border-white/60 dark:border-white/10"
-          >
-            {tabs.map((tab) => {
-              const active = preorderTab === tab.id;
-              const showPendingBadge = tab.id === 'reserve' && pendingOrdersCount > 0;
-              return (
-                <motion.button
-                  key={`${tab.id}-top`}
-                  type="button"
-                  whileHover={{ scale: 1.04, y: -1 }}
-                  whileTap={{ scale: 0.94 }}
-                  onClick={() => setPreorderTab(tab.id)}
-                  className={`px-3 py-1.5 min-h-[38px] rounded-xl font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
-                    active
-                      ? 'jewel-selected-shine cta-animated-gradient text-white shadow-md'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-white/60 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <CuteIcon name={mapLegacyIcon(tab.icon)} size={18} ambient={active} />
-                  <span>{tab.label}</span>
-                  {showPendingBadge && (
-                    <span className={`font-mono text-[11px] font-bold tabular-nums ${active ? 'text-amber-100' : 'text-rose-600 dark:text-rose-300'}`}>
-                      ({pendingOrdersCount})
-                    </span>
-                  )}
-                </motion.button>
-              );
-            })}
-          </nav>
-
           <div className="flex items-center gap-2 shrink-0">
-            <motion.button
+            <button
               type="button"
-              whileHover={{ scale: 1.05, y: -1 }}
-              whileTap={{ scale: 0.94 }}
-              onClick={() => setScreen('customer-confirm')}
-              aria-label="สรุปลูกค้าทั้งหมดและยืนยันยอด"
-              className="min-h-[38px] px-3.5 py-1.5 rounded-2xl cta-animated-gradient text-white font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap shadow-md"
-            >
-              <CuteIcon name="fact-check" size={18} />
-              <span>สรุปลูกค้า ({customerList.length})</span>
-            </motion.button>
-            {toastMessage && (
-              <span className="hidden lg:inline-block px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
-                {toastMessage}
-              </span>
-            )}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.92 }}
               onClick={() => setScreen('preorder-desktop')}
               aria-label="มุมมองตารางคอมพิวเตอร์"
               title="ตาราง 14 กะ (คอมพิวเตอร์)"
-              className="hidden sm:flex w-10 h-10 rounded-2xl glass-card-violet items-center justify-center"
+              className="hidden sm:inline-flex h-9 px-3.5 rounded-xl cta-violet-gradient text-white font-label text-[12.5px] font-bold items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm hover:scale-[1.03] transition-transform"
             >
-              <CuteIcon name="table" size={20} />
-            </motion.button>
-            <motion.button
+              <CuteIcon name="table" size={16} />
+              <span>ตาราง 14 กะ</span>
+            </button>
+            <button
               type="button"
-              whileHover={{ scale: 1.1, rotate: 10 }}
-              whileTap={{ scale: 0.9 }}
-              onClick={toggleTheme}
-              aria-label="สลับโหมดสว่างหรือมืด"
-              className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center"
+              onClick={() => setScreen('customer-confirm')}
+              aria-label="ไปสรุปลูกค้าทั้งหมดและยืนยันยอด"
+              className="h-9 px-4 rounded-xl cta-sky-gradient text-white font-label text-[12.5px] font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-md hover:scale-[1.03] transition-transform"
             >
-              <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
-            </motion.button>
+              <span>ไปขั้น 3: สรุปลูกค้า ({customerList.length}) →</span>
+            </button>
           </div>
         </div>
       </header>
 
       <main
-        className={`flex-1 px-page-margin md:px-gutter-xl py-gutter-lg mx-auto w-full flex flex-col gap-gutter-lg ${
+        className={`flex-1 px-page-margin md:px-gutter-xl py-4 mx-auto w-full flex flex-col gap-4 ${
           isWideExcelView ? 'max-w-full xl:max-w-[1620px]' : 'max-w-md md:max-w-5xl'
         }`}
       >
+        <WorkflowStepper
+          steps={preorderSteps}
+          activeId={preorderTab}
+          onSelect={setPreorderTab}
+          ariaLabel="ขั้นตอนวางยอดและรับจอง"
+        />
         {/* Quick Pre-order Week Switcher */}
         <section
           aria-label="สลับสัปดาห์ขายล่วงหน้า"
@@ -2130,6 +2134,24 @@ export const PreorderHub: React.FC = () => {
                   </label>
                 ))}
               </div>
+
+              {['ตลาดสด', 'หน้าโรง', 'เบทาโกร', 'เฟรชเก็ต', 'แมคโคร'].some(
+                (c) => !state.channels.includes(c)
+              ) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    let added = 0;
+                    ['ตลาดสด', 'หน้าโรง', 'เบทาโกร', 'เฟรชเก็ต', 'แมคโคร'].forEach((c) => {
+                      if (!state.channels.includes(c) && addChannel(c)) added += 1;
+                    });
+                    if (added > 0) showToast(`เพิ่มช่องทางหลัก ${added} ช่องแล้ว (ยอดเดิมไม่หาย)`);
+                  }}
+                  className="self-start h-9 px-3 rounded-xl border border-dashed border-sky-400 dark:border-sky-700 bg-sky-50/70 dark:bg-sky-950/35 text-sky-800 dark:text-sky-200 font-label text-[12px] font-semibold cursor-pointer"
+                >
+                  + เติม 5 ช่องทางหลัก (ตลาดสด · หน้าโรง · เบทาโกร · เฟรชเก็ต · แมคโคร)
+                </button>
+              )}
             </article>
           </section>
         )}
@@ -5428,43 +5450,25 @@ export const PreorderHub: React.FC = () => {
             )}
           </section>
         )}
+        <WorkflowStepFooter
+          currentStepLabel={`ขั้นที่ ${currentPreorderStep.number}/${preorderSteps.length} · ${currentPreorderStep.label}`}
+          hint={currentPreorderStep.sub}
+          prevLabel={prevPreorderStep ? `ย้อนกลับ: ${prevPreorderStep.label}` : 'กลับหน้า 1. คิวรถ'}
+          onPrev={
+            prevPreorderStep ? () => setPreorderTab(prevPreorderStep.id) : () => setScreen('daily-control')
+          }
+          nextLabel={
+            nextPreorderStep
+              ? `ถัดไป: ${nextPreorderStep.number}. ${nextPreorderStep.label}`
+              : 'ไปขั้นต่อไป: 3. สรุปลูกค้า (LINE)'
+          }
+          onNext={
+            nextPreorderStep
+              ? () => setPreorderTab(nextPreorderStep.id)
+              : () => setScreen('customer-confirm')
+          }
+        />
       </main>
-
-      {/* Sticky Bottom 5-Tab Navigation (Mobile only — Desktop uses top workspace bar) */}
-      <nav
-        aria-label="เมนูโมดูลขายล่วงหน้า"
-        className="md:hidden fixed bottom-2 inset-x-2 z-30 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-2xl no-print"
-      >
-        <div role="tablist" className="max-w-md mx-auto grid grid-cols-5 py-1.5">
-          {tabs.map((tab) => {
-            const active = preorderTab === tab.id;
-            const showPendingBadge = tab.id === 'reserve' && pendingOrdersCount > 0;
-            return (
-              <motion.button
-                key={tab.id}
-                role="tab"
-                id={`tab-${tab.id}`}
-                aria-selected={active}
-                whileTap={{ scale: 0.9 }}
-                onClick={() => setPreorderTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[50px] rounded-2xl transition-all ${
-                  active
-                    ? 'bg-gradient-to-br from-rose-500/20 via-fuchsia-500/20 to-sky-500/20 text-rose-700 dark:text-rose-200 font-bold'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                }`}
-              >
-                <CuteIcon name={mapLegacyIcon(tab.icon)} size={21} ambient={active} />
-                {showPendingBadge && (
-                  <span className="absolute top-1 right-1/4 translate-x-2 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white font-mono text-[10px] leading-[18px] text-center tabular-nums shadow-xs">
-                    {pendingOrdersCount}
-                  </span>
-                )}
-                <span className="font-label text-label-sm whitespace-nowrap">{tab.label}</span>
-              </motion.button>
-            );
-          })}
-        </div>
-      </nav>
       <ReservationEditModal
         reservation={
           modalEditResId

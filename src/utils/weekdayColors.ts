@@ -8,6 +8,10 @@ export interface WeekdayColorConfig {
   pickerIdleClass: string;
   pickerActiveClass: string;
   dotClass: string;
+  /** Vibrant translucent band used for per-day banners and table headers */
+  headerBandClass: string;
+  /** Vibrant card tint matching the selected Thai weekday */
+  dayHeroClass: string;
   pdfBgHex: string;
   pdfTextHex: string;
   pdfSoftBgHex: string;
@@ -15,9 +19,9 @@ export interface WeekdayColorConfig {
 }
 
 /**
- * Jewel-Glass Glossy Thai 7-Weekday Color System
- * Soft translucent jewel gradients at rest + luminous glowing gradient pills when selected.
- * PDF hex tokens remain crisp solid colors for reliable printing/exports.
+ * Super-Vivid Glossy Jewel-Glass Thai 7-Weekday Color System
+ * อา. แดง | จ. เหลือง | อ. ชมพู | พ. เขียว | พฤ. แสด | ศ. ฟ้า | ส. ม่วง
+ * Designed to pop vividly in both light & dark modes while keeping exports crisp.
  */
 export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
   0: {
@@ -25,14 +29,18 @@ export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
     dayName: 'อาทิตย์',
     dayShort: 'อา.',
     colorNameTh: 'แดง',
-    tableCellClass: 'bg-[#DC2626] text-white dark:bg-[#991B1B] dark:text-[#FEE2E2]',
+    tableCellClass: 'bg-[#DC2626] text-white dark:bg-[#B91C1C] dark:text-white',
     badgeClass:
-      'bg-gradient-to-r from-rose-100 to-red-100 text-rose-800 border-rose-300/80 dark:from-rose-950/75 dark:to-red-950/75 dark:text-rose-200 dark:border-rose-500/45',
+      'bg-gradient-to-r from-rose-500 to-red-500 text-white border-rose-300 shadow-sm dark:from-rose-600 dark:to-red-600 dark:border-rose-400/60',
     pickerIdleClass:
-      'bg-gradient-to-br from-rose-50/90 via-white/80 to-red-100/85 text-rose-800 border-rose-200/90 hover:border-rose-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(225,29,72,0.45)] dark:from-rose-950/65 dark:via-rose-900/35 dark:to-red-950/55 dark:text-rose-200 dark:border-rose-500/35 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]',
+      'bg-gradient-to-br from-rose-200/95 via-red-100/90 to-pink-200/90 text-rose-900 border-rose-400/80 hover:border-rose-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_18px_-8px_rgba(225,29,72,0.5)] dark:from-rose-900/80 dark:via-red-900/65 dark:to-pink-950/75 dark:text-rose-100 dark:border-rose-400/55 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_-8px_rgba(244,63,94,0.55)]',
     pickerActiveClass:
-      'bg-gradient-to-br from-rose-500 via-red-500 to-pink-500 text-white border-rose-300/90 shadow-[0_12px_28px_-8px_rgba(225,29,72,0.78),inset_0_1px_1px_rgba(255,255,255,0.65)]',
-    dotClass: 'bg-rose-500',
+      'bg-gradient-to-br from-red-500 via-rose-500 to-pink-500 text-white border-white/90 shadow-[0_14px_30px_-6px_rgba(225,29,72,0.82),0_0_20px_-4px_rgba(251,113,133,0.7),inset_0_1px_1px_rgba(255,255,255,0.8)]',
+    dotClass: 'bg-red-500',
+    headerBandClass:
+      'bg-gradient-to-r from-red-500 via-rose-500 to-pink-500 text-white',
+    dayHeroClass:
+      'bg-gradient-to-br from-rose-500/18 via-red-400/12 to-pink-500/15 border-rose-400/65 dark:from-rose-600/30 dark:via-red-700/20 dark:to-pink-700/22 dark:border-rose-400/45',
     pdfBgHex: '#DC2626',
     pdfTextHex: '#FFFFFF',
     pdfSoftBgHex: '#FEE2E2',
@@ -43,14 +51,18 @@ export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
     dayName: 'จันทร์',
     dayShort: 'จ.',
     colorNameTh: 'เหลือง',
-    tableCellClass: 'bg-[#FEF08A] text-[#713F12] dark:bg-[#854D0E] dark:text-[#FEF9C3]',
+    tableCellClass: 'bg-[#FACC15] text-[#422006] dark:bg-[#CA8A04] dark:text-[#FEFCE8]',
     badgeClass:
-      'bg-gradient-to-r from-amber-100 to-yellow-100 text-amber-900 border-amber-300/80 dark:from-amber-950/75 dark:to-yellow-950/75 dark:text-amber-200 dark:border-amber-400/45',
+      'bg-gradient-to-r from-yellow-300 to-amber-400 text-amber-950 border-yellow-200 shadow-sm dark:from-amber-500 dark:to-yellow-500 dark:text-amber-950 dark:border-yellow-300/70',
     pickerIdleClass:
-      'bg-gradient-to-br from-amber-50/95 via-white/80 to-yellow-100/90 text-amber-900 border-amber-200/95 hover:border-amber-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(245,158,11,0.45)] dark:from-amber-950/65 dark:via-yellow-900/35 dark:to-amber-950/55 dark:text-amber-200 dark:border-amber-400/35 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]',
+      'bg-gradient-to-br from-yellow-200/95 via-amber-100/92 to-yellow-300/85 text-amber-950 border-amber-400/85 hover:border-amber-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_8px_18px_-8px_rgba(245,158,11,0.52)] dark:from-amber-700/75 dark:via-yellow-800/60 dark:to-amber-900/70 dark:text-yellow-100 dark:border-yellow-400/55 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_-8px_rgba(250,204,21,0.5)]',
     pickerActiveClass:
-      'bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-300 text-amber-950 border-yellow-200/95 shadow-[0_12px_28px_-8px_rgba(245,158,11,0.75),inset_0_1px_1px_rgba(255,255,255,0.85)]',
-    dotClass: 'bg-amber-400',
+      'bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-400 text-amber-950 border-white/95 shadow-[0_14px_30px_-6px_rgba(245,158,11,0.85),0_0_20px_-4px_rgba(253,224,71,0.78),inset_0_1px_1px_rgba(255,255,255,0.95)]',
+    dotClass: 'bg-yellow-400',
+    headerBandClass:
+      'bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-300 text-amber-950',
+    dayHeroClass:
+      'bg-gradient-to-br from-yellow-400/25 via-amber-300/18 to-orange-300/18 border-amber-400/75 dark:from-amber-500/30 dark:via-yellow-600/20 dark:to-orange-600/18 dark:border-yellow-400/45',
     pdfBgHex: '#FEF08A',
     pdfTextHex: '#713F12',
     pdfSoftBgHex: '#FEF9C3',
@@ -61,14 +73,18 @@ export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
     dayName: 'อังคาร',
     dayShort: 'อ.',
     colorNameTh: 'ชมพู',
-    tableCellClass: 'bg-[#FBCFE8] text-[#831843] dark:bg-[#9D174D] dark:text-[#FCE7F3]',
+    tableCellClass: 'bg-[#F472B6] text-[#500724] dark:bg-[#DB2777] dark:text-white',
     badgeClass:
-      'bg-gradient-to-r from-pink-100 to-fuchsia-100 text-pink-800 border-pink-300/80 dark:from-pink-950/75 dark:to-fuchsia-950/75 dark:text-pink-200 dark:border-pink-400/45',
+      'bg-gradient-to-r from-pink-400 to-fuchsia-500 text-white border-pink-300 shadow-sm dark:from-pink-500 dark:to-fuchsia-600 dark:border-pink-400/60',
     pickerIdleClass:
-      'bg-gradient-to-br from-pink-50/90 via-white/80 to-fuchsia-100/85 text-pink-800 border-pink-200/90 hover:border-pink-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(236,72,153,0.45)] dark:from-pink-950/65 dark:via-fuchsia-900/35 dark:to-pink-950/55 dark:text-pink-200 dark:border-pink-400/35 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]',
+      'bg-gradient-to-br from-pink-200/95 via-pink-100/90 to-fuchsia-200/90 text-pink-950 border-pink-400/80 hover:border-pink-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_8px_18px_-8px_rgba(236,72,153,0.52)] dark:from-pink-900/80 dark:via-fuchsia-900/65 dark:to-pink-950/75 dark:text-pink-100 dark:border-pink-400/55 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_-8px_rgba(244,114,182,0.55)]',
     pickerActiveClass:
-      'bg-gradient-to-br from-pink-400 via-pink-500 to-fuchsia-500 text-white border-pink-200/90 shadow-[0_12px_28px_-8px_rgba(236,72,153,0.78),inset_0_1px_1px_rgba(255,255,255,0.65)]',
+      'bg-gradient-to-br from-pink-400 via-pink-500 to-fuchsia-500 text-white border-white/90 shadow-[0_14px_30px_-6px_rgba(236,72,153,0.84),0_0_20px_-4px_rgba(244,114,182,0.72),inset_0_1px_1px_rgba(255,255,255,0.8)]',
     dotClass: 'bg-pink-500',
+    headerBandClass:
+      'bg-gradient-to-r from-pink-400 via-pink-500 to-fuchsia-500 text-white',
+    dayHeroClass:
+      'bg-gradient-to-br from-pink-400/22 via-fuchsia-400/15 to-rose-400/18 border-pink-400/70 dark:from-pink-600/30 dark:via-fuchsia-700/22 dark:to-rose-700/18 dark:border-pink-400/45',
     pdfBgHex: '#FBCFE8',
     pdfTextHex: '#831843',
     pdfSoftBgHex: '#FCE7F3',
@@ -79,14 +95,18 @@ export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
     dayName: 'พุธ',
     dayShort: 'พ.',
     colorNameTh: 'เขียว',
-    tableCellClass: 'bg-[#BBF7D0] text-[#14532D] dark:bg-[#166534] dark:text-[#DCFCE7]',
+    tableCellClass: 'bg-[#34D399] text-[#022C22] dark:bg-[#059669] dark:text-white',
     badgeClass:
-      'bg-gradient-to-r from-emerald-100 to-teal-100 text-emerald-900 border-emerald-300/80 dark:from-emerald-950/75 dark:to-teal-950/75 dark:text-emerald-200 dark:border-emerald-400/45',
+      'bg-gradient-to-r from-emerald-500 to-teal-500 text-white border-emerald-300 shadow-sm dark:from-emerald-600 dark:to-teal-600 dark:border-emerald-400/60',
     pickerIdleClass:
-      'bg-gradient-to-br from-emerald-50/90 via-white/80 to-teal-100/85 text-emerald-900 border-emerald-200/90 hover:border-emerald-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(16,185,129,0.45)] dark:from-emerald-950/65 dark:via-teal-900/35 dark:to-emerald-950/55 dark:text-emerald-200 dark:border-emerald-400/35 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]',
+      'bg-gradient-to-br from-emerald-200/95 via-green-100/90 to-teal-200/90 text-emerald-950 border-emerald-400/80 hover:border-emerald-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_8px_18px_-8px_rgba(16,185,129,0.52)] dark:from-emerald-900/80 dark:via-teal-900/65 dark:to-green-950/75 dark:text-emerald-100 dark:border-emerald-400/55 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_-8px_rgba(52,211,153,0.55)]',
     pickerActiveClass:
-      'bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-500 text-white border-emerald-200/90 shadow-[0_12px_28px_-8px_rgba(16,185,129,0.78),inset_0_1px_1px_rgba(255,255,255,0.65)]',
+      'bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-500 text-white border-white/90 shadow-[0_14px_30px_-6px_rgba(16,185,129,0.84),0_0_20px_-4px_rgba(52,211,153,0.72),inset_0_1px_1px_rgba(255,255,255,0.8)]',
     dotClass: 'bg-emerald-500',
+    headerBandClass:
+      'bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500 text-white',
+    dayHeroClass:
+      'bg-gradient-to-br from-emerald-400/22 via-green-400/15 to-teal-400/18 border-emerald-400/70 dark:from-emerald-600/30 dark:via-teal-700/22 dark:to-green-700/18 dark:border-emerald-400/45',
     pdfBgHex: '#BBF7D0',
     pdfTextHex: '#14532D',
     pdfSoftBgHex: '#DCFCE7',
@@ -97,14 +117,18 @@ export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
     dayName: 'พฤหัสบดี',
     dayShort: 'พฤ.',
     colorNameTh: 'แสด',
-    tableCellClass: 'bg-[#FED7AA] text-[#7C2D12] dark:bg-[#9A3412] dark:text-[#FFEDD5]',
+    tableCellClass: 'bg-[#FB923C] text-[#431407] dark:bg-[#EA580C] dark:text-white',
     badgeClass:
-      'bg-gradient-to-r from-orange-100 to-amber-100 text-orange-900 border-orange-300/80 dark:from-orange-950/75 dark:to-amber-950/75 dark:text-orange-200 dark:border-orange-400/45',
+      'bg-gradient-to-r from-orange-400 to-amber-500 text-white border-orange-300 shadow-sm dark:from-orange-500 dark:to-amber-600 dark:border-orange-400/60',
     pickerIdleClass:
-      'bg-gradient-to-br from-orange-50/90 via-white/80 to-amber-100/85 text-orange-900 border-orange-200/90 hover:border-orange-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(249,115,22,0.45)] dark:from-orange-950/65 dark:via-amber-900/35 dark:to-orange-950/55 dark:text-orange-200 dark:border-orange-400/35 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]',
+      'bg-gradient-to-br from-orange-200/95 via-amber-100/90 to-orange-300/85 text-orange-950 border-orange-400/85 hover:border-orange-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_8px_18px_-8px_rgba(249,115,22,0.52)] dark:from-orange-900/80 dark:via-amber-900/65 dark:to-orange-950/75 dark:text-orange-100 dark:border-orange-400/55 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_-8px_rgba(251,146,60,0.55)]',
     pickerActiveClass:
-      'bg-gradient-to-br from-orange-400 via-orange-500 to-amber-500 text-white border-orange-200/90 shadow-[0_12px_28px_-8px_rgba(249,115,22,0.78),inset_0_1px_1px_rgba(255,255,255,0.65)]',
+      'bg-gradient-to-br from-orange-400 via-orange-500 to-amber-500 text-white border-white/90 shadow-[0_14px_30px_-6px_rgba(249,115,22,0.84),0_0_20px_-4px_rgba(251,146,60,0.72),inset_0_1px_1px_rgba(255,255,255,0.8)]',
     dotClass: 'bg-orange-500',
+    headerBandClass:
+      'bg-gradient-to-r from-orange-400 via-orange-500 to-amber-500 text-white',
+    dayHeroClass:
+      'bg-gradient-to-br from-orange-400/22 via-amber-400/15 to-red-400/14 border-orange-400/70 dark:from-orange-600/30 dark:via-amber-700/22 dark:to-red-700/18 dark:border-orange-400/45',
     pdfBgHex: '#FED7AA',
     pdfTextHex: '#7C2D12',
     pdfSoftBgHex: '#FFEDD5',
@@ -115,14 +139,18 @@ export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
     dayName: 'ศุกร์',
     dayShort: 'ศ.',
     colorNameTh: 'ฟ้า',
-    tableCellClass: 'bg-[#BAE6FD] text-[#0C4A6E] dark:bg-[#075985] dark:text-[#E0F2FE]',
+    tableCellClass: 'bg-[#38BDF8] text-[#082F49] dark:bg-[#0284C7] dark:text-white',
     badgeClass:
-      'bg-gradient-to-r from-sky-100 to-cyan-100 text-sky-900 border-sky-300/80 dark:from-sky-950/75 dark:to-cyan-950/75 dark:text-sky-200 dark:border-sky-400/45',
+      'bg-gradient-to-r from-sky-400 to-cyan-500 text-white border-sky-300 shadow-sm dark:from-sky-500 dark:to-blue-600 dark:border-sky-400/60',
     pickerIdleClass:
-      'bg-gradient-to-br from-sky-50/90 via-white/80 to-cyan-100/85 text-sky-900 border-sky-200/90 hover:border-sky-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(14,165,233,0.45)] dark:from-sky-950/65 dark:via-cyan-900/35 dark:to-sky-950/55 dark:text-sky-200 dark:border-sky-400/35 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]',
+      'bg-gradient-to-br from-sky-200/95 via-cyan-100/90 to-blue-200/88 text-sky-950 border-sky-400/85 hover:border-sky-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_8px_18px_-8px_rgba(14,165,233,0.52)] dark:from-sky-900/80 dark:via-cyan-900/65 dark:to-blue-950/75 dark:text-sky-100 dark:border-sky-400/55 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_-8px_rgba(56,189,248,0.55)]',
     pickerActiveClass:
-      'bg-gradient-to-br from-sky-400 via-cyan-500 to-blue-500 text-white border-sky-200/90 shadow-[0_12px_28px_-8px_rgba(14,165,233,0.78),inset_0_1px_1px_rgba(255,255,255,0.65)]',
+      'bg-gradient-to-br from-sky-400 via-cyan-500 to-blue-500 text-white border-white/90 shadow-[0_14px_30px_-6px_rgba(14,165,233,0.84),0_0_20px_-4px_rgba(56,189,248,0.72),inset_0_1px_1px_rgba(255,255,255,0.8)]',
     dotClass: 'bg-sky-500',
+    headerBandClass:
+      'bg-gradient-to-r from-sky-400 via-cyan-500 to-blue-500 text-white',
+    dayHeroClass:
+      'bg-gradient-to-br from-sky-400/22 via-cyan-400/15 to-blue-400/18 border-sky-400/70 dark:from-sky-600/30 dark:via-cyan-700/22 dark:to-blue-700/18 dark:border-sky-400/45',
     pdfBgHex: '#BAE6FD',
     pdfTextHex: '#0C4A6E',
     pdfSoftBgHex: '#E0F2FE',
@@ -133,14 +161,18 @@ export const WEEKDAY_COLOR_MAP: Record<number, WeekdayColorConfig> = {
     dayName: 'เสาร์',
     dayShort: 'ส.',
     colorNameTh: 'ม่วง',
-    tableCellClass: 'bg-[#E9D5FF] text-[#581C87] dark:bg-[#6B21A8] dark:text-[#F3E8FF]',
+    tableCellClass: 'bg-[#C084FC] text-[#3B0764] dark:bg-[#7C3AED] dark:text-white',
     badgeClass:
-      'bg-gradient-to-r from-violet-100 to-purple-100 text-violet-900 border-violet-300/80 dark:from-violet-950/75 dark:to-purple-950/75 dark:text-violet-200 dark:border-violet-400/45',
+      'bg-gradient-to-r from-violet-500 to-purple-500 text-white border-violet-300 shadow-sm dark:from-violet-600 dark:to-purple-600 dark:border-violet-400/60',
     pickerIdleClass:
-      'bg-gradient-to-br from-violet-50/90 via-white/80 to-purple-100/85 text-violet-900 border-violet-200/90 hover:border-violet-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_6px_16px_-10px_rgba(139,92,246,0.45)] dark:from-violet-950/65 dark:via-purple-900/35 dark:to-violet-950/55 dark:text-violet-200 dark:border-violet-400/35 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]',
+      'bg-gradient-to-br from-violet-200/95 via-purple-100/90 to-fuchsia-200/88 text-violet-950 border-violet-400/85 hover:border-violet-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.92),0_8px_18px_-8px_rgba(139,92,246,0.52)] dark:from-violet-900/80 dark:via-purple-900/65 dark:to-fuchsia-950/75 dark:text-violet-100 dark:border-violet-400/55 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_8px_20px_-8px_rgba(167,139,250,0.55)]',
     pickerActiveClass:
-      'bg-gradient-to-br from-violet-500 via-purple-500 to-fuchsia-500 text-white border-violet-200/90 shadow-[0_12px_28px_-8px_rgba(139,92,246,0.78),inset_0_1px_1px_rgba(255,255,255,0.65)]',
+      'bg-gradient-to-br from-violet-500 via-purple-500 to-fuchsia-500 text-white border-white/90 shadow-[0_14px_30px_-6px_rgba(139,92,246,0.84),0_0_20px_-4px_rgba(192,132,252,0.72),inset_0_1px_1px_rgba(255,255,255,0.8)]',
     dotClass: 'bg-violet-500',
+    headerBandClass:
+      'bg-gradient-to-r from-violet-500 via-purple-500 to-fuchsia-500 text-white',
+    dayHeroClass:
+      'bg-gradient-to-br from-violet-400/22 via-purple-400/15 to-fuchsia-400/18 border-violet-400/70 dark:from-violet-600/30 dark:via-purple-700/22 dark:to-fuchsia-700/18 dark:border-violet-400/45',
     pdfBgHex: '#E9D5FF',
     pdfTextHex: '#581C87',
     pdfSoftBgHex: '#F3E8FF',

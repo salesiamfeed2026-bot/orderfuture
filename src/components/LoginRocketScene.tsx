@@ -532,7 +532,7 @@ export const RocketLaunchOverlay: React.FC<RocketLaunchOverlayProps> = ({ active
               เข้าสู่ระบบสำเร็จ!
             </p>
             <p className="font-label text-[14px] font-semibold text-rose-600 dark:text-amber-300">
-              กำลังพาน้องไก่ไปเลือกโหมดทำงาน...
+              กำลังพาน้องไก่พุ่งเข้าหน้าวันนี้...
             </p>
           </motion.div>
 

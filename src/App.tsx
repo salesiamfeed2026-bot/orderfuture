@@ -10,7 +10,6 @@ import { HomeView } from './components/HomeView';
 import { PreorderDesktop } from './components/PreorderDesktop';
 import { PreorderHub } from './components/PreorderHub';
 import { SystemSettings } from './components/SystemSettings';
-import { WorkModeSelector } from './components/WorkModeSelector';
 import { AppProvider, useAppStore } from './store/useAppStore';
 
 const ScreenRouter: React.FC = () => {
@@ -20,13 +19,10 @@ const ScreenRouter: React.FC = () => {
     return <DarkLampLogin />;
   }
 
-  if (screen === 'mode-select') {
-    return <WorkModeSelector />;
-  }
-
   let content: React.ReactNode;
   switch (screen) {
     case 'home':
+    case 'mode-select':
       content = <HomeView />;
       break;
     case 'daily-control':

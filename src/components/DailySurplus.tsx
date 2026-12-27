@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CuteChickenSprite } from './CuteChickenSprite';
+
 import {
   DAYS_FULL,
   DAYS_SHORT,
@@ -19,7 +19,13 @@ import {
 import { exportElementToPdf, exportElementToPng } from '../utils/pdfExport';
 import { motion } from 'motion/react';
 import { getWeekdayColor } from '../utils/weekdayColors';
-import { CuteIcon, mapLegacyIcon } from './CuteIcons';
+import { CuteIcon } from './CuteIcons';
+import { CuteChickenSprite } from './CuteChickenSprite';
+import {
+  WorkflowStepFooter,
+  WorkflowStepper,
+  type WorkflowStepItem,
+} from './WorkflowStepNav';
 
 const CORE_SURPLUS_DEFAULTS = ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
 const COMMON_EXTRA_PARTS: { name: string; defaultPrice: number }[] = [
@@ -562,12 +568,42 @@ export const DailySurplus: React.FC = () => {
     ? 0
     : selectedImportInfo.rows.reduce((s, r) => s + Math.max(0, r.remainingKg), 0);
 
-  const tabs: { id: SurplusTabId; label: string; icon: string }[] = [
-    { id: 'stock', label: 'สรุปของเหลือ', icon: 'inventory' },
-    { id: 'bids', label: 'ข้อเสนอลูกค้า', icon: 'request_quote' },
-    { id: 'boss', label: 'สรุปให้หัวหน้า', icon: 'assignment' },
-    { id: 'analyze', label: 'ควรขายใคร', icon: 'analytics' },
+  const tabs: WorkflowStepItem<SurplusTabId>[] = [
+    {
+      id: 'stock',
+      number: 1,
+      label: 'ของเหลือวันนี้',
+      sub: totalSurplusRemainingKg > 0 ? `เหลือ ${totalSurplusRemainingKg.toLocaleString()} กก.` : 'ลงรายการ & ส่วนลด',
+      status: state.surplusLots.length > 0 ? 'done' : 'pending',
+    },
+    {
+      id: 'bids',
+      number: 2,
+      label: 'ข้อเสนอลูกค้า',
+      sub: state.surplusBids.length > 0 ? `ลงแล้ว ${state.surplusBids.length} ข้อเสนอ` : 'บันทึกราคาเสนอซื้อ',
+      status: state.surplusBids.length > 0 ? 'done' : 'pending',
+      badgeText: state.surplusBids.length > 0 ? `${state.surplusBids.length}` : undefined,
+    },
+    {
+      id: 'analyze',
+      number: 3,
+      label: 'เทียบควรขายใคร',
+      sub: 'เปรียบเทียบความคุ้มค่า',
+      status: 'pending',
+    },
+    {
+      id: 'boss',
+      number: 4,
+      label: 'สรุปส่งหัวหน้า',
+      sub: 'ปิดยอด & ส่ง LINE',
+      status: 'pending',
+    },
   ];
+  const surplusStepIdx = tabs.findIndex((t) => t.id === surplusTab);
+  const currentSurplusStep = tabs[Math.max(0, surplusStepIdx)];
+  const prevSurplusStep = surplusStepIdx > 0 ? tabs[surplusStepIdx - 1] : null;
+  const nextSurplusStep =
+    surplusStepIdx >= 0 && surplusStepIdx < tabs.length - 1 ? tabs[surplusStepIdx + 1] : null;
 
   const totalSoldTodayKg = useMemo(
     () => state.surplusLots.reduce((s, l) => s + l.soldKg, 0),
@@ -1009,101 +1045,60 @@ export const DailySurplus: React.FC = () => {
   const customProductsList = state.surplusProducts || [];
 
   return (
-    <div className="min-h-screen flex flex-col pb-24 md:pb-10 text-light-on-background dark:text-dark-on-background">
-      {/* Vivid Frosted Glass Header with Animated 3-Tab Switcher */}
-      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel border border-white/60 dark:border-white/15 px-3.5 md:px-5 py-3 shadow-lg">
-        <div className="max-w-md md:max-w-5xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.08, x: -2 }}
-              whileTap={{ scale: 0.92 }}
-              onClick={() => setScreen('home')}
-              aria-label="กลับหน้าแรก"
-              className="w-10 h-10 rounded-2xl glass-card-sky flex items-center justify-center text-sky-700 dark:text-sky-200 shrink-0"
-            >
-              <CuteIcon name="arrow-back" size={20} />
-            </motion.button>
-            <div className="w-11 h-11 rounded-2xl glass-card-amber items-center justify-center shrink-0 hidden sm:flex">
-              <CuteChickenSprite variant="surplus" size={34} active />
-            </div>
-            <div className="min-w-0">
-              <h1 className="font-headline text-title-lg leading-tight truncate bg-gradient-to-r from-amber-600 via-rose-600 to-fuchsia-600 dark:from-amber-300 dark:via-rose-300 dark:to-fuchsia-300 bg-clip-text text-transparent">
-                ขายของเหลือรายวัน
-              </h1>
-              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate tabular-nums">
-                {formatThaiDayDate(state.weekStartDate, new Date().getDay())} · {productOptions.length}{' '}
-                สินค้า · เหลือ {totalSurplusRemainingKg.toLocaleString()} กก.
-              </p>
-            </div>
-          </div>
-
-          {/* Desktop Inline Tabs */}
-          <nav
-            aria-label="เมนูขายของเหลือรายวัน"
-            className="hidden md:flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/55 dark:bg-black/25 border border-white/60 dark:border-white/10 shrink-0"
-            role="tablist"
-          >
-            {tabs.map((tab) => {
-              const active = surplusTab === tab.id;
-              return (
-                <motion.button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  whileHover={{ scale: 1.04, y: -1 }}
-                  whileTap={{ scale: 0.94 }}
-                  onClick={() => setSurplusTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-xl font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all ${
-                    active
-                      ? 'jewel-selected-shine cta-animated-gradient text-white shadow-md'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-white/60 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <CuteIcon name={mapLegacyIcon(tab.icon)} size={18} ambient={active} />
-                  <span>{tab.label}</span>
-                </motion.button>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {toastMessage && (
-              <span className="hidden lg:inline-block px-3 py-1.5 rounded-2xl glass-card-emerald font-label text-label-sm font-semibold whitespace-nowrap">
-                {toastMessage}
+    <div className="min-h-screen flex flex-col pb-8 text-light-on-background dark:text-dark-on-background">
+      {/* Candy-Jewel Pink/Rose/Orange Header */}
+      <header className="sticky top-[52px] lg:top-0 z-20 mx-3 md:mx-6 mt-2 md:mt-3 rounded-3xl glass-panel overflow-hidden border-2 border-pink-300/80 dark:border-pink-500/40 shadow-[0_12px_32px_-8px_rgba(244,63,94,0.34)]">
+        <div className="h-1.5 w-full bg-gradient-to-r from-pink-500 via-rose-500 to-orange-400" />
+        <div className="px-4 md:px-5 py-3 bg-gradient-to-r from-pink-500/12 via-rose-500/8 to-orange-400/12">
+          <div className="max-w-md md:max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setScreen('home')}
+                aria-label="กลับหน้าวันนี้"
+                className="w-10 h-10 rounded-2xl bg-gradient-to-br from-pink-500 via-rose-500 to-orange-400 text-white shadow-md shadow-rose-500/30 flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform"
+              >
+                <CuteIcon name="arrow-back" size={18} />
+              </button>
+              <span className="hidden sm:inline-flex w-10 h-10 rounded-2xl bg-white/85 dark:bg-slate-900/70 border border-pink-200 dark:border-pink-500/30 shadow-sm items-center justify-center shrink-0">
+                <CuteChickenSprite variant="surplus" size={30} active />
               </span>
-            )}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.05, y: -1 }}
-              whileTap={{ scale: 0.94 }}
-              onClick={() => {
-                setShareExcludedKeys({});
-                setShowShareSummaryModal(true);
-              }}
-              disabled={shareSummaryRows.length === 0}
-              className="min-h-[40px] px-3.5 rounded-2xl cta-animated-gradient text-white font-label text-label-sm font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 shadow-md"
-            >
-              <CuteIcon name="share" size={18} />
-              <span className="hidden sm:inline">สรุปของเหลือส่งลูกค้า</span>
-              <span className="sm:hidden">ส่งลูกค้า</span>
-            </motion.button>
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.1, rotate: 10 }}
-              whileTap={{ scale: 0.9 }}
-              onClick={toggleTheme}
-              aria-label="สลับโหมดสว่างหรือมืด"
-              className="w-10 h-10 rounded-2xl glass-card-amber flex items-center justify-center shrink-0"
-            >
-              <CuteIcon name={isDark ? 'sun' : 'moon'} size={20} />
-            </motion.button>
+              <div className="min-w-0">
+                <h1 className="font-display text-[19px] md:text-[21px] font-extrabold leading-tight truncate bg-gradient-to-r from-pink-600 via-rose-600 to-orange-500 dark:from-pink-200 dark:via-rose-200 dark:to-orange-200 bg-clip-text text-transparent">
+                  4. ขายของเหลือ
+                </h1>
+                <p className="font-label text-[12px] font-semibold text-rose-900/80 dark:text-rose-100/80 truncate tabular-nums">
+                  {formatThaiDayDate(state.weekStartDate, new Date().getDay())} · ขั้นที่ {currentSurplusStep.number} จาก {tabs.length} · เหลือ {totalSurplusRemainingKg.toLocaleString()} กก.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShareExcludedKeys({});
+                  setShowShareSummaryModal(true);
+                }}
+                disabled={shareSummaryRows.length === 0}
+                className="h-9 px-4 rounded-xl cta-emerald-gradient text-white font-label text-[12.5px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer shadow-md transition-transform hover:scale-[1.03]"
+              >
+                <CuteIcon name="share" size={16} />
+                <span className="hidden sm:inline">สรุปของเหลือส่งลูกค้า</span>
+                <span className="sm:hidden">ส่งลูกค้า</span>
+              </button>
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 px-page-margin md:px-gutter-xl py-gutter-lg max-w-md md:max-w-5xl mx-auto w-full flex flex-col gap-gutter-lg">
+      <main className="flex-1 px-page-margin md:px-gutter-xl py-4 max-w-md md:max-w-5xl mx-auto w-full flex flex-col gap-4">
+        <WorkflowStepper
+          steps={tabs}
+          activeId={surplusTab}
+          onSelect={setSurplusTab}
+          ariaLabel="ขั้นตอนขายของเหลือประจำวัน"
+        />
         {/* TAB 1: สรุป & ลงของเหลือ */}
         {surplusTab === 'stock' && (
           <section aria-labelledby="tab-stock" className="flex flex-col gap-gutter-lg">
@@ -1262,9 +1257,9 @@ export const DailySurplus: React.FC = () => {
                     type="button"
                     disabled={aiSurplusLoading}
                     onClick={() => void handleAnalyzeSurplusWithAi()}
-                    className="min-h-[44px] w-full rounded-2xl cta-animated-gradient text-white font-label text-label-lg font-bold disabled:opacity-60 flex items-center justify-center gap-2 shadow-md"
+                    className="min-h-[42px] w-full rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-950 font-label text-[13.5px] font-semibold disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <CuteIcon name={aiSurplusLoading ? 'hourglass' : 'sparkles'} size={20} ambient={aiSurplusLoading} />
+                    <CuteIcon name={aiSurplusLoading ? 'hourglass' : 'sparkles'} size={18} />
                     <span>
                       {aiSurplusLoading ? 'กำลังให้ AI อ่านรูปของเหลือ...' : 'ให้ AI อ่านรายการของเหลือ'}
                     </span>
@@ -3526,6 +3521,22 @@ export const DailySurplus: React.FC = () => {
             )}
           </section>
         )}
+        <WorkflowStepFooter
+          currentStepLabel={`ขั้นที่ ${currentSurplusStep.number}/${tabs.length} · ${currentSurplusStep.label}`}
+          hint={currentSurplusStep.sub}
+          prevLabel={prevSurplusStep ? `ย้อนกลับ: ${prevSurplusStep.label}` : 'กลับไป 3. สรุปลูกค้า (LINE)'}
+          onPrev={
+            prevSurplusStep ? () => setSurplusTab(prevSurplusStep.id) : () => setScreen('customer-confirm')
+          }
+          nextLabel={
+            nextSurplusStep
+              ? `ถัดไป: ${nextSurplusStep.number}. ${nextSurplusStep.label}`
+              : 'เสร็จครบขั้นตอน · กลับหน้าวันนี้'
+          }
+          onNext={
+            nextSurplusStep ? () => setSurplusTab(nextSurplusStep.id) : () => setScreen('home')
+          }
+        />
       </main>
 
       {/* Customer Summary & Price Share Modal */}
@@ -3949,36 +3960,7 @@ export const DailySurplus: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile Sticky Bottom 4-Tab Navigation (Vivid Frosted Glass) */}
-      <nav
-        aria-label="เมนูขายของเหลือรายวัน"
-        className="md:hidden fixed bottom-2 inset-x-2 z-30 rounded-3xl glass-panel border border-white/60 dark:border-white/15 shadow-2xl"
-      >
-        <div role="tablist" className="max-w-md mx-auto grid grid-cols-4 py-1.5 px-1 gap-1">
-          {tabs.map((tab) => {
-            const active = surplusTab === tab.id;
-            return (
-              <motion.button
-                key={tab.id}
-                role="tab"
-                aria-selected={active}
-                whileTap={{ scale: 0.9 }}
-                onClick={() => setSurplusTab(tab.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[50px] px-1 rounded-2xl transition-all ${
-                  active
-                    ? 'bg-gradient-to-br from-amber-500/20 via-rose-500/20 to-fuchsia-500/20 text-rose-700 dark:text-rose-200 font-bold'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                }`}
-              >
-                <CuteIcon name={mapLegacyIcon(tab.icon)} size={21} ambient={active} />
-                <span className="font-label text-[11px] leading-tight whitespace-nowrap truncate max-w-full">
-                  {tab.label}
-                </span>
-              </motion.button>
-            );
-          })}
-        </div>
-      </nav>
+
     </div>
   );
 };

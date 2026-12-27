@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import { useDailyControlPlans } from '../hooks/useDailyControlPlans';
 import {
   DAYS_SHORT,
@@ -17,16 +16,20 @@ import {
   getLocalTodayIso,
   getSundayIsoOf,
 } from '../utils/dateHelpers';
-import { computeTruckComparison } from '../utils/dailyControlEngine';
-import { CuteIcon } from './CuteIcons';
+import {
+  evaluateActualVsPlan,
+  evaluatePlanTrust,
+  readPlanningTrustRules,
+  readProductCategories,
+} from '../utils/planningOpsConfig';
+import { getLineConfirmStep, readLineChecklistMap } from '../utils/customerOpsStore';
+import { getWeekdayColor } from '../utils/weekdayColors';
 import { CuteChickenSprite, type ChickenVariant } from './CuteChickenSprite';
 import {
   AnimatedNumber,
   AnimatedProgressBar,
   CruisingTruckStrip,
-  EASE_SETTLE,
   JewelWeekdayButton,
-  SpotlightCard,
   StaggerGroup,
   StaggerItem,
 } from './MotionUI';
@@ -54,6 +57,33 @@ function addDaysIso(baseIso: string, delta: number): string {
   ).padStart(2, '0')}`;
 }
 
+const STEP_ROW_STYLES = [
+  {
+    card: 'bg-gradient-to-r from-amber-100/90 via-yellow-50/80 to-orange-100/80 border-amber-300/90 dark:from-amber-900/55 dark:via-yellow-900/40 dark:to-orange-950/50 dark:border-amber-400/50',
+    iconWrap: 'bg-gradient-to-br from-amber-300 to-orange-300 border-white',
+    btn: 'cta-amber-gradient text-white',
+    titleColor: 'text-amber-950 dark:text-amber-100',
+  },
+  {
+    card: 'bg-gradient-to-r from-emerald-100/90 via-green-50/80 to-teal-100/80 border-emerald-300/90 dark:from-emerald-900/55 dark:via-green-900/40 dark:to-teal-950/50 dark:border-emerald-400/50',
+    iconWrap: 'bg-gradient-to-br from-emerald-300 to-teal-300 border-white',
+    btn: 'cta-emerald-gradient text-white',
+    titleColor: 'text-emerald-950 dark:text-emerald-100',
+  },
+  {
+    card: 'bg-gradient-to-r from-sky-100/90 via-cyan-50/80 to-blue-100/80 border-sky-300/90 dark:from-sky-900/55 dark:via-cyan-900/40 dark:to-blue-950/50 dark:border-sky-400/50',
+    iconWrap: 'bg-gradient-to-br from-sky-300 to-cyan-300 border-white',
+    btn: 'cta-sky-gradient text-white',
+    titleColor: 'text-sky-950 dark:text-sky-100',
+  },
+  {
+    card: 'bg-gradient-to-r from-pink-100/90 via-rose-50/80 to-orange-100/80 border-pink-300/90 dark:from-pink-900/55 dark:via-rose-900/40 dark:to-orange-950/50 dark:border-pink-400/50',
+    iconWrap: 'bg-gradient-to-br from-pink-300 to-rose-300 border-white',
+    btn: 'bg-gradient-to-r from-pink-500 via-rose-500 to-orange-400 shadow-[0_10px_24px_-6px_rgba(236,72,153,0.65)] text-white',
+    titleColor: 'text-pink-950 dark:text-pink-100',
+  },
+];
+
 export const HomeView: React.FC = () => {
   const {
     state,
@@ -70,17 +100,19 @@ export const HomeView: React.FC = () => {
     signInWithGoogle,
     getSaleDayInfo,
     totalWeeklyProductionKg,
+    totalChannelsDeductedKg,
+    totalReservedKg,
     totalRemainingPreorderSignedKg,
     totalSurplusRemainingKg,
     pendingOrdersCount,
     pendingOrdersTotalKg,
-    prioritizedPendingOrders,
   } = useAppStore();
+
   const { getPlan } = useDailyControlPlans();
   const todayIso = useMemo(() => getLocalTodayIso(), []);
   const thisWeekSundayIso = useMemo(() => getSundayIsoOf(todayIso), [todayIso]);
-
   const todayIdx = new Date().getDay();
+
   const [selectedSummaryDay, setSelectedSummaryDay] = useState<number>(
     todayIdx === 0 || todayIdx === 6 ? 1 : todayIdx
   );
@@ -96,7 +128,8 @@ export const HomeView: React.FC = () => {
   };
 
   const todayLabel = formatActualTodayThaiDate();
-  const topPending = prioritizedPendingOrders[0];
+  const selectedDayColor = getWeekdayColor(selectedSummaryDay);
+  const todayColor = getWeekdayColor(todayIdx);
 
   const daySummary = useMemo(
     () => getSaleDayInfo(selectedSummaryDay),
@@ -107,866 +140,849 @@ export const HomeView: React.FC = () => {
     () => addDaysIso(state.weekStartDate, selectedSummaryDay),
     [state.weekStartDate, selectedSummaryDay]
   );
-  const selectedDailyPlan = useMemo(
-    () => getPlan(selectedDayIso),
-    [getPlan, selectedDayIso]
-  );
-  const queueStats = useMemo(() => {
-    const comp = computeTruckComparison(
-      selectedDailyPlan.plannedTrucks,
-      selectedDailyPlan.actualTrucks,
-      selectedDailyPlan.yieldConfig
+  const selectedDailyPlan = useMemo(() => getPlan(selectedDayIso), [getPlan, selectedDayIso]);
+
+  const chickenStatus = useMemo(() => {
+    const internalTrucks = selectedDailyPlan.plannedTrucks.filter((t) => !t.isExternalContract);
+    const queueBirds = internalTrucks.reduce((s, t) => s + (Number(t.birds) || 0), 0);
+    const queueWeightKg = internalTrucks.reduce(
+      (s, t) => s + (Number(t.birds) || 0) * (Number(t.avgWeightKg) || 0),
+      0
     );
-    const internalPlanCount = selectedDailyPlan.plannedTrucks.filter(
-      (t) => !t.isExternalContract
-    ).length;
-    const planOnlyCount = comp.rows.filter(
-      (r) => r.status === 'plan-only' && !r.planned?.isExternalContract
-    ).length;
-    const actualOnlyCount = comp.rows.filter((r) => r.status === 'actual-only').length;
-    const matchedCount = comp.rows.filter((r) => r.status === 'matched').length;
-    return {
-      comp,
-      internalPlanCount,
-      actualCount: selectedDailyPlan.actualTrucks.length,
-      planOnlyCount,
-      actualOnlyCount,
-      matchedCount,
-      liveCatchCount: (selectedDailyPlan.liveCatch || []).length,
+    const queueAvgKg = queueBirds > 0 ? queueWeightKg / queueBirds : 0;
+
+    const sumBasis = (inp: typeof selectedDailyPlan.planning.A) => {
+      const pairs: [number, number][] = [
+        [Number(inp.broilerBirds) || 0, Number(inp.broilerAvgKg) || 0],
+        [Number(inp.caponBirds) || 0, Number(inp.caponAvgKg) || 0],
+        [Number(inp.roastBirds) || 0, Number(inp.roastAvgKg) || 0],
+        [Number(inp.inloonBirds) || 0, Number(inp.inloonAvgKg) || 0],
+      ];
+      const birds = pairs.reduce((s, [b]) => s + b, 0);
+      const liveKg = pairs.reduce((s, [b, w]) => s + b * w, 0);
+      return { birds, liveKg };
     };
+    const bA = sumBasis(selectedDailyPlan.planning.A);
+    const bB = sumBasis(selectedDailyPlan.planning.B);
+    const basisBirds = bA.birds + bB.birds;
+    const basisLiveKg = bA.liveKg + bB.liveKg;
+    const basisAvgKg = basisBirds > 0 ? basisLiveKg / basisBirds : 0;
+
+    const actualBirds = selectedDailyPlan.actualTrucks.reduce(
+      (s, t) => s + (Number(t.birds) || 0),
+      0
+    );
+    const actualWeightKg = selectedDailyPlan.actualTrucks.reduce(
+      (s, t) => s + (Number(t.birds) || 0) * (Number(t.avgWeightKg) || 0),
+      0
+    );
+
+    const trustRules = readPlanningTrustRules();
+    const categories = readProductCategories();
+    const planTrust = evaluatePlanTrust(queueBirds, queueAvgKg, basisBirds, basisAvgKg, trustRules);
+    const targetBirds = basisBirds > 0 ? basisBirds : queueBirds;
+    const targetWeightKg = basisLiveKg > 0 ? basisLiveKg : queueWeightKg;
+    const actualVsPlan = evaluateActualVsPlan(
+      actualBirds,
+      actualWeightKg,
+      targetBirds,
+      targetWeightKg,
+      categories,
+      trustRules
+    );
+
+    return { planTrust, actualVsPlan };
   }, [selectedDailyPlan]);
 
   const deficitDays = useMemo(() => {
-    const list: { dayIndex: number; dayShort: string; deficitKg: number }[] = [];
+    const list: { dayIndex: number; deficitKg: number }[] = [];
     for (let d = 0; d < 7; d++) {
       const info = getSaleDayInfo(d);
       if (info.hasDeficit || info.totalSignedRemainingKg < 0) {
-        const minDeficit = info.rows.reduce(
+        const sumDeficit = info.rows.reduce(
           (acc, r) => (r.signedRemainingKg < 0 ? acc + r.signedRemainingKg : acc),
           0
         );
-        list.push({
-          dayIndex: d,
-          dayShort: DAYS_SHORT[d],
-          deficitKg: minDeficit,
-        });
+        list.push({ dayIndex: d, deficitKg: sumDeficit });
       }
     }
     return list;
   }, [getSaleDayInfo]);
 
-  const handleOpenPendingQueue = () => {
-    setPreorderTab('reserve');
-    setPreorderReserveMode('queue');
-    setScreen('preorder-hub');
-  };
-
   const isWeeklyShortfall = totalRemainingPreorderSignedKg < 0;
-  const isTodaySaturday = todayIdx === 6;
+  const avp = chickenStatus.actualVsPlan;
+  const trust = chickenStatus.planTrust;
 
-  const dailyAdvice = useMemo(() => {
-    const { comp, internalPlanCount, actualCount, planOnlyCount, actualOnlyCount } = queueStats;
-    if (internalPlanCount === 0 && actualCount === 0) {
-      return {
-        label: 'ยังไม่ลงข้อมูลคิว/รถวันนี้',
-        sub: 'กดเข้าไปอัปโหลดคิวไก่หรือวางข้อความ LINE',
-        tone: 'slate' as const,
-      };
-    }
-    if (actualCount === 0) {
-      return {
-        label: `มีคิว ${internalPlanCount} คัน · รอรถจริง`,
-        sub: 'อัปเดตข้อความ LINE เพื่อเช็กว่าไก่มาตรงแพลนไหม',
-        tone: 'sky' as const,
-      };
-    }
-    if (comp.diffPct < -5) {
-      return {
-        label: `ขาดแพลน ${Math.abs(comp.diffPct).toFixed(1)}% · ต้องปรับยอดด่วน`,
-        sub: `ขาด ${Math.abs(Math.round(comp.diffWeightKg)).toLocaleString()} กก. · รอรถ ${planOnlyCount} คัน`,
-        tone: 'rose' as const,
-      };
-    }
-    if (comp.diffPct < -1) {
-      return {
-        label: `ขาดเล็กน้อย ${Math.abs(comp.diffPct).toFixed(1)}%`,
-        sub: 'ใช้ของเหลือที่กันสำรองไว้ช่วยโปะยอดจอง',
-        tone: 'amber' as const,
-      };
-    }
-    if (comp.diffPct > 3) {
-      return {
-        label: `เกินแพลน +${comp.diffPct.toFixed(1)}% · รีบขายเพิ่ม`,
-        sub: `เกิน +${Math.round(comp.diffWeightKg).toLocaleString()} กก. · รถเพิ่ม ${actualOnlyCount} คัน`,
-        tone: 'emerald' as const,
-      };
-    }
-    return {
-      label: 'ไก่มาตามแพลนปกติ',
-      sub: `ตรงคิว ${queueStats.matchedCount}/${internalPlanCount} คัน · ขายได้ตามแผน`,
-      tone: 'emerald' as const,
-    };
-  }, [queueStats]);
+  const lineChecklistStats = useMemo(() => {
+    const names = new Set<string>();
+    state.reservations.forEach((r) => {
+      if (r.status === 'ยกเลิก') return;
+      const clean = r.customer.trim();
+      if (clean) names.add(clean);
+    });
+    const checklistMap = readLineChecklistMap();
+    let done = 0;
+    names.forEach((name) => {
+      const step = getLineConfirmStep(state.weekStartDate, name, checklistMap);
+      if (step === 'sent' || step === 'confirmed') done += 1;
+    });
+    return { total: names.size, done, pending: Math.max(0, names.size - done) };
+  }, [state.reservations, state.weekStartDate]);
 
-  const saturdaySteps: {
-    num: string;
-    title: string;
-    desc: string;
-    chicken: ChickenVariant;
-    onClick: () => void;
-  }[] = [
-    {
-      num: '1',
-      title: 'ไฟล์แพลนนิ่งสัปดาห์',
-      desc: 'แนบ Excel หรือรูป 1 ไฟล์ ขึ้นครบทุกวันในชีทให้อัตโนมัติ',
-      chicken: 'planning',
-      onClick: () => openDailyControl('planning'),
-    },
-    {
-      num: '2',
-      title: 'หักศูนย์กระจายสินค้า',
-      desc: 'หักยอดศูนย์และช่องทางออก เพื่อดูยอดผลิตสุทธิ',
-      chicken: 'table',
-      onClick: () => {
-        setPreorderTab('deduct');
-        setScreen('preorder-hub');
+  const workflowSteps = useMemo(() => {
+    const hasBasis =
+      selectedDailyPlan.planning.A.broilerBirds > 0 ||
+      selectedDailyPlan.planning.A.caponBirds > 0 ||
+      selectedDailyPlan.planning.B.broilerBirds > 0 ||
+      selectedDailyPlan.planning.B.caponBirds > 0;
+    const hasQueue = selectedDailyPlan.plannedTrucks.length > 0;
+    const hasActual = selectedDailyPlan.actualTrucks.length > 0;
+
+    const step1Status: 'done' | 'warning' | 'pending' =
+      trust.tone === 'mismatch' || avp.tone === 'short'
+        ? 'warning'
+        : hasBasis && (hasQueue || hasActual)
+          ? 'done'
+          : 'pending';
+    const step1Summary = !hasBasis
+      ? 'ยังไม่กรอกตัวตั้งต้นแพลนนิ่ง'
+      : !hasQueue
+        ? 'รอลงคิวรถ กะ A/B เทียบแพลน'
+        : trust.tone === 'mismatch'
+          ? `แพลนนิ่งคลาดเคลื่อน: ${trust.shortLabel}`
+          : hasActual
+            ? `ลงรถจริง ${selectedDailyPlan.actualTrucks.length} คัน · ${avp.headline}`
+            : `แพลนนิ่ง ${trust.shortLabel} · รอลงรถจริง`;
+
+    const hasProd = totalWeeklyProductionKg > 0;
+    const hasDeduct = totalChannelsDeductedKg > 0;
+    const hasRes = totalReservedKg > 0 || state.reservations.length > 0;
+    const step2TargetTab = !hasProd
+      ? ('prod' as const)
+      : !hasDeduct
+        ? ('deduct' as const)
+        : deficitDays.length > 0
+          ? ('audit' as const)
+          : ('reserve' as const);
+    const step2Status: 'done' | 'warning' | 'pending' =
+      deficitDays.length > 0
+        ? 'warning'
+        : hasProd && hasRes && pendingOrdersCount === 0
+          ? 'done'
+          : 'pending';
+    const step2Summary = !hasProd
+      ? 'ยังไม่กรอกยอดผลิตหลังหักศูนย์ฯ'
+      : !hasDeduct
+        ? `ลงยอดแล้ว ${totalWeeklyProductionKg.toLocaleString()} กก. · ขั้นต่อไป: หัก 5 ช่องทาง`
+        : deficitDays.length > 0
+          ? `มียอดขาด ${deficitDays.length} วัน · ต้องตรวจ/ย้ายก่อนปิดรอบ`
+          : pendingOrdersCount > 0
+            ? `มีออร์เดอร์รอลง ${pendingOrdersCount} รายการ (${pendingOrdersTotalKg.toLocaleString()} กก.)`
+            : `จองแล้ว ${totalReservedKg.toLocaleString()} กก. · เหลือรับได้ ${Math.max(0, totalRemainingPreorderSignedKg).toLocaleString()} กก.`;
+
+    const step3Status: 'done' | 'warning' | 'pending' =
+      lineChecklistStats.total > 0 && lineChecklistStats.pending === 0 ? 'done' : 'pending';
+    const step3Summary =
+      lineChecklistStats.total === 0
+        ? 'ยังไม่มีรายการจองลูกค้าในสัปดาห์นี้'
+        : lineChecklistStats.pending === 0
+          ? `ส่งสรุป/ยืนยันครบทั้ง ${lineChecklistStats.total} รายแล้ว`
+          : `ส่งแล้ว ${lineChecklistStats.done}/${lineChecklistStats.total} ราย · รอส่งอีก ${lineChecklistStats.pending} ราย`;
+
+    const step4Status: 'done' | 'warning' | 'pending' =
+      totalSurplusRemainingKg <= 0 ? 'done' : 'pending';
+    const step4Summary =
+      totalSurplusRemainingKg <= 0
+        ? state.surplusLots.length > 0
+          ? 'เคลียร์ของเหลือหมดแล้ว'
+          : 'ยังไม่มีของเหลือค้างขาย'
+        : `เหลือรอขาย ${totalSurplusRemainingKg.toLocaleString()} กก. · ${state.surplusBids.length} ข้อเสนอลูกค้า`;
+
+    return [
+      {
+        num: 1,
+        title: 'คิวรถ & แพลนนิ่ง',
+        chicken: 'truck' as ChickenVariant,
+        summary: step1Summary,
+        cta: !hasBasis ? 'กรอกแพลนนิ่ง' : !hasQueue ? 'ลงคิวรถ A/B' : 'ดูข้อมูลคิวรถ',
+        status: step1Status,
+        onClick: () => openDailyControl(!hasBasis ? 'planning' : !hasQueue ? 'queue' : 'trucks'),
       },
-    },
-    {
-      num: '3',
-      title: `หยอดลูกค้าล่วงหน้า (กัน ${safetyBufferPct}%)`,
-      desc: 'ลงยอดจอง 14 กะ พร้อมเผื่อของเหลือกันไก่ไม่ตรงแพลน',
-      chicken: 'preorder',
-      onClick: () => {
-        setPreorderTab('reserve');
-        setPreorderReserveMode('single');
-        setScreen('preorder-hub');
+      {
+        num: 2,
+        title: 'วางยอด & รับจอง',
+        chicken: 'preorder' as ChickenVariant,
+        summary: step2Summary,
+        cta: !hasProd
+          ? 'กรอกยอดผลิต'
+          : !hasDeduct
+            ? 'หัก 5 ช่องทาง'
+            : deficitDays.length > 0
+              ? 'ตรวจยอดขาด'
+              : 'ลงยอดจอง',
+        status: step2Status,
+        onClick: () => {
+          setPreorderTab(step2TargetTab);
+          if (step2TargetTab === 'reserve' && pendingOrdersCount > 0) {
+            setPreorderReserveMode('queue');
+          }
+          setScreen('preorder-hub');
+        },
       },
-    },
-    {
-      num: '4',
-      title: 'ส่งคอนเฟิร์ม LINE จบวันอาทิตย์',
-      desc: 'ไล่ติ๊กเช็กลิสต์และส่งการ์ดสรุปยอดให้ลูกค้าครบทุกคน',
-      chicken: 'confirm',
-      onClick: () => setScreen('customer-confirm'),
-    },
-  ];
+      {
+        num: 3,
+        title: 'สรุปลูกค้า (LINE)',
+        chicken: 'confirm' as ChickenVariant,
+        summary: step3Summary,
+        cta: 'เปิดสรุป LINE',
+        status: step3Status,
+        onClick: () => setScreen('customer-confirm'),
+      },
+      {
+        num: 4,
+        title: 'ขายของเหลือ',
+        chicken: 'surplus' as ChickenVariant,
+        summary: step4Summary,
+        cta: totalSurplusRemainingKg > 0 ? 'จัดการของเหลือ' : 'เปิดหน้าของเหลือ',
+        status: step4Status,
+        onClick: () => setScreen('daily-surplus'),
+      },
+    ];
+  }, [
+    selectedDailyPlan,
+    trust,
+    avp,
+    totalWeeklyProductionKg,
+    totalChannelsDeductedKg,
+    totalReservedKg,
+    totalRemainingPreorderSignedKg,
+    state.reservations.length,
+    state.surplusLots.length,
+    state.surplusBids.length,
+    deficitDays.length,
+    pendingOrdersCount,
+    pendingOrdersTotalKg,
+    lineChecklistStats,
+    totalSurplusRemainingKg,
+    openDailyControl,
+    setPreorderTab,
+    setPreorderReserveMode,
+    setScreen,
+  ]);
 
-  const dailySteps: {
-    num: string;
-    title: string;
-    desc: string;
-    chicken: ChickenVariant;
-    onClick: () => void;
-  }[] = [
-    {
-      num: '1',
-      title: 'คิวไก่ประกันวันนี้',
-      desc:
-        queueStats.internalPlanCount > 0
-          ? `ในคิว ${queueStats.internalPlanCount} คัน · แนบไฟล์แก้หรือเปลี่ยนจำนวนตัว/นน.`
-          : 'เปิดเมื่อมีไฟล์แก้ไข หรือแจ้งเปลี่ยนจำนวนตัว–นน.เฉลี่ย',
-      chicken: 'queue',
-      onClick: () => openDailyControl('queue'),
-    },
-    {
-      num: '2',
-      title: 'ลงไก่เข้าจริง (LINE) & เทียบแพลน',
-      desc: `${dailyAdvice.label} — ${dailyAdvice.sub}`,
-      chicken: 'truck',
-      onClick: () => openDailyControl('trucks'),
-    },
-    {
-      num: '3',
-      title: 'ขายของเหลือรายวัน',
-      desc:
-        totalSurplusRemainingKg > 0
-          ? `เหลือรอขาย ${totalSurplusRemainingKg.toLocaleString()} กก. · กดส่งราคาให้ลูกค้า`
-          : 'อัปเดตของเหลือ ส่งราคาลูกค้า และรวมเคสลด/ยกเลิกออเดอร์',
-      chicken: 'surplus',
-      onClick: () => setScreen('daily-surplus'),
-    },
-  ];
+  const doneStepsCount = workflowSteps.filter((s) => s.status === 'done').length;
+  const recommendedStepNum = useMemo(() => {
+    const firstWarning = workflowSteps.find((s) => s.status === 'warning');
+    if (firstWarning) return firstWarning.num;
+    const firstPending = workflowSteps.find((s) => s.status === 'pending');
+    return firstPending ? firstPending.num : null;
+  }, [workflowSteps]);
 
-  const adviceTextClass = {
-    slate: 'text-slate-600 dark:text-slate-300',
-    sky: 'text-sky-700 dark:text-sky-300',
-    rose: 'text-rose-600 dark:text-rose-300',
-    amber: 'text-amber-700 dark:text-amber-300',
-    emerald: 'text-emerald-700 dark:text-emerald-300',
-  }[dailyAdvice.tone];
+  const heroChicken: ChickenVariant =
+    avp.tone === 'ok'
+      ? 'confirm'
+      : avp.tone === 'short'
+        ? 'truck'
+        : avp.tone === 'over'
+          ? 'preorder'
+          : 'home';
+
+  const statusBadgeClass = {
+    waiting: 'bg-white/80 text-slate-800 border-white',
+    ok: 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white border-emerald-200',
+    close: 'bg-gradient-to-r from-amber-400 to-orange-500 text-white border-amber-200',
+    short: 'bg-gradient-to-r from-rose-500 to-red-600 text-white border-rose-200',
+    over: 'bg-gradient-to-r from-sky-500 to-cyan-500 text-white border-sky-200',
+  }[avp.tone];
+
+  const hasCutDiff = avp.diffWeightKg !== 0 && avp.tone !== 'waiting';
 
   return (
-    <StaggerGroup className="w-full max-w-[1400px] mx-auto px-4 md:px-8 py-6 md:py-8 flex flex-col gap-6">
-      {/* Header with Cute Mascot & Animated Safety Buffer Pill */}
+    <StaggerGroup className="w-full max-w-[1320px] mx-auto px-4 md:px-7 py-5 md:py-6 flex flex-col gap-5">
+      {/* 1. Super-Vivid Rainbow Glass Header */}
       <StaggerItem>
-        <header className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-14 h-14 rounded-2xl glass-card-amber flex items-center justify-center shrink-0">
-              <CuteChickenSprite variant="home" size={44} active />
-            </div>
-            <div>
-              <h1 className="font-display text-[25px] md:text-[31px] font-bold bg-gradient-to-r from-slate-900 via-rose-700 to-sky-700 dark:from-white dark:via-rose-200 dark:to-emerald-200 bg-clip-text text-transparent leading-tight text-balance">
-                {isTodaySaturday ? 'วันเสาร์ · เตรียมแพลนสัปดาห์ใหม่' : 'ภาพรวมงานขายไก่สด'}
-              </h1>
-              <div className="flex flex-wrap items-center gap-2 mt-1">
-                <p className="font-body text-[13.5px] text-slate-600 dark:text-slate-300">
-                  วันนี้ {todayLabel} · รอบสัปดาห์ อา. {formatThaiDayDate(state.weekStartDate, 0)} – ส.{' '}
-                  {formatSaleDayDate(state.weekStartDate, 6)}
-                </p>
-                <span
-                  className={`px-2 py-0.5 rounded-full font-label text-[11px] font-bold whitespace-nowrap ${
-                    state.weekStartDate === thisWeekSundayIso
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                  }`}
-                >
-                  {state.weekStartDate === thisWeekSundayIso
-                    ? 'สัปดาห์นี้'
-                    : state.weekStartDate === shiftWeekStartDate(thisWeekSundayIso, 1)
-                      ? 'สัปดาห์หน้า (ล่วงหน้า)'
-                      : 'รอบอื่น'}
+        <header className="relative overflow-hidden glass-panel rounded-3xl border-2 border-white/90 dark:border-white/25">
+          <div className="h-1.5 w-full cta-rainbow-gradient" />
+          <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span className="w-14 h-14 rounded-2xl cta-rainbow-gradient p-[2.5px] shadow-lg shrink-0">
+                <span className="w-full h-full rounded-[13px] bg-gradient-to-br from-yellow-200 via-amber-100 to-rose-200 flex items-center justify-center">
+                  <CuteChickenSprite variant="home" size={42} active />
                 </span>
-                {state.weekStartDate !== thisWeekSundayIso ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWeekStartDate(thisWeekSundayIso);
-                      setSelectedSummaryDay(getDayOfWeekOf(todayIso));
-                      showToast(`สลับมาดูสัปดาห์นี้ (${formatFullThaiDate(todayIso)}) แล้ว`);
-                    }}
-                    className="h-6 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-label text-[11px] font-bold whitespace-nowrap"
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-[26px] md:text-[28px] font-bold tracking-tight bg-gradient-to-r from-rose-600 via-fuchsia-600 to-amber-500 dark:from-amber-200 dark:via-pink-300 dark:to-sky-300 bg-clip-text text-transparent leading-tight">
+                    วันนี้
+                  </h1>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full border font-label text-[12px] font-bold ${todayColor.badgeClass}`}
                   >
-                    ดูสัปดาห์นี้
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWeekStartDate(shiftWeekStartDate(thisWeekSundayIso, 1));
-                      showToast('สลับไปดูรอบสัปดาห์หน้า (ล่วงหน้า) แล้ว');
-                    }}
-                    className="h-6 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-label text-[11px] font-bold whitespace-nowrap"
-                  >
-                    ดูสัปดาห์หน้า →
-                  </button>
-                )}
+                    สีประจำวัน: {todayColor.dayName} ({todayColor.colorNameTh})
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mt-1 text-[13px] text-slate-700 dark:text-slate-200 font-body font-medium">
+                  <span>{todayLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    สัปดาห์ อา. {formatThaiDayDate(state.weekStartDate, 0)} – ส.{' '}
+                    {formatSaleDayDate(state.weekStartDate, 6)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  {state.weekStartDate !== thisWeekSundayIso ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeekStartDate(thisWeekSundayIso);
+                        setSelectedSummaryDay(getDayOfWeekOf(todayIso));
+                        showToast(`สลับมาดูสัปดาห์นี้ (${formatFullThaiDate(todayIso)}) แล้ว`);
+                      }}
+                      className="px-2.5 py-0.5 rounded-full bg-rose-500 text-white font-label text-[12px] font-bold shadow-xs cursor-pointer hover:scale-105 transition-transform"
+                    >
+                      กลับสัปดาห์นี้
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeekStartDate(shiftWeekStartDate(thisWeekSundayIso, 1));
+                        showToast('สลับไปดูรอบสัปดาห์หน้าแล้ว');
+                      }}
+                      className="px-2.5 py-0.5 rounded-full cta-sky-gradient text-white font-label text-[12px] font-bold cursor-pointer hover:scale-105 transition-transform"
+                    >
+                      ดูสัปดาห์หน้า →
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Sliding Safety Buffer Glass Pill */}
-            <div className="glass-card rounded-2xl px-2.5 py-1.5 flex items-center gap-2">
-              <span className="font-label text-[12px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap pl-1">
-                เผื่อของเหลือ
+            {/* Jewel Safety Buffer Segmented Control */}
+            <div className="flex items-center gap-2">
+              <span className="font-label text-[12.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                กันสำรอง
               </span>
               <div
-                className="flex items-center gap-0.5 p-0.5 rounded-xl bg-white/60 dark:bg-white/8"
+                className="flex items-center p-1 rounded-2xl glass-control"
                 role="group"
-                aria-label="เปอร์เซ็นต์กันสำรองเผื่อไก่เข้าไม่ตรงแพลน"
+                aria-label="เปอร์เซ็นต์กันสำรอง"
               >
                 {BUFFER_OPTIONS.map((pct) => {
                   const active = safetyBufferPct === pct;
                   return (
-                    <motion.button
+                    <button
                       key={pct}
                       type="button"
-                      whileTap={{ scale: 0.9 }}
                       onClick={() => handleSetBuffer(pct)}
-                      className={`relative h-7 px-2.5 rounded-lg font-mono text-[12px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+                      className={`h-7 px-2.5 rounded-xl font-mono text-[12px] font-bold tabular-nums whitespace-nowrap cursor-pointer transition-all ${
                         active
-                          ? 'text-white'
-                          : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                          ? 'cta-animated-gradient text-white shadow-sm scale-105'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-white/10'
                       }`}
                     >
-                      {active && (
-                        <motion.span
-                          layoutId="buffer-active-pill"
-                          transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-                          className="absolute inset-0 rounded-lg cta-animated-gradient shadow-[0_4px_14px_-4px_rgba(225,29,72,0.75)]"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="relative z-10">{pct}%</span>
-                    </motion.button>
+                      {pct}%
+                    </button>
                   );
                 })}
               </div>
             </div>
-
-            {!user && (
-              <motion.button
-                type="button"
-                whileHover={{ y: -2, scale: 1.03 }}
-                whileTap={{ scale: 0.95 }}
-                disabled={isSigningInGoogle}
-                onClick={() => void signInWithGoogle()}
-                className="glass-card-sky h-10 px-4 rounded-2xl text-sky-800 dark:text-sky-200 font-label text-[13.5px] font-bold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-              >
-                <CuteIcon name="cloud-upload" size={22} ambient={isSigningInGoogle} />
-                <span>ซิงก์บัญชี Google</span>
-              </motion.button>
-            )}
           </div>
         </header>
       </StaggerItem>
 
-      {/* Adorable Live Cruising Poultry Truck Strip */}
-      <StaggerItem>
-        <CruisingTruckStrip onOpenDaily={() => openDailyControl('trucks')} />
-      </StaggerItem>
-
-      {/* Alerts / Toast */}
-      <AnimatePresence>
-        {authError && (
-          <motion.section
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
+      {/* Auth Error */}
+      {authError && (
+        <StaggerItem>
+          <section
             role="alert"
-            className="glass-card-rose rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            className="rounded-2xl glass-card-rose px-4 py-3 flex flex-wrap items-center justify-between gap-3"
           >
-            <div className="flex items-center gap-2.5">
-              <CuteIcon name="warning" size={24} ambient />
-              <p className="font-body text-[13.5px] text-rose-800 dark:text-rose-100">{authError}</p>
-            </div>
+            <p className="font-body text-[13px] font-semibold text-rose-900 dark:text-rose-100">
+              {authError}
+            </p>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={isSigningInGoogle}
                 onClick={() => void signInWithGoogle()}
-                className="h-8 px-3 rounded-xl bg-brand-red text-white font-label text-[12.5px] font-semibold whitespace-nowrap"
+                className="h-8 px-3 rounded-xl bg-rose-600 text-white font-label text-[12px] font-bold cursor-pointer"
               >
                 ลองใหม่
               </button>
               <button
                 type="button"
                 onClick={clearAuthError}
-                className="glass-control h-8 px-3 rounded-xl font-label text-[12.5px] whitespace-nowrap"
+                className="h-8 px-3 rounded-xl glass-control font-label text-[12px] font-bold cursor-pointer"
               >
                 ปิด
               </button>
             </div>
-          </motion.section>
-        )}
-
-      </AnimatePresence>
-
-      {/* 4 Vivid Jewel Glass KPI Cards with Cute Animated Icons & Rolling Counters */}
-      <StaggerItem>
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <SpotlightCard
-            glowColor="rgba(14, 165, 233, 0.28)"
-            className="glass-card-sky rounded-3xl p-5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-label text-[13px] font-semibold text-sky-900 dark:text-sky-200">
-                ผลิตสัปดาห์นี้
-              </span>
-              <CuteChickenSprite variant="planning" size={34} />
-            </div>
-            <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
-              <AnimatedNumber value={totalWeeklyProductionKg} />
-              <span className="text-[13px] font-semibold ml-1.5 text-sky-700 dark:text-sky-300">กก.</span>
-            </p>
-            <p className="font-label text-[12px] text-sky-800/80 dark:text-sky-200/80 mt-2">
-              รวม 14 กะ (เช้า + ค่ำ)
-            </p>
-          </SpotlightCard>
-
-          <SpotlightCard
-            glowColor={isWeeklyShortfall ? 'rgba(225, 29, 72, 0.30)' : 'rgba(16, 185, 129, 0.28)'}
-            className={`${isWeeklyShortfall ? 'glass-card-rose' : 'glass-card-emerald'} rounded-3xl p-5`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className={`font-label text-[13px] font-semibold ${
-                  isWeeklyShortfall
-                    ? 'text-rose-900 dark:text-rose-200'
-                    : 'text-emerald-900 dark:text-emerald-200'
-                }`}
-              >
-                {isWeeklyShortfall ? 'ขาดผลิตสะสม' : 'คงเหลือพร้อมขาย'}
-              </span>
-              <CuteChickenSprite variant={isWeeklyShortfall ? 'truck' : 'confirm'} size={34} active={isWeeklyShortfall} />
-            </div>
-            <p
-              className={`font-mono text-[27px] font-bold mt-2 leading-none ${
-                isWeeklyShortfall
-                  ? 'text-rose-700 dark:text-rose-300'
-                  : 'text-emerald-900 dark:text-emerald-200'
-              }`}
-            >
-              <AnimatedNumber value={totalRemainingPreorderSignedKg} />
-              <span className="text-[13px] font-semibold ml-1.5 opacity-80">กก.</span>
-            </p>
-            <p className="font-label text-[12px] text-slate-700/80 dark:text-slate-200/80 mt-2">
-              {deficitDays.length > 0 ? `มี ${deficitDays.length} วันยอดติดลบ` : `เผื่อสำรองไว้ ${safetyBufferPct}%`}
-            </p>
-          </SpotlightCard>
-
-          <SpotlightCard
-            onClick={() => setScreen('daily-surplus')}
-            glowColor="rgba(245, 158, 11, 0.30)"
-            className="glass-card-amber rounded-3xl p-5 h-full"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-label text-[13px] font-semibold text-amber-900 dark:text-amber-200">
-                ของเหลือรอขาย
-              </span>
-              <CuteChickenSprite variant="surplus" size={34} />
-            </div>
-            <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
-              <AnimatedNumber value={totalSurplusRemainingKg} />
-              <span className="text-[13px] font-semibold ml-1.5 text-amber-700 dark:text-amber-300">กก.</span>
-            </p>
-            <p className="font-label text-[12px] text-amber-900/80 dark:text-amber-200/80 mt-2">
-              {state.surplusBids.length > 0
-                ? `มี ${state.surplusBids.length} ข้อเสนอลูกค้า`
-                : 'ยังไม่มีข้อเสนอใหม่'}
-            </p>
-          </SpotlightCard>
-
-          <SpotlightCard
-            onClick={handleOpenPendingQueue}
-            glowColor="rgba(139, 92, 246, 0.30)"
-            className="glass-card-violet rounded-3xl p-5 h-full"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-label text-[13px] font-semibold text-violet-900 dark:text-violet-200">
-                ออเดอร์รอลงยอด
-              </span>
-              <CuteChickenSprite variant="queue" size={34} active={pendingOrdersCount > 0} />
-            </div>
-            <p className="font-mono text-[27px] font-bold text-slate-900 dark:text-white mt-2 leading-none">
-              <AnimatedNumber value={pendingOrdersCount} />
-              <span className="text-[13px] font-semibold ml-1.5 text-violet-700 dark:text-violet-300">รายการ</span>
-            </p>
-            <p className="font-label text-[12px] text-violet-900/80 dark:text-violet-200/80 mt-2 tabular-nums">
-              รวม <AnimatedNumber value={pendingOrdersTotalKg} /> กก. · กดเปิดคิว
-            </p>
-          </SpotlightCard>
-        </section>
-      </StaggerItem>
-
-      {/* TWO VIVID WORKFLOW BOARDS: Saturday (4 Steps) & Daily (3 Steps) */}
-      <StaggerItem>
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch" aria-label="ขั้นตอนงานหลักและงานรายวัน">
-          {/* LEFT: งานรายสัปดาห์ (เสาร์–อาทิตย์) */}
-          <div className="glass-card-sky rounded-3xl p-5 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="font-label text-[12px] font-bold text-sky-700 dark:text-sky-300">
-                  ทำทุกวันเสาร์–อาทิตย์ · วางแผนทั้งสัปดาห์
-                </p>
-                <h2 className="font-display text-[21px] font-bold text-slate-900 dark:text-white leading-snug mt-0.5">
-                  งานรายสัปดาห์ (4 ขั้นตอน)
-                </h2>
-              </div>
-              <div className="w-13 h-13 rounded-2xl bg-white/75 dark:bg-sky-500/20 border border-sky-200/90 dark:border-sky-400/35 flex items-center justify-center shadow-sm shrink-0">
-                <CuteChickenSprite variant="planning" size={40} active />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 flex-1">
-              {saturdaySteps.map((step) => (
-                <motion.button
-                  key={step.num}
-                  type="button"
-                  whileHover={{ x: 6, scale: 1.015 }}
-                  whileTap={{ scale: 0.975 }}
-                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                  onClick={step.onClick}
-                  className="group w-full p-3 rounded-2xl bg-white/70 dark:bg-white/[0.06] hover:bg-white dark:hover:bg-white/12 border border-white/85 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-sky-500/10 dark:bg-sky-400/15 flex items-center justify-center shrink-0">
-                    <CuteChickenSprite variant={step.chicken} size={34} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-label text-[14.5px] font-bold text-slate-900 dark:text-white leading-tight truncate">
-                      {step.num}. {step.title}
-                    </p>
-                    <p className="font-body text-[12.5px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
-                      {step.desc}
-                    </p>
-                  </div>
-                  <span className="text-sky-600 dark:text-sky-300 shrink-0">
-                    <CuteIcon name="chevron" size={20} />
-                  </span>
-                </motion.button>
-              ))}
-            </div>
-          </div>
-
-          {/* RIGHT: งานรายวัน (ทำทุกวัน) */}
-          <div className="glass-card-rose rounded-3xl p-5 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="font-label text-[12px] font-bold text-rose-700 dark:text-rose-300">
-                  ทำทุกวัน · เช็กคิวและปิดยอดเหลือ
-                </p>
-                <h2 className="font-display text-[21px] font-bold text-slate-900 dark:text-white leading-snug mt-0.5">
-                  งานรายวัน (3 ขั้นตอน)
-                </h2>
-              </div>
-              <div className="w-13 h-13 rounded-2xl bg-white/75 dark:bg-rose-500/20 border border-rose-200/90 dark:border-rose-400/35 flex items-center justify-center shadow-sm shrink-0">
-                <CuteChickenSprite variant="truck" size={40} active />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 flex-1">
-              {dailySteps.map((step, idx) => (
-                <motion.button
-                  key={step.num}
-                  type="button"
-                  whileHover={{ x: 6, scale: 1.015 }}
-                  whileTap={{ scale: 0.975 }}
-                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                  onClick={step.onClick}
-                  className="group w-full p-3 rounded-2xl bg-white/70 dark:bg-white/[0.06] hover:bg-white dark:hover:bg-white/12 border border-white/85 dark:border-white/12 flex items-center gap-3.5 text-left shadow-2xs transition-colors"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-rose-500/10 dark:bg-rose-400/15 flex items-center justify-center shrink-0">
-                    <CuteChickenSprite variant={step.chicken} size={34} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-label text-[14.5px] font-bold text-slate-900 dark:text-white leading-tight truncate">
-                      {step.num}. {step.title}
-                    </p>
-                    <p
-                      className={`font-body text-[12.5px] truncate mt-0.5 ${
-                        idx === 1 ? adviceTextClass : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {step.desc}
-                    </p>
-                  </div>
-                  <span className="text-rose-600 dark:text-rose-300 shrink-0">
-                    <CuteIcon name="chevron" size={20} />
-                  </span>
-                </motion.button>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-rose-200/70 dark:border-white/12 text-[12.5px] text-slate-700 dark:text-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <span className="font-label flex items-center gap-1.5">
-                <CuteChickenSprite variant="queue" size={22} />
-                <span>
-                  คิววัน{DAYS_SHORT[selectedSummaryDay]} ({formatSaleDayNumMonth(state.weekStartDate, selectedSummaryDay)}):{' '}
-                  <strong className="font-mono tabular-nums">
-                    {queueStats.internalPlanCount} คิว · {queueStats.actualCount} จริง
-                    {queueStats.liveCatchCount > 0 ? ` · จับขน ${queueStats.liveCatchCount}` : ''}
-                  </strong>
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => openDailyControl('trucks')}
-                className="font-label font-bold text-brand-red dark:text-rose-300 hover:underline whitespace-nowrap shrink-0"
-              >
-                ลงไก่เข้าจริง →
-              </button>
-            </div>
-          </div>
-        </section>
-      </StaggerItem>
-
-      {/* Alert Banner when any day has deficit */}
-      {deficitDays.length > 0 && (
-        <StaggerItem>
-          <motion.button
-            type="button"
-            whileHover={{ y: -2, scale: 1.006 }}
-            whileTap={{ scale: 0.99 }}
-            onClick={() => {
-              setPreorderTab('audit');
-              setScreen('preorder-hub');
-            }}
-            className="glass-shimmer glass-card-rose w-full text-left rounded-2xl px-5 py-3.5 flex items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <CuteIcon name="warning" size={26} ambient />
-              <p className="font-label text-[13.5px] font-bold text-rose-900 dark:text-rose-100 truncate">
-                แจ้งเตือนยอดติดลบ:{' '}
-                {deficitDays
-                  .map(
-                    (d) =>
-                      `${formatSaleDayDate(state.weekStartDate, d.dayIndex)} (${d.deficitKg.toLocaleString()} กก.)`
-                  )
-                  .join(' · ')}
-              </p>
-            </div>
-            <span className="px-3.5 py-1.5 rounded-xl cta-animated-gradient text-white font-label text-[12.5px] font-bold whitespace-nowrap shrink-0 shadow-sm">
-              แก้ยอดเลย
-            </span>
-          </motion.button>
+          </section>
         </StaggerItem>
       )}
 
-      {/* Main Content Grid */}
+      {/* 2. Dynamic Per-Day Color Hero Card (Shifts color with selected Thai weekday!) */}
       <StaggerItem>
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-          {/* LEFT (8 cols): Luminous Daily Summary + Bouncy Jewel 7-Weekday Selector */}
-          <section className="xl:col-span-8 glass-card rounded-3xl overflow-hidden">
-            <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/10">
-              <div>
-                <h2 className="font-display text-[19px] font-bold text-slate-900 dark:text-white">
-                  เหลือขายจริง — {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)}
+        <section
+          className={`rounded-3xl glass-shimmer border-2 backdrop-blur-xl p-5 md:p-6 shadow-lg flex flex-col gap-3 transition-all duration-300 ${selectedDayColor.dayHeroClass}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <span className="hidden sm:flex w-16 h-16 rounded-2xl bg-white/85 dark:bg-white/15 border-2 border-white shadow-md items-center justify-center shrink-0">
+                <CuteChickenSprite variant={heroChicken} size={52} active />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-label">
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full border font-bold ${selectedDayColor.badgeClass}`}
+                  >
+                    วัน{DAYS_SHORT[selectedSummaryDay]} (
+                    {formatSaleDayNumMonth(state.weekStartDate, selectedSummaryDay)}) · สี
+                    {selectedDayColor.colorNameTh}
+                  </span>
+                  <span className={`px-2.5 py-0.5 rounded-full border font-bold ${statusBadgeClass}`}>
+                    {avp.tone === 'waiting' ? 'รอข้อมูลรถจริง' : avp.tone === 'ok' ? 'ตรงแพลน' : avp.tone === 'short' ? 'ขาดจากแพลน' : avp.tone === 'over' ? 'เกินแพลน' : 'ใกล้เคียงแพลน'}
+                  </span>
+                  <span className="font-bold text-slate-700 dark:text-slate-200">
+                    แพลนนิ่ง: {trust.shortLabel}
+                  </span>
+                </div>
+                <h2 className="font-display text-[22px] md:text-[25px] font-bold tracking-tight text-slate-900 dark:text-white mt-1.5 leading-snug">
+                  {avp.headline}
                 </h2>
-                <p className="font-label text-[12.5px] text-slate-600 dark:text-slate-300">
-                  คำนวณหลังหักศูนย์ &amp; ลูกค้าแล้ว · กันสำรองเผื่อไก่เข้าไม่ตรงแพลน {safetyBufferPct}%
+                <p className="font-body text-[13.5px] text-slate-700 dark:text-slate-200 mt-0.5">
+                  {avp.detail}
                 </p>
               </div>
-              <motion.button
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {!user && (
+                <button
+                  type="button"
+                  disabled={isSigningInGoogle}
+                  onClick={() => void signInWithGoogle()}
+                  className="h-10 px-4 rounded-xl cta-sky-gradient text-white font-label text-[13px] font-bold whitespace-nowrap cursor-pointer transition-transform hover:scale-[1.04]"
+                >
+                  ซิงก์ Google
+                </button>
+              )}
+              <button
                 type="button"
-                whileHover={{ y: -2, scale: 1.04 }}
-                whileTap={{ scale: 0.94 }}
+                onClick={() => openDailyControl('queue')}
+                className="h-10 px-5 rounded-xl cta-animated-gradient jewel-selected-shine text-white font-label text-[13.5px] font-bold whitespace-nowrap cursor-pointer transition-transform hover:scale-[1.05] active:scale-[0.96]"
+              >
+                ดูข้อมูลคิวรถ →
+              </button>
+            </div>
+          </div>
+
+          {hasCutDiff && (
+            <div className="pt-3 border-t border-black/10 dark:border-white/15 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] font-mono tabular-nums">
+              <span className="font-label font-bold">ประมาณการผลกระทบตาม % แพลนนิ่ง:</span>
+              {avp.estimatedCutDiffs.map((c) => (
+                <span key={c.key}>
+                  <span className="font-label font-semibold">{c.name}</span>{' '}
+                  <strong
+                    className={
+                      c.diffKg < 0
+                        ? 'text-rose-700 dark:text-rose-300'
+                        : c.diffKg > 0
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : ''
+                    }
+                  >
+                    {c.diffKg > 0 ? '+' : ''}
+                    {c.diffKg.toLocaleString()} กก.
+                  </strong>
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      </StaggerItem>
+
+      {/* Cute Live Cruising Poultry Truck Strip */}
+      <StaggerItem>
+        <CruisingTruckStrip onOpenDaily={() => openDailyControl('trucks')} />
+      </StaggerItem>
+
+      {/* 3. Four SUPER-VIVID Saturated Jewel Gradient KPI Cards */}
+      <StaggerItem>
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="rounded-3xl glass-shimmer p-4 flex flex-col gap-1.5 text-white bg-gradient-to-br from-sky-500 via-cyan-500 to-blue-600 border-2 border-white/80 shadow-[0_16px_34px_-10px_rgba(2,132,199,0.7)] transition-transform hover:-translate-y-1 hover:scale-[1.02]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-[12.5px] font-bold text-white/95">
+                ยอดหลังหักศูนย์ฯ
+              </span>
+              <span className="w-9 h-9 rounded-xl bg-white/25 border border-white/50 flex items-center justify-center">
+                <CuteChickenSprite variant="planning" size={26} active />
+              </span>
+            </div>
+            <p className="font-mono text-[26px] md:text-[28px] font-bold tabular-nums leading-tight drop-shadow-xs">
+              <AnimatedNumber value={totalWeeklyProductionKg} />
+              <span className="font-body text-[13px] font-semibold opacity-90 ml-1">กก.</span>
+            </p>
+          </div>
+
+          <div
+            className={`rounded-3xl glass-shimmer p-4 flex flex-col gap-1.5 text-white border-2 border-white/80 transition-transform hover:-translate-y-1 hover:scale-[1.02] ${
+              isWeeklyShortfall
+                ? 'bg-gradient-to-br from-rose-500 via-red-500 to-pink-600 shadow-[0_16px_34px_-10px_rgba(225,29,72,0.72)]'
+                : 'bg-gradient-to-br from-emerald-500 via-green-500 to-teal-600 shadow-[0_16px_34px_-10px_rgba(5,150,105,0.7)]'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-[12.5px] font-bold text-white/95">
+                {isWeeklyShortfall ? 'ขาดสะสมทั้งสัปดาห์' : 'คงเหลือพร้อมรับจอง'}
+              </span>
+              <span className="w-9 h-9 rounded-xl bg-white/25 border border-white/50 flex items-center justify-center">
+                <CuteChickenSprite variant={isWeeklyShortfall ? 'truck' : 'confirm'} size={26} active />
+              </span>
+            </div>
+            <p className="font-mono text-[26px] md:text-[28px] font-bold tabular-nums leading-tight drop-shadow-xs">
+              <AnimatedNumber value={totalRemainingPreorderSignedKg} />
+              <span className="font-body text-[13px] font-semibold opacity-90 ml-1">กก.</span>
+            </p>
+            {deficitDays.length > 0 && (
+              <button
+                type="button"
                 onClick={() => {
-                  setPreorderTab('reserve');
-                  setPreorderReserveMode('single');
+                  setPreorderTab('audit');
                   setScreen('preorder-hub');
                 }}
-                className="cta-animated-gradient h-10 px-4 rounded-2xl text-white font-label text-[13px] font-bold whitespace-nowrap shrink-0 shadow-[0_10px_24px_-8px_rgba(225,29,72,0.72)]"
+                className="self-start px-2 py-0.5 rounded-full bg-white/25 hover:bg-white/35 font-label text-[11.5px] font-bold text-white cursor-pointer"
               >
-                หยอดลูกค้าวันนี้ →
-              </motion.button>
+                มี {deficitDays.length} วันติดลบ (กดตรวจ) →
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setScreen('daily-surplus')}
+            className="rounded-3xl glass-shimmer p-4 flex flex-col gap-1.5 text-left text-white bg-gradient-to-br from-orange-400 via-amber-500 to-yellow-500 border-2 border-white/80 shadow-[0_16px_34px_-10px_rgba(245,158,11,0.7)] cursor-pointer transition-transform hover:-translate-y-1 hover:scale-[1.02]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-[12.5px] font-bold text-white/95">
+                ของเหลือรอขาย
+              </span>
+              <span className="w-9 h-9 rounded-xl bg-white/25 border border-white/50 flex items-center justify-center">
+                <CuteChickenSprite variant="surplus" size={26} active />
+              </span>
             </div>
+            <p className="font-mono text-[26px] md:text-[28px] font-bold tabular-nums leading-tight drop-shadow-xs">
+              <AnimatedNumber value={totalSurplusRemainingKg} />
+              <span className="font-body text-[13px] font-semibold opacity-90 ml-1">กก.</span>
+            </p>
+            <span className="font-label text-[12px] font-bold text-white/90">
+              {state.surplusBids.length > 0
+                ? `มี ${state.surplusBids.length} ข้อเสนอ →`
+                : 'เปิดหน้าขายของเหลือ →'}
+            </span>
+          </button>
 
-            {/* GORGEOUS GLOSSY BOUNCY 7-WEEKDAY BUTTONS */}
-            <div
-              className="p-3.5 grid grid-cols-7 gap-2 border-b border-slate-200/70 dark:border-white/10 bg-white/35 dark:bg-white/[0.02]"
-              role="group"
-              aria-label="เลือกวันขาย"
-            >
-              {SALE_DAY_ORDER.map((idx) => {
-                const dInfo = getSaleDayInfo(idx);
-                return (
-                  <JewelWeekdayButton
-                    key={idx}
-                    dayIndex={idx}
-                    label={DAYS_SHORT[idx]}
-                    dateText={formatSaleDayNumMonth(state.weekStartDate, idx)}
-                    subText={
-                      dInfo.isSaleDayClosed
-                        ? 'หยุด'
-                        : dInfo.hasDeficit
-                          ? 'ขาด!'
-                          : dInfo.totalReservedKg.toLocaleString()
-                    }
-                    isSelected={selectedSummaryDay === idx}
-                    isClosed={dInfo.isSaleDayClosed}
-                    onClick={() => setSelectedSummaryDay(idx)}
-                  />
-                );
-              })}
+          <button
+            type="button"
+            onClick={() => {
+              setPreorderTab('reserve');
+              setPreorderReserveMode('queue');
+              setScreen('preorder-hub');
+            }}
+            className="rounded-3xl glass-shimmer p-4 flex flex-col gap-1.5 text-left text-white bg-gradient-to-br from-violet-500 via-purple-500 to-fuchsia-500 border-2 border-white/80 shadow-[0_16px_34px_-10px_rgba(139,92,246,0.72)] cursor-pointer transition-transform hover:-translate-y-1 hover:scale-[1.02]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-[12.5px] font-bold text-white/95">
+                ออร์เดอร์รอลงยอด
+              </span>
+              <span className="w-9 h-9 rounded-xl bg-white/25 border border-white/50 flex items-center justify-center">
+                <CuteChickenSprite variant="queue" size={26} active />
+              </span>
             </div>
+            <p className="font-mono text-[26px] md:text-[28px] font-bold tabular-nums leading-tight drop-shadow-xs">
+              <AnimatedNumber value={pendingOrdersCount} />
+              <span className="font-body text-[13px] font-semibold opacity-90 ml-1">รายการ</span>
+            </p>
+            <span className="font-mono text-[12px] font-bold tabular-nums text-white/90">
+              รวม {pendingOrdersTotalKg.toLocaleString()} กก. →
+            </span>
+          </button>
+        </section>
+      </StaggerItem>
 
-            {/* Product Cards with Smooth Day Transition & Progress Gauges */}
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={selectedSummaryDay}
-                initial={{ opacity: 0, y: 14, scale: 0.985 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -10, scale: 0.985 }}
-                transition={{ duration: 0.25, ease: EASE_SETTLE }}
-                className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"
-              >
-                {daySummary.rows.map((row, idx) => {
-                  const isDeficit = row.currACumulativeKg < 0 || row.currBCumulativeKg < 0;
-                  const bufferKg = Math.round(Math.max(0, row.netSupplyKg) * (safetyBufferPct / 100));
-                  const endRemainingKg = row.currBCumulativeKg;
-                  const safeToSellKg = endRemainingKg - bufferKg;
-                  const isTight = !isDeficit && safetyBufferPct > 0 && safeToSellKg < 0;
-                  const totalAvail = Math.max(1, row.netSupplyKg + Math.max(0, row.prevCarryoverKg));
-                  const ratio = isDeficit ? 1 : Math.max(0, Math.min(1, endRemainingKg / totalAvail));
+      {/* 4. Super-Colorful Guided 1 -> 4 Workflow Checklist */}
+      <StaggerItem>
+        <section className="rounded-3xl glass-panel border-2 border-white/90 dark:border-white/25 overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/60 dark:border-white/15 flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-[18px] font-bold bg-gradient-to-r from-rose-600 via-violet-600 to-sky-600 dark:from-amber-200 dark:via-pink-300 dark:to-sky-300 bg-clip-text text-transparent">
+                  ลำดับงานวันนี้ (ทำทีละขั้นตอน 1 → 4)
+                </h2>
+                <p className="font-body text-[12.5px] text-slate-600 dark:text-slate-300">
+                  ทำไล่ตามลำดับจากบนลงล่าง สีแยกชัดทุกขั้นตอน ไม่หลง ไม่ข้าม
+                </p>
+              </div>
+              {recommendedStepNum !== null ? (
+                <span className="px-3 py-1 rounded-full cta-animated-gradient text-white font-label text-[12px] font-bold shadow-sm">
+                  ★ ขั้นแนะนำ: ขั้นที่ {recommendedStepNum}
+                </span>
+              ) : (
+                <span className="px-3 py-1 rounded-full cta-emerald-gradient text-white font-label text-[12px] font-bold shadow-sm">
+                  ✓ ครบทุกขั้นตอนแล้ว!
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              <AnimatedProgressBar
+                ratio={doneStepsCount / 4}
+                barClassName="cta-rainbow-gradient"
+                trackClassName="bg-white/70 dark:bg-white/15 h-2.5"
+              />
+              <span className="font-mono text-[12px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap tabular-nums">
+                {doneStepsCount}/4
+              </span>
+            </div>
+          </div>
 
-                  return (
-                    <motion.div
-                      key={row.product}
-                      initial={{ opacity: 0, y: 12 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: idx * 0.04, duration: 0.3, ease: EASE_SETTLE }}
-                      whileHover={{ y: -3, scale: 1.02 }}
-                      className={`rounded-2xl p-4 flex flex-col gap-2.5 transition-shadow ${
-                        isDeficit
-                          ? 'glass-card-rose'
-                          : isTight
-                            ? 'glass-card-amber'
-                            : 'bg-white/75 dark:bg-white/[0.06] border border-white/85 dark:border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
-                      }`}
+          <ol className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3">
+            {workflowSteps.map((step, idx) => {
+              const isRecommended = recommendedStepNum === step.num;
+              const isDone = step.status === 'done';
+              const isWarning = step.status === 'warning';
+              const style = STEP_ROW_STYLES[idx % STEP_ROW_STYLES.length];
+              return (
+                <li
+                  key={step.num}
+                  className={`rounded-2xl border-2 p-4 flex flex-col justify-between gap-3 transition-all duration-200 hover:-translate-y-0.5 shadow-sm ${
+                    isWarning
+                      ? 'bg-gradient-to-br from-rose-200/95 via-red-100/90 to-orange-100/90 border-rose-400 dark:from-rose-900/70 dark:via-red-900/55 dark:to-orange-950/50 dark:border-rose-400/70'
+                      : style.card
+                  } ${isRecommended ? 'ring-2 ring-rose-500/70 ring-offset-2 ring-offset-white/60 dark:ring-offset-slate-900' : ''}`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center border-2 shadow-sm ${style.iconWrap}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-[15.5px] font-bold text-slate-900 dark:text-white truncate">
-                          {row.product}
+                      <CuteChickenSprite
+                        variant={step.chicken}
+                        size={34}
+                        active={isRecommended || isWarning}
+                      />
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`font-display text-[15.5px] font-bold ${style.titleColor}`}>
+                          {isDone ? '✓ ' : `${step.num}. `}
+                          {step.title}
                         </span>
                         <span
-                          className={`font-label text-[12px] font-bold whitespace-nowrap flex items-center gap-1 ${
-                            isDeficit
-                              ? 'text-rose-600 dark:text-rose-300'
-                              : isTight
-                                ? 'text-amber-700 dark:text-amber-300'
-                                : 'text-emerald-700 dark:text-emerald-300'
+                          className={`px-2 py-0.5 rounded-full font-label text-[11px] font-bold ${
+                            isWarning
+                              ? 'bg-rose-600 text-white'
+                              : isDone
+                                ? 'bg-emerald-600 text-white'
+                                : isRecommended
+                                  ? 'bg-amber-500 text-white'
+                                  : 'bg-white/80 dark:bg-white/15 text-slate-700 dark:text-slate-200'
                           }`}
                         >
-                          <CuteIcon name={isDeficit ? 'warning' : isTight ? 'sparkles' : 'check'} size={16} />
-                          <span>{isDeficit ? 'ขาดแล้ว' : isTight ? 'แตะสำรอง' : 'พอขาย'}</span>
+                          {isWarning
+                            ? 'ควรตรวจ'
+                            : isDone
+                              ? 'เรียบร้อย'
+                              : isRecommended
+                                ? 'แนะนำทำต่อ'
+                                : 'รอทำ'}
                         </span>
                       </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-[12.5px] tabular-nums">
-                        <div>
-                          <span className="block text-slate-500 dark:text-slate-400">กะ A เหลือ</span>
-                          <span
-                            className={`font-mono text-[15px] font-bold ${
-                              row.currACumulativeKg < 0
-                                ? 'text-rose-600 dark:text-rose-300'
-                                : 'text-slate-900 dark:text-white'
-                            }`}
-                          >
-                            <AnimatedNumber value={row.currACumulativeKg} suffix=" กก." />
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-slate-500 dark:text-slate-400">กะ B เหลือ</span>
-                          <span
-                            className={`font-mono text-[15px] font-bold ${
-                              row.currBCumulativeKg < 0
-                                ? 'text-rose-600 dark:text-rose-300'
-                                : 'text-emerald-700 dark:text-emerald-300'
-                            }`}
-                          >
-                            <AnimatedNumber value={row.currBCumulativeKg} suffix=" กก." />
-                          </span>
-                        </div>
-                      </div>
-
-                      <AnimatedProgressBar
-                        ratio={ratio}
-                        barClassName={
-                          isDeficit
-                            ? 'bg-gradient-to-r from-rose-500 to-pink-500'
-                            : isTight
-                              ? 'bg-gradient-to-r from-amber-400 to-orange-500'
-                              : 'bg-gradient-to-r from-emerald-400 to-teal-500'
-                        }
-                      />
-
-                      {safetyBufferPct > 0 && (
-                        <div className="flex items-center justify-between gap-2 text-[12px] tabular-nums">
-                          <span className="text-slate-600 dark:text-slate-300">
-                            กันสำรอง {bufferKg.toLocaleString()} กก.
-                          </span>
-                          <span
-                            className={`font-mono font-bold ${
-                              safeToSellKg < 0
-                                ? 'text-amber-700 dark:text-amber-300'
-                                : 'text-sky-700 dark:text-sky-300'
-                            }`}
-                          >
-                            ขายปลอดภัย {Math.max(0, safeToSellKg).toLocaleString()}
-                          </span>
-                        </div>
-                      )}
-
-                      <p className="font-mono text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-                        สุทธิ {row.netSupplyKg.toLocaleString()} · จอง {row.reservedKg.toLocaleString()}
-                        {row.prevCarryoverKg > 0 ? ` · ทบ +${row.prevCarryoverKg.toLocaleString()}` : ''}
+                      <p className="font-body text-[12.5px] text-slate-700 dark:text-slate-200 mt-0.5">
+                        {step.summary}
                       </p>
-                    </motion.div>
-                  );
-                })}
-              </motion.div>
-            </AnimatePresence>
-          </section>
-
-          {/* RIGHT (4 cols): Pending Alert & Playful Glass Shortcuts */}
-          <aside className="xl:col-span-4 flex flex-col gap-4">
-            {pendingOrdersCount > 0 && topPending && (
-              <motion.button
-                type="button"
-                whileHover={{ y: -3, scale: 1.015 }}
-                whileTap={{ scale: 0.98 }}
-                onClick={handleOpenPendingQueue}
-                className="glass-shimmer cta-animated-gradient text-left rounded-3xl p-5 text-white shadow-[0_16px_38px_-12px_rgba(225,29,72,0.72)] flex items-center justify-between gap-3"
-              >
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="font-label text-[12px] font-semibold text-white/90">
-                    ออเดอร์ด่วนรอลงยอด ({pendingOrdersCount} รายการ)
-                  </span>
-                  <p className="font-display text-[19px] font-bold truncate">
-                    ลงให้ {topPending.order.customer} ก่อน
-                  </p>
-                  <p className="font-mono text-[13px] text-white/90 tabular-nums">
-                    {topPending.totalKg.toLocaleString()} กก. · กดเปิดคิว →
-                  </p>
-                </div>
-                <div className="w-12 h-12 rounded-2xl bg-white/25 backdrop-blur-sm flex items-center justify-center shrink-0">
-                  <CuteIcon name="inbox" size={28} ambient />
-                </div>
-              </motion.button>
-            )}
-
-            <section className="glass-card rounded-3xl p-4 flex flex-col gap-2">
-              <h3 className="font-display text-[16.5px] font-bold text-slate-900 dark:text-white px-2 pt-1 pb-1">
-                ทางลัดที่ใช้บ่อย
-              </h3>
-              {[
-                {
-                  key: 's-table',
-                  title: 'ตารางคอมพ์ 14 กะ',
-                  desc: 'เปิดดูทั้งสัปดาห์แบบตารางกว้าง',
-                  chicken: 'table' as ChickenVariant,
-                  onClick: () => setScreen('preorder-desktop'),
-                },
-                {
-                  key: 's-extra',
-                  title: '5 ช่องทาง / ตัดแต่งเสริม',
-                  desc: 'ตารางจ่ายโรงงาน 13 SKU และสูตรตัดแต่ง',
-                  chicken: 'extra' as ChickenVariant,
-                  onClick: () => openDailyControl('dispatch'),
-                },
-                {
-                  key: 's-confirm',
-                  title: 'สรุปคอนเฟิร์มลูกค้า',
-                  desc: 'ส่งข้อความยืนยันยอดและราคา',
-                  chicken: 'confirm' as ChickenVariant,
-                  onClick: () => setScreen('customer-confirm'),
-                },
-                {
-                  key: 's-settings',
-                  title: 'ตั้งค่าสินค้า & ส่วนลด',
-                  desc: 'แก้ราคาประกาศ ส่วนลด และเชื่อมทีม',
-                  chicken: 'settings' as ChickenVariant,
-                  onClick: () => setScreen('settings'),
-                },
-              ].map((link) => (
-                <motion.button
-                  key={link.key}
-                  type="button"
-                  whileHover={{ x: 6, scale: 1.015 }}
-                  whileTap={{ scale: 0.975 }}
-                  onClick={link.onClick}
-                  className="group w-full p-3 rounded-2xl hover:bg-white/80 dark:hover:bg-white/10 flex items-center gap-3 text-left transition-colors"
-                >
-                  <div className="glass-control w-11 h-11 rounded-2xl flex items-center justify-center shrink-0">
-                    <CuteChickenSprite variant={link.chicken} size={32} />
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-label text-[14px] font-bold text-slate-900 dark:text-white truncate">
-                      {link.title}
-                    </p>
-                    <p className="font-body text-[12px] text-slate-500 dark:text-slate-400 truncate">
-                      {link.desc}
-                    </p>
-                  </div>
-                  <span className="text-slate-400 group-hover:text-brand-red dark:group-hover:text-rose-300 shrink-0">
-                    <CuteIcon name="chevron" size={20} />
-                  </span>
-                </motion.button>
-              ))}
-            </section>
-          </aside>
-        </div>
+
+                  <button
+                    type="button"
+                    onClick={step.onClick}
+                    className={`self-end h-9 px-4 rounded-xl font-label text-[13px] font-bold whitespace-nowrap cursor-pointer transition-transform hover:scale-[1.05] active:scale-[0.96] ${
+                      isWarning ? 'cta-animated-gradient text-white' : style.btn
+                    }`}
+                  >
+                    {step.cta} →
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      </StaggerItem>
+
+      {/* 5. Daily Remaining Stock with AUTHENTIC 7-Day Thai Jewel Color Picker! */}
+      <StaggerItem>
+        <section className="rounded-3xl glass-panel border-2 border-white/90 dark:border-white/25 overflow-hidden shadow-lg">
+          {/* Dynamic Weekday-Colored Header Band */}
+          <div
+            className={`px-5 py-4 flex flex-wrap items-center justify-between gap-3 transition-colors duration-300 ${selectedDayColor.headerBandClass}`}
+          >
+            <div>
+              <h2 className="font-display text-[18px] font-bold">
+                ยอดคงเหลือพร้อมขาย — {formatSaleDayDate(state.weekStartDate, selectedSummaryDay)} (สี
+                {selectedDayColor.colorNameTh})
+              </h2>
+              <p className="font-body text-[12.5px] opacity-90 mt-0.5">
+                หัก 5 ช่องทางหลักและยอดจองแล้ว · กันสำรอง {safetyBufferPct}%
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPreorderTab('reserve');
+                setPreorderReserveMode('single');
+                setScreen('preorder-hub');
+              }}
+              className="h-9 px-4 rounded-xl bg-white/95 text-slate-900 hover:bg-white font-label text-[13px] font-bold whitespace-nowrap cursor-pointer shadow-md transition-transform hover:scale-[1.05]"
+            >
+              ลงยอดจองวันนี้ →
+            </button>
+          </div>
+
+          {/* AUTHENTIC 7 THAI WEEKDAY GLOSSY JEWEL BUTTONS (อา. แดง → ส. ม่วง) */}
+          <div
+            className="px-4 py-3.5 border-b border-white/60 dark:border-white/15 bg-white/40 dark:bg-black/20 grid grid-cols-4 sm:grid-cols-7 gap-2"
+            role="group"
+            aria-label="เลือกวันขาย"
+          >
+            {SALE_DAY_ORDER.map((idx) => {
+              const dInfo = getSaleDayInfo(idx);
+              const subText = dInfo.isSaleDayClosed
+                ? 'หยุด'
+                : dInfo.hasDeficit
+                  ? 'ขาด!'
+                  : `จอง ${dInfo.totalReservedKg.toLocaleString()}`;
+              return (
+                <JewelWeekdayButton
+                  key={idx}
+                  dayIndex={idx}
+                  label={DAYS_SHORT[idx]}
+                  dateText={formatSaleDayNumMonth(state.weekStartDate, idx)}
+                  subText={subText}
+                  isSelected={selectedSummaryDay === idx}
+                  isClosed={dInfo.isSaleDayClosed}
+                  onClick={() => setSelectedSummaryDay(idx)}
+                />
+              );
+            })}
+          </div>
+
+          {/* Crisp Tabular Table with Colored Day Column Strip */}
+          <div className="overflow-x-auto bg-white/55 dark:bg-slate-950/35">
+            <table className="w-full text-[13px] border-collapse">
+              <thead>
+                <tr className={`font-label text-[12.5px] ${selectedDayColor.tableCellClass}`}>
+                  <th className="py-3 px-4 text-left font-bold whitespace-nowrap">สินค้า</th>
+                  <th className="py-3 px-4 text-right font-bold whitespace-nowrap">
+                    สุทธิหลังหักช่องทาง
+                  </th>
+                  <th className="py-3 px-4 text-right font-bold whitespace-nowrap">จองแล้ว</th>
+                  <th className="py-3 px-4 text-right font-bold whitespace-nowrap">เหลือ กะ A</th>
+                  <th className="py-3 px-4 text-right font-bold whitespace-nowrap">เหลือ กะ B</th>
+                  <th className="py-3 px-4 text-right font-bold whitespace-nowrap">
+                    กันสำรอง ({safetyBufferPct}%)
+                  </th>
+                  <th className="py-3 px-4 text-right font-bold whitespace-nowrap">
+                    รับจองได้อีก
+                  </th>
+                  <th className="py-3 px-4 text-right font-bold whitespace-nowrap">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-white/10">
+                {daySummary.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 px-4 text-center text-slate-600 dark:text-slate-300 font-body font-medium">
+                      ยังไม่มีรายการสินค้า — ไปเพิ่มได้ที่หน้า “ตั้งค่า” หรือ “2. วางยอด &amp; รับจอง”
+                    </td>
+                  </tr>
+                ) : (
+                  daySummary.rows.map((row, rIdx) => {
+                    const isDeficit = row.currACumulativeKg < 0 || row.currBCumulativeKg < 0;
+                    const bufferKg = Math.round(
+                      Math.max(0, row.netSupplyKg) * (safetyBufferPct / 100)
+                    );
+                    const safeToSellKg = row.currBCumulativeKg - bufferKg;
+                    const isTight = !isDeficit && safetyBufferPct > 0 && safeToSellKg < 0;
+
+                    return (
+                      <tr
+                        key={row.product}
+                        className={`transition-colors ${
+                          rIdx % 2 === 1
+                            ? 'bg-white/45 dark:bg-white/[0.04]'
+                            : 'bg-transparent'
+                        } hover:bg-amber-100/50 dark:hover:bg-white/10`}
+                      >
+                        <td className="py-3 px-4 font-label font-bold text-slate-900 dark:text-white whitespace-nowrap flex items-center gap-2">
+                          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${selectedDayColor.dotClass}`} />
+                          <span>{row.product}</span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
+                          {row.netSupplyKg.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
+                          {row.reservedKg.toLocaleString()}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono tabular-nums font-semibold ${
+                            row.currACumulativeKg < 0
+                              ? 'text-rose-600 dark:text-rose-400 font-bold'
+                              : 'text-slate-900 dark:text-slate-100'
+                          }`}
+                        >
+                          {row.currACumulativeKg.toLocaleString()}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono tabular-nums font-bold ${
+                            row.currBCumulativeKg < 0
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {row.currBCumulativeKg.toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {bufferKg.toLocaleString()}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono tabular-nums font-bold ${
+                            safeToSellKg < 0
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          {Math.max(0, safeToSellKg).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right font-label text-[12px] font-bold whitespace-nowrap">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full ${
+                              isDeficit
+                                ? 'bg-rose-500 text-white shadow-xs'
+                                : isTight
+                                  ? 'bg-amber-400 text-amber-950 shadow-xs'
+                                  : 'bg-emerald-500 text-white shadow-xs'
+                            }`}
+                          >
+                            {isDeficit ? 'ขาด' : isTight ? 'ใกล้หมด' : 'ปกติ'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       </StaggerItem>
     </StaggerGroup>
   );

@@ -579,7 +579,9 @@ const ModeLaunchOverlay: React.FC<{ target: LaunchTarget; isDark: boolean }> = (
               {isWeekly ? 'ทะยานเข้าโหมดงานรายสัปดาห์!' : 'ออกรถเข้าโหมดงานรายวัน!'}
             </p>
             <p className="font-label text-[14.5px] font-semibold text-rose-600 dark:text-amber-300">
-              {isWeekly ? 'เริ่มที่ขั้นที่ 1: หยอดไฟล์แพลนนิ่งสัปดาห์' : 'เริ่มที่ขั้นที่ 1: เช็กคิวไก่ประกันวันนี้'}
+              {isWeekly
+                ? 'เริ่มที่: กรอกยอดหลังหักศูนย์ฯ → หัก 5 ช่องทาง → รับจอง'
+                : 'เริ่มที่: เช็กว่าไก่วันนี้มาตามแพลนไหม → ขายของเหลือ'}
             </p>
           </motion.div>
         </motion.div>
@@ -783,7 +785,7 @@ export const WorkModeSelector: React.FC = () => {
                   งานรายสัปดาห์
                 </span>
                 <span className="font-body text-[14px] sm:text-[15px] text-slate-600 dark:text-slate-300">
-                  หยอดไฟล์แพลนนิ่งทั้งอาทิตย์ · รับจอง 14 กะ · คอนเฟิร์ม LINE
+                  กรอกยอดหลังหักศูนย์ฯ · หัก 5 ช่องทาง · รับจอง &amp; สรุปลูกค้า
                 </span>
               </div>
               <WeeklyCardArtwork hovered={hoveredMode === 'weekly'} />
@@ -793,9 +795,9 @@ export const WorkModeSelector: React.FC = () => {
             <div className="flex flex-col gap-3">
               <div className="grid grid-cols-3 gap-2">
                 {[
-                  { n: '1', label: 'ไฟล์แพลนนิ่ง' },
-                  { n: '2', label: pendingOrdersCount > 0 ? `จอง 14 กะ (${pendingOrdersCount})` : 'จอง 14 กะ' },
-                  { n: '3', label: 'คอนเฟิร์ม LINE' },
+                  { n: '1', label: 'ยอดหลังหักศูนย์ฯ' },
+                  { n: '2', label: pendingOrdersCount > 0 ? `รับจอง (${pendingOrdersCount})` : 'หัก 5 ช่อง & จอง' },
+                  { n: '3', label: 'สรุปลูกค้า LINE' },
                 ].map((st) => (
                   <div
                     key={st.n}
@@ -850,7 +852,7 @@ export const WorkModeSelector: React.FC = () => {
                   งานรายวัน
                 </span>
                 <span className="font-body text-[14px] sm:text-[15px] text-slate-600 dark:text-slate-300">
-                  เช็กคิวไก่ประกัน · ลงไก่เข้าจริงจาก LINE · ขายของเหลือ
+                  ดูสถานะไก่ตามแพลนไหม · ขายของเหลือ · สรุปส่งลูกค้า
                 </span>
               </div>
               <DailyCardArtwork hovered={hoveredMode === 'daily'} />
@@ -860,9 +862,9 @@ export const WorkModeSelector: React.FC = () => {
             <div className="flex flex-col gap-3">
               <div className="grid grid-cols-3 gap-2">
                 {[
-                  { n: '1', label: 'คิวไก่ประกัน' },
-                  { n: '2', label: 'ไก่จริง LINE' },
-                  { n: '3', label: 'ขายของเหลือ' },
+                  { n: '1', label: 'เช็กตามแพลนไหม' },
+                  { n: '2', label: 'ขายของเหลือ' },
+                  { n: '3', label: 'ข้อมูลคิวรถ' },
                 ].map((st) => (
                   <div
                     key={st.n}
