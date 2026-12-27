@@ -196,15 +196,16 @@ export const CuteChickenSprite: React.FC<CuteChickenSpriteProps> = ({
         )}
 
         {variant === 'queue' && (
-          <motion.g
-            transform="translate(43 32)"
-            animate={{ rotate: [-6, 8, -6] }}
-            transition={{ type: 'tween', duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-            style={{ transformOrigin: '7px 8px' }}
-          >
-            <circle cx="8" cy="10" r="8" fill="#fff" stroke="#d97706" strokeWidth="1.8" />
-            <path d="M8 6 V10 L11 12" stroke="#b45309" strokeWidth="1.8" strokeLinecap="round" />
-          </motion.g>
+          <g transform="translate(43 32)">
+            <motion.g
+              animate={{ rotate: [-6, 8, -6] }}
+              transition={{ type: 'tween', duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+              style={{ transformOrigin: '8px 10px' }}
+            >
+              <circle cx="8" cy="10" r="8" fill="#fff" stroke="#d97706" strokeWidth="1.8" />
+              <path d="M8 6 V10 L11 12" stroke="#b45309" strokeWidth="1.8" strokeLinecap="round" />
+            </motion.g>
+          </g>
         )}
 
         {variant === 'truck' && (
@@ -217,16 +218,17 @@ export const CuteChickenSprite: React.FC<CuteChickenSpriteProps> = ({
         )}
 
         {variant === 'preorder' && (
-          <motion.g
-            transform="translate(44 18)"
-            animate={{ scale: [0.95, 1.15, 0.95], y: [0, -2, 0] }}
-            transition={{ type: 'tween', duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
-            style={{ transformOrigin: '7px 14px' }}
-          >
-            <path d="M7 18 V8" stroke="#16a34a" strokeWidth="2.2" strokeLinecap="round" />
-            <ellipse cx="3.5" cy="9" rx="4" ry="2.5" transform="rotate(-25 3.5 9)" fill="#4ade80" />
-            <ellipse cx="10.5" cy="8" rx="4" ry="2.5" transform="rotate(25 10.5 8)" fill="#22c55e" />
-          </motion.g>
+          <g transform="translate(44 18)">
+            <motion.g
+              animate={{ scale: [0.95, 1.15, 0.95], y: [0, -2, 0] }}
+              transition={{ type: 'tween', duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+              style={{ transformOrigin: '7px 14px' }}
+            >
+              <path d="M7 18 V8" stroke="#16a34a" strokeWidth="2.2" strokeLinecap="round" />
+              <ellipse cx="3.5" cy="9" rx="4" ry="2.5" transform="rotate(-25 3.5 9)" fill="#4ade80" />
+              <ellipse cx="10.5" cy="8" rx="4" ry="2.5" transform="rotate(25 10.5 8)" fill="#22c55e" />
+            </motion.g>
+          </g>
         )}
 
         {variant === 'table' && (
@@ -238,38 +240,43 @@ export const CuteChickenSprite: React.FC<CuteChickenSpriteProps> = ({
         )}
 
         {variant === 'surplus' && (
-          <motion.g
-            transform="translate(43 16)"
-            animate={{ rotate: [-10, 10, -10] }}
-            transition={{ type: 'tween', duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
-            style={{ transformOrigin: '8px 16px' }}
-          >
-            <rect x="0" y="0" width="16" height="12" rx="3" fill="#f97316" stroke="#fff" strokeWidth="1.4" />
-            <circle cx="4" cy="6" r="1.4" fill="#fff" />
-            <path d="M7.5 6 H12.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
-          </motion.g>
+          <g transform="translate(43 16)">
+            <motion.g
+              animate={{ rotate: [-10, 10, -10] }}
+              transition={{ type: 'tween', duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
+              style={{ transformOrigin: '8px 12px' }}
+            >
+              <rect x="0" y="0" width="16" height="12" rx="3" fill="#f97316" stroke="#fff" strokeWidth="1.4" />
+              <circle cx="4" cy="6" r="1.4" fill="#fff" />
+              <path d="M7.5 6 H12.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
+            </motion.g>
+          </g>
         )}
 
         {variant === 'confirm' && (
-          <motion.g
-            transform="translate(42 15)"
-            animate={{ y: [0, -3, 0], rotate: [0, 8, 0] }}
-            transition={{ type: 'tween', duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
-          >
-            <rect x="0" y="0" width="16" height="12" rx="4" fill="#22c55e" stroke="#fff" strokeWidth="1.4" />
-            <path d="M4.5 6 L7 8.5 L11.5 4" stroke="#fff" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-          </motion.g>
+          <g transform="translate(42 15)">
+            <motion.g
+              animate={{ y: [0, -3, 0], rotate: [0, 8, 0] }}
+              transition={{ type: 'tween', duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+              style={{ transformOrigin: '8px 6px' }}
+            >
+              <rect x="0" y="0" width="16" height="12" rx="4" fill="#22c55e" stroke="#fff" strokeWidth="1.4" />
+              <path d="M4.5 6 L7 8.5 L11.5 4" stroke="#fff" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            </motion.g>
+          </g>
         )}
 
         {variant === 'settings' && (
-          <motion.g
-            transform="translate(49 20)"
-            animate={{ rotate: [0, 360] }}
-            transition={{ type: 'tween', duration: 6, repeat: Infinity, ease: 'linear' }}
-          >
-            <circle cx="0" cy="0" r="6" fill="#64748b" stroke="#fff" strokeWidth="1.4" />
-            <circle cx="0" cy="0" r="2.2" fill="#fde047" />
-          </motion.g>
+          <g transform="translate(49 20)">
+            <motion.g
+              animate={{ rotate: [0, 360] }}
+              transition={{ type: 'tween', duration: 6, repeat: Infinity, ease: 'linear' }}
+              style={{ transformOrigin: '0px 0px' }}
+            >
+              <circle cx="0" cy="0" r="6" fill="#64748b" stroke="#fff" strokeWidth="1.4" />
+              <circle cx="0" cy="0" r="2.2" fill="#fde047" />
+            </motion.g>
+          </g>
         )}
 
         {variant === 'extra' && (

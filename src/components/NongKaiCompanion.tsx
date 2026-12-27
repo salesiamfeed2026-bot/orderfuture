@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ScreenId } from '../types';
 import { classifyFeedbackTone } from './ActionFeedbackOverlay';
@@ -28,6 +28,13 @@ export const NongKaiCompanion: React.FC<NongKaiCompanionProps> = ({ screen, toas
   const [minimized, setMinimized] = useState(false);
   const [phraseIdx, setPhraseIdx] = useState(0);
   const [overridePhrase, setOverridePhrase] = useState<string | null>(null);
+  const tapResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tapResetTimerRef.current !== null) window.clearTimeout(tapResetTimerRef.current);
+    };
+  }, []);
 
   const phrases = SCREEN_GREETINGS[screen] || SCREEN_GREETINGS.home;
   const activePhrase = overridePhrase || phrases[phraseIdx % phrases.length];
@@ -81,7 +88,8 @@ export const NongKaiCompanion: React.FC<NongKaiCompanionProps> = ({ screen, toas
     setPhraseIdx((i) => (i + 1) % phrases.length);
     setMood('ready');
     setBubbleOpen(true);
-    window.setTimeout(() => setMood('idle'), 780);
+    if (tapResetTimerRef.current !== null) window.clearTimeout(tapResetTimerRef.current);
+    tapResetTimerRef.current = window.setTimeout(() => setMood('idle'), 780);
   };
 
   if (minimized) {

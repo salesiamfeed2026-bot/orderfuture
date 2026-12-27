@@ -651,15 +651,20 @@ export const WorkModeSelector: React.FC = () => {
     }, 1060);
   };
 
+  const handleSelectModeRef = useRef(handleSelectMode);
+  handleSelectModeRef.current = handleSelectMode;
+  const launchTargetRef = useRef(launchTarget);
+  launchTargetRef.current = launchTarget;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (launchTarget) return;
+      if (launchTargetRef.current) return;
       if (e.key === '1') {
         setHoveredMode('weekly');
-        handleSelectMode('weekly');
+        handleSelectModeRef.current('weekly');
       } else if (e.key === '2') {
         setHoveredMode('daily');
-        handleSelectMode('daily');
+        handleSelectModeRef.current('daily');
       } else if (e.key === 'ArrowLeft') {
         setHoveredMode('weekly');
       } else if (e.key === 'ArrowRight') {
@@ -668,7 +673,7 @@ export const WorkModeSelector: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, []);
 
   return (
     <main className="relative min-h-screen w-full overflow-hidden bg-[#edf2fa] dark:bg-[#050811] text-slate-900 dark:text-white flex flex-col justify-between px-4 py-5 sm:px-8 transition-colors duration-300">

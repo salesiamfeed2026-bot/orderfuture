@@ -88,15 +88,14 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [reservation, onClose]);
 
-  if (!reservation) return null;
-
   const targetShiftId = `${dayIndex}-${shiftCode}`;
   const dayInfo = getSaleDayInfo(dayIndex);
-  const baseProd = normalizeProductBaseName(product || reservation.product);
-  const resBaseProd = normalizeProductBaseName(reservation.product);
-  const ownShiftId = reservation.shiftId || `${initialShift.dayIndex}-${initialShift.shift}`;
-
-  const ownShiftChronoIdx = SHIFTS_14.findIndex((s) => s.id === ownShiftId);
+  const baseProd = normalizeProductBaseName(product || reservation?.product || '');
+  const resBaseProd = normalizeProductBaseName(reservation?.product || '');
+  const ownShiftId = reservation
+    ? reservation.shiftId || `${initialShift.dayIndex}-${initialShift.shift}`
+    : '';
+  const ownShiftChronoIdx = ownShiftId ? SHIFTS_14.findIndex((s) => s.id === ownShiftId) : -1;
 
   const getShiftAvailableAfterSelf = (code: ShiftCode) => {
     const sId = `${dayIndex}-${code}`;
@@ -110,7 +109,10 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
         ? ownShiftChronoIdx <= targetChronoIdx
         : ownShiftId === sId;
     const selfAllowance =
-      reservation.status !== 'ยกเลิก' && baseProd === resBaseProd && isSelfIncludedChrono
+      reservation &&
+      reservation.status !== 'ยกเลิก' &&
+      baseProd === resBaseProd &&
+      isSelfIncludedChrono
         ? reservation.kg
         : 0;
     return {
@@ -127,7 +129,7 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
   const announcedPrice =
     state.announcedPrices[product] ??
     state.announcedPrices[baseProd] ??
-    reservation.price ??
+    reservation?.price ??
     60;
 
   const cleanKg = Math.max(0, Math.round(Number(kgInput) || 0));
@@ -149,17 +151,23 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
   const isOverStock = projectedRemaining < 0;
   const isEatingBuffer = !isOverStock && safetyBufferKg > 0 && projectedRemaining < safetyBufferKg;
 
-  // Find another open shift (same day other shift first, then other days) that can cover cleanKg
+  // Must run unconditionally before any early return to satisfy React Rules of Hooks
+  const slotAClosed = slotAInfo.isClosed;
+  const slotAAvailableKg = slotAInfo.availableKg;
+  const slotBClosed = slotBInfo.isClosed;
+  const slotBAvailableKg = slotBInfo.availableKg;
+
   const altShiftSuggestion = useMemo(() => {
-    if (!isOverStock && !isEatingBuffer) return null;
+    if (!reservation || (!isOverStock && !isEatingBuffer)) return null;
     const otherCode: ShiftCode = shiftCode === 'A' ? 'B' : 'A';
-    const otherInfo = otherCode === 'A' ? slotAInfo : slotBInfo;
-    if (!otherInfo.isClosed && otherInfo.availableKg >= cleanKg) {
+    const otherClosed = otherCode === 'A' ? slotAClosed : slotBClosed;
+    const otherAvail = otherCode === 'A' ? slotAAvailableKg : slotBAvailableKg;
+    if (!otherClosed && otherAvail >= cleanKg) {
       return {
         dayIndex,
         shiftCode: otherCode,
-        availableKg: otherInfo.availableKg,
-        label: `วัน${DAYS_SHORT[dayIndex]} กะ ${otherCode} (เหลือ ${otherInfo.availableKg.toLocaleString()} กก.)`,
+        availableKg: otherAvail,
+        label: `วัน${DAYS_SHORT[dayIndex]} กะ ${otherCode} (เหลือ ${otherAvail.toLocaleString()} กก.)`,
       };
     }
     for (const d of SALE_DAY_ORDER) {
@@ -183,17 +191,22 @@ export const ReservationEditModal: React.FC<ReservationEditModalProps> = ({
     }
     return null;
   }, [
+    reservation,
     isOverStock,
     isEatingBuffer,
     shiftCode,
-    slotAInfo,
-    slotBInfo,
+    slotAClosed,
+    slotAAvailableKg,
+    slotBClosed,
+    slotBAvailableKg,
     dayIndex,
     cleanKg,
     getSaleDayInfo,
     baseProd,
     state.weekStartDate,
   ]);
+
+  if (!reservation) return null;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
