@@ -8,6 +8,7 @@ import {
 } from '../store/useAppStore';
 import { isItemAnnouncedPrice } from '../utils/customerExcelSummary';
 import {
+  PAYMENT_CARD_IMAGE_URL,
   THAI_BANKS,
   buildInvoiceLineText,
   calculateInvoiceTotals,
@@ -1497,6 +1498,30 @@ export const InvoiceView: React.FC = () => {
               <p className="font-label text-[12.5px] text-slate-600 dark:text-slate-300 mt-0.5">
                 กรอกครั้งเดียว ระบบจะนำไปแสดงในใบแจ้งหนี้ทุกฉบับและข้อความส่ง LINE อัตโนมัติ (เก็บไว้ในเครื่องนี้)
               </p>
+            </div>
+
+            <div className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300/80 p-3 flex flex-col sm:flex-row items-center gap-3">
+              <img
+                src={PAYMENT_CARD_IMAGE_URL}
+                alt="บัตรช่องทางชำระเงิน บริษัท สยามฟีดแอนด์ฟู้ด จำกัด"
+                className="w-28 h-28 rounded-xl object-cover border border-amber-200 shadow-sm shrink-0"
+              />
+              <div className="flex-1 min-w-0 text-center sm:text-left">
+                <div className="font-display text-[14px] font-bold text-amber-950 dark:text-amber-100">
+                  รูปบัตรช่องทางชำระเงิน (พร้อมส่งลูกค้า)
+                </div>
+                <div className="font-label text-[12px] text-slate-700 dark:text-slate-300 mt-0.5">
+                  ธนาคารกสิกรไทย (ออมทรัพย์) · 038-153-1341 · บริษัท สยามฟีดแอนด์ฟู้ด จำกัด
+                </div>
+                <a
+                  href={PAYMENT_CARD_IMAGE_URL}
+                  download="ช่องทางชำระเงิน-สยามฟีดแอนด์ฟู้ด-0381531341.jpg"
+                  className="inline-flex items-center gap-1.5 mt-2 h-8 px-3 rounded-xl cta-amber-gradient text-white font-label text-[12px] font-bold"
+                >
+                  <CuteIcon name="download" size={14} />
+                  <span>บันทึกรูปบัตรเลขบัญชี</span>
+                </a>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

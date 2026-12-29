@@ -457,33 +457,42 @@ export const HomeView: React.FC = () => {
               </div>
             </div>
 
-            {/* Jewel Safety Buffer Segmented Control */}
-            <div className="flex items-center gap-2">
-              <span className="font-label text-[12.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                กันสำรอง
-              </span>
-              <div
-                className="flex items-center p-1 rounded-2xl glass-control"
-                role="group"
-                aria-label="เปอร์เซ็นต์กันสำรอง"
+            {/* Quick Sale CTA + Jewel Safety Buffer Segmented Control */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event('sf-open-quick-sale'))}
+                className="h-10 px-4 rounded-2xl cta-emerald-gradient text-white font-display text-[13.5px] font-extrabold flex items-center gap-1.5 shadow-md hover:scale-[1.04] active:scale-[0.97] transition-transform cursor-pointer whitespace-nowrap border border-white/70"
               >
-                {BUFFER_OPTIONS.map((pct) => {
-                  const active = safetyBufferPct === pct;
-                  return (
-                    <button
-                      key={pct}
-                      type="button"
-                      onClick={() => handleSetBuffer(pct)}
-                      className={`h-7 px-2.5 rounded-xl font-mono text-[12px] font-bold tabular-nums whitespace-nowrap cursor-pointer transition-all ${
-                        active
-                          ? 'cta-animated-gradient text-white shadow-sm scale-105'
-                          : 'text-slate-700 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-white/10'
-                      }`}
-                    >
-                      {pct}%
-                    </button>
-                  );
-                })}
+                <span>ขายด่วน → ส่งรูป LINE</span>
+              </button>
+              <div className="flex items-center gap-2">
+                <span className="font-label text-[12.5px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                  กันสำรอง
+                </span>
+                <div
+                  className="flex items-center p-1 rounded-2xl glass-control"
+                  role="group"
+                  aria-label="เปอร์เซ็นต์กันสำรอง"
+                >
+                  {BUFFER_OPTIONS.map((pct) => {
+                    const active = safetyBufferPct === pct;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => handleSetBuffer(pct)}
+                        className={`h-7 px-2.5 rounded-xl font-mono text-[12px] font-bold tabular-nums whitespace-nowrap cursor-pointer transition-all ${
+                          active
+                            ? 'cta-animated-gradient text-white shadow-sm scale-105'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

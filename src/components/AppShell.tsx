@@ -7,6 +7,7 @@ import { CuteChickenSprite, type ChickenVariant } from './CuteChickenSprite';
 import { CuteIcon } from './CuteIcons';
 import { PageTransition, TapSparkleLayer } from './MotionUI';
 import { NongKaiCompanion } from './NongKaiCompanion';
+import { QuickSaleModal } from './QuickSaleModal';
 import {
   ScreenTransitionScene,
   type ActiveScreenTransition,
@@ -41,6 +42,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useAppStore();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [quickSaleOpen, setQuickSaleOpen] = useState(false);
   const [activeTransition, setActiveTransition] =
     useState<ActiveScreenTransition | null>(null);
   const transIdRef = useRef(0);
@@ -48,7 +50,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const lastScreenRef = useRef<ScreenId>(screen);
 
   useEffect(() => {
+    const onOpenQuickSale = () => setQuickSaleOpen(true);
+    window.addEventListener('sf-open-quick-sale', onOpenQuickSale);
     return () => {
+      window.removeEventListener('sf-open-quick-sale', onOpenQuickSale);
       if (transTimerRef.current !== null) window.clearTimeout(transTimerRef.current);
     };
   }, []);
@@ -316,6 +321,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
         {/* Colorful Jewel Nav Sections */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 flex flex-col gap-4" aria-label="เมนูหลัก">
+          <button
+            type="button"
+            onClick={() => setQuickSaleOpen(true)}
+            className="w-full h-12 px-3 rounded-2xl cta-emerald-gradient text-white font-display text-[14.5px] font-extrabold flex items-center justify-center gap-2 shadow-lg hover:scale-[1.03] active:scale-[0.97] transition-transform cursor-pointer border border-white/70 whitespace-nowrap"
+          >
+            <CuteIcon name="sparkles" size={18} />
+            <span>ขายด่วน &amp; ส่ง LINE</span>
+          </button>
+
           <div className="flex flex-col gap-2">
             <p className="px-2 font-label text-[11.5px] font-bold text-rose-600 dark:text-rose-300">
               ★ ภาพรวม
@@ -406,6 +420,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setQuickSaleOpen(true)}
+            className="h-9 px-2.5 rounded-xl cta-emerald-gradient text-white font-label text-[12px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <CuteIcon name="sparkles" size={15} />
+            <span>ขายด่วน</span>
+          </button>
           <button
             type="button"
             onClick={toggleTheme}
@@ -519,6 +541,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Floating Adorable Nong Kai Companion (with minimize button) */}
       <NongKaiCompanion screen={screen} toastMessage={toastMessage} />
+
+      {/* One-Screen Quick Sale & Send LINE Modal */}
+      <QuickSaleModal
+        open={quickSaleOpen}
+        onClose={() => setQuickSaleOpen(false)}
+      />
     </div>
   );
 };

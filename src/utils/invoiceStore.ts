@@ -55,7 +55,11 @@ export interface InvoiceTotals {
 const INVOICES_STORAGE_KEY = 'siam_poultry_invoices_v1';
 const PAYMENT_INFO_STORAGE_KEY = 'siam_poultry_invoice_payment_v1';
 
+export const PAYMENT_CARD_IMAGE_URL =
+  '/assets/aistudio/24777aa33ec1106ea9c127f2c017c75d69402eda_temp_tl_7d6c4bb4.jpg';
+
 export const THAI_BANKS = [
+  'ธนาคารกสิกรไทย (ออมทรัพย์)',
   'ธนาคารกสิกรไทย (KBANK)',
   'ธนาคารไทยพาณิชย์ (SCB)',
   'ธนาคารกรุงเทพ (BBL)',
@@ -67,16 +71,16 @@ export const THAI_BANKS = [
 ] as const;
 
 export const DEFAULT_COMPANY_PAYMENT_INFO: CompanyPaymentInfo = {
-  companyName: 'SIAM FEED & FOOD',
+  companyName: 'บริษัท สยามฟีดแอนด์ฟู้ด จำกัด',
   branchName: 'สำนักงานใหญ่',
   address: '',
   taxId: '',
   phone: '',
-  bankName: 'ธนาคารกสิกรไทย (KBANK)',
-  accountName: '',
-  accountNumber: '',
+  bankName: 'ธนาคารกสิกรไทย (ออมทรัพย์)',
+  accountName: 'บริษัท สยามฟีดแอนด์ฟู้ด จำกัด',
+  accountNumber: '038-153-1341',
   promptPayId: '',
-  defaultNote: 'กรุณาโอนเงินก่อน 16:00 น. ของวันก่อนรับสินค้า และส่งสลิปยืนยันทาง LINE',
+  defaultNote: 'หลังการโอนเงินชำระสินค้า กรุณาแจ้งการชำระ โดยส่งเข้ากลุ่มไลน์',
 };
 
 export function createInvoiceId(): string {
@@ -256,11 +260,11 @@ export function readCompanyPaymentInfo(): CompanyPaymentInfo {
       address: parsed.address ?? '',
       taxId: parsed.taxId ?? '',
       phone: parsed.phone ?? '',
-      bankName: parsed.bankName || DEFAULT_COMPANY_PAYMENT_INFO.bankName,
-      accountName: parsed.accountName ?? '',
-      accountNumber: parsed.accountNumber ?? '',
+      bankName: parsed.bankName?.trim() || DEFAULT_COMPANY_PAYMENT_INFO.bankName,
+      accountName: parsed.accountName?.trim() || DEFAULT_COMPANY_PAYMENT_INFO.accountName,
+      accountNumber: parsed.accountNumber?.trim() || DEFAULT_COMPANY_PAYMENT_INFO.accountNumber,
       promptPayId: parsed.promptPayId ?? '',
-      defaultNote: parsed.defaultNote ?? DEFAULT_COMPANY_PAYMENT_INFO.defaultNote,
+      defaultNote: parsed.defaultNote?.trim() || DEFAULT_COMPANY_PAYMENT_INFO.defaultNote,
     };
   } catch {
     return { ...DEFAULT_COMPANY_PAYMENT_INFO };

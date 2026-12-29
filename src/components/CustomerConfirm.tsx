@@ -32,6 +32,7 @@ import { ReservationEditModal } from './ReservationEditModal';
 import { CuteIcon } from './CuteIcons';
 import { CuteChickenSprite } from './CuteChickenSprite';
 import { WorkflowStepFooter } from './WorkflowStepNav';
+import { PAYMENT_CARD_IMAGE_URL, readCompanyPaymentInfo } from '../utils/invoiceStore';
 
 interface CustomerDirectoryEntry {
   name: string;
@@ -989,6 +990,44 @@ export const CustomerConfirm: React.FC = () => {
             <span>บันทึกรูปส่ง LINE</span>
           </button>
         </div>
+
+        {/* Compact Bank Account Strip for Quick Transfer Sharing */}
+        {(() => {
+          const pay = readCompanyPaymentInfo();
+          return (
+            <div className="rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-300/80 dark:border-emerald-700/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <div className="min-w-0">
+                <div className="font-bold text-emerald-900 dark:text-emerald-200 truncate">
+                  {pay.bankName} · <span className="font-mono text-[13px]">{pay.accountNumber}</span>
+                </div>
+                <div className="text-slate-600 dark:text-slate-300 text-[11.5px] truncate">
+                  {pay.accountName}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(`${pay.bankName}\nเลขบัญชี: ${pay.accountNumber}\nชื่อบัญชี: ${pay.accountName}\n*${pay.defaultNote}`)
+                      .then(() => showToast('คัดลอกเลขบัญชีโอนเงินแล้ว'))
+                      .catch(() => showToast('คัดลอกเลขบัญชีไม่สำเร็จ'));
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white font-label text-[11.5px] font-bold cursor-pointer"
+                >
+                  คัดลอกเลขบัญชี
+                </button>
+                <a
+                  href={PAYMENT_CARD_IMAGE_URL}
+                  download="ช่องทางชำระเงิน-สยามฟีดแอนด์ฟู้ด-0381531341.jpg"
+                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-600 text-emerald-800 dark:text-emerald-200 font-label text-[11.5px] font-bold flex items-center"
+                >
+                  รูปเลขบัญชี
+                </a>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Secondary Actions (PDF, Confirm Link, Confirm Status, All Production PDF) */}
         <div className="flex flex-wrap items-center gap-2">
