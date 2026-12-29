@@ -26,6 +26,17 @@ import {
   WorkflowStepper,
   type WorkflowStepItem,
 } from './WorkflowStepNav';
+import {
+  createInvoiceId,
+  createInvoiceItemId,
+  generateNextInvoiceNo,
+  getTodayIso,
+  readCompanyPaymentInfo,
+  readInvoices,
+  writeInvoices,
+  type InvoiceRecord,
+} from '../utils/invoiceStore';
+import { SurplusConfirmInvoiceModal } from './SurplusConfirmInvoiceModal';
 
 const CORE_SURPLUS_DEFAULTS = ['อกไก่', 'น่องติดสะโพก', 'โครงไก่', 'สันใน'];
 const COMMON_EXTRA_PARTS: { name: string; defaultPrice: number }[] = [
@@ -169,6 +180,70 @@ export const DailySurplus: React.FC = () => {
   const [bossSort, setBossSort] = useState<'value-desc' | 'pct-desc' | 'kg-desc'>('value-desc');
   const [isExportingBossFile, setIsExportingBossFile] = useState<'png' | 'pdf' | null>(null);
   const bossReportRef = useRef<HTMLDivElement | null>(null);
+
+  // Instant confirmation + invoice modal after approving/previewing a surplus sale
+  const [activeConfirmInvoice, setActiveConfirmInvoice] = useState<{
+    invoice: InvoiceRecord;
+    approved: boolean;
+  } | null>(null);
+
+  const createSurplusInvoiceRecord = (
+    customerName: string,
+    items: { product: string; kg: number; pricePerKg: number }[],
+    note?: string,
+    persist = false
+  ): InvoiceRecord => {
+    const existing = readInvoices();
+    const pay = readCompanyPaymentInfo();
+    const todayIso = getTodayIso();
+    const nowIso = new Date().toISOString();
+    const record: InvoiceRecord = {
+      id: createInvoiceId(),
+      invoiceNo: generateNextInvoiceNo(existing, todayIso),
+      issueDate: todayIso,
+      dueDate: todayIso,
+      customerName: customerName.trim() || 'ลูกค้า',
+      items: items.map((it) => ({
+        id: createInvoiceItemId(),
+        description: it.product,
+        shiftNote: 'ของเหลือรายวัน',
+        qtyKg: Number(it.kg) || 0,
+        unitPrice: Number(it.pricePerKg) || 0,
+      })),
+      discountBaht: 0,
+      vatMode: 'none',
+      note: note ? `${pay.defaultNote} · ${note}` : pay.defaultNote,
+      status: 'รอโอน',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (persist) {
+      writeInvoices([record, ...existing]);
+    }
+    return record;
+  };
+
+  const handlePreviewSurplusInvoice = (
+    customerName: string,
+    items: { product: string; kg: number; pricePerKg: number }[],
+    note?: string
+  ) => {
+    const record = createSurplusInvoiceRecord(customerName, items, note, false);
+    setActiveConfirmInvoice({ invoice: record, approved: false });
+  };
+
+  const handleApproveBidAndShowInvoice = (
+    bidIds: string[],
+    customerName: string,
+    items: { product: string; kg: number; pricePerKg: number }[],
+    note?: string
+  ) => {
+    const ok = executeSurplusBid(bidIds);
+    if (!ok) return;
+    const record = createSurplusInvoiceRecord(customerName, items, note, true);
+    setActiveConfirmInvoice({ invoice: record, approved: true });
+    showToast(`อนุมัติขายให้ ${customerName} แล้ว · สร้างใบแจ้งหนี้ ${record.invoiceNo} พร้อมส่ง LINE!`);
+  };
 
   // Add bid form (single or multi-item bundle)
   const [bidCustomer, setBidCustomer] = useState('');
@@ -2844,21 +2919,49 @@ export const DailySurplus: React.FC = () => {
                             ? ` · แผนแนะนำขาย ${formatKgDisplay(cust.allocatedTotalKg)} กก.`
                             : ''}
                         </span>
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handlePreviewSurplusInvoice(
+                                cust.bid.customer,
+                                cust.items.map((it) => ({
+                                  product: it.product,
+                                  kg: it.kg,
+                                  pricePerKg: it.offeredPrice,
+                                })),
+                                cust.bid.note
+                              )
+                            }
+                            className="min-h-[32px] px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 font-label text-label-sm font-bold whitespace-nowrap cursor-pointer hover:bg-emerald-100"
+                          >
+                            ใบคอนเฟิร์ม / แจ้งหนี้
+                          </button>
                           <button
                             type="button"
                             onClick={() => openBidEditorFromAnalysis(cust.bid.id)}
-                            className="min-h-[32px] px-3 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm text-light-on-surface dark:text-dark-on-surface whitespace-nowrap"
+                            className="min-h-[32px] px-3 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-label-sm text-light-on-surface dark:text-dark-on-surface whitespace-nowrap cursor-pointer"
                           >
                             แก้ไขข้อเสนอ
                           </button>
                           {cust.statusLabel !== 'สต็อกไม่พอ' && (
                             <button
                               type="button"
-                              onClick={() => executeSurplusBid(cust.bidIds)}
-                              className="min-h-[32px] px-3 rounded-sm bg-brand-red text-white hover:bg-light-primary font-label text-label-sm whitespace-nowrap"
+                              onClick={() =>
+                                handleApproveBidAndShowInvoice(
+                                  cust.bidIds,
+                                  cust.bid.customer,
+                                  cust.items.map((it) => ({
+                                    product: it.product,
+                                    kg: it.kg,
+                                    pricePerKg: it.offeredPrice,
+                                  })),
+                                  cust.bid.note
+                                )
+                              }
+                              className="min-h-[32px] px-3 rounded-sm bg-brand-red text-white hover:bg-light-primary font-label text-label-sm font-bold whitespace-nowrap cursor-pointer"
                             >
-                              อนุมัติขายรายนี้
+                              อนุมัติขาย &amp; ออกบิล
                             </button>
                           )}
                         </div>
@@ -3434,10 +3537,21 @@ export const DailySurplus: React.FC = () => {
                                 {ev.statusLabel !== 'สต็อกไม่พอ' && (
                                   <button
                                     type="button"
-                                    onClick={() => executeSurplusBid(ev.bidIds)}
-                                    className="px-2.5 min-h-[28px] rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-brand-red dark:text-dark-primary whitespace-nowrap"
+                                    onClick={() =>
+                                      handleApproveBidAndShowInvoice(
+                                        ev.bidIds,
+                                        bid.customer,
+                                        bid.items.map((it) => ({
+                                          product: it.product,
+                                          kg: it.kg,
+                                          pricePerKg: it.pricePerKg,
+                                        })),
+                                        bid.note
+                                      )
+                                    }
+                                    className="px-2.5 min-h-[28px] rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] font-bold text-brand-red dark:text-dark-primary whitespace-nowrap cursor-pointer"
                                   >
-                                    ขายทั้งบิลนี้เลย
+                                    ขาย &amp; ออกบิลเลย
                                   </button>
                                 )}
                               </div>
@@ -3961,6 +4075,16 @@ export const DailySurplus: React.FC = () => {
       )}
 
 
+      <SurplusConfirmInvoiceModal
+        invoice={activeConfirmInvoice?.invoice || null}
+        approved={!!activeConfirmInvoice?.approved}
+        onClose={() => setActiveConfirmInvoice(null)}
+        onOpenFullInvoice={() => {
+          setActiveConfirmInvoice(null);
+          setScreen('invoice');
+        }}
+        onToast={showToast}
+      />
     </div>
   );
 };
