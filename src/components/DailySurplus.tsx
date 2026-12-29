@@ -186,6 +186,113 @@ export const DailySurplus: React.FC = () => {
     invoice: InvoiceRecord;
     approved: boolean;
   } | null>(null);
+  const [surplusInvoicesTick, setSurplusInvoicesTick] = useState(0);
+
+  const todaySurplusInvoices = useMemo(() => {
+    const todayIso = getTodayIso();
+    return readInvoices()
+      .filter(
+        (inv) =>
+          inv.issueDate === todayIso &&
+          inv.items.some((it) => (it.shiftNote || '').includes('ของเหลือ'))
+      )
+      .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [surplusInvoicesTick]);
+
+  // Recover surplus sales recorded in state.auditLogs before invoice auto-generation existed
+  const recoveredSalesFromLogs = useMemo(() => {
+    const existingKeys = new Set(
+      todaySurplusInvoices.map((inv) => {
+        const sumBaht = Math.round(inv.items.reduce((s, it) => s + it.qtyKg * it.unitPrice, 0));
+        return `${inv.customerName.trim().toLowerCase()}::${sumBaht}`;
+      })
+    );
+    const parseNum = (s: string) => Number(String(s).replace(/,/g, '')) || 0;
+    const results: {
+      logId: string;
+      time: string;
+      customer: string;
+      product: string;
+      kg: number;
+      cash: number;
+    }[] = [];
+
+    for (const log of state.auditLogs) {
+      const msg = (log.message || '').trim();
+      // Pattern 1: executeSurplusBid -> ปิดการขายของเหลือให้ <customer> (<kg> กก. · <cash> บ.)
+      const m1 = msg.match(
+        /^ปิดการขายของเหลือให้\s+(.+?)\s*\(([\d,]+(?:\.\d+)?)\s*กก\.\s*·\s*([\d,]+(?:\.\d+)?)\s*บ\.\)$/
+      );
+      if (m1) {
+        const customer = m1[1].trim();
+        const kg = parseNum(m1[2]);
+        const cash = Math.round(parseNum(m1[3]));
+        const key = `${customer.toLowerCase()}::${cash}`;
+        if (!existingKeys.has(key) && kg > 0 && cash > 0) {
+          results.push({
+            logId: log.id,
+            time: log.time,
+            customer,
+            product: 'สินค้าของเหลือ (รวมตามบิล)',
+            kg,
+            cash,
+          });
+        }
+        continue;
+      }
+      // Pattern 2: sellProductToBid -> ขาย <product> <kg> กก. ให้ <customer> (<cash> บ.)
+      const m2 = msg.match(
+        /^ขาย\s+(.+?)\s+([\d,]+(?:\.\d+)?)\s*กก\.\s*ให้\s+(.+?)\s*\(([\d,]+(?:\.\d+)?)\s*บ\.\)$/
+      );
+      if (m2) {
+        const product = m2[1].trim();
+        const kg = parseNum(m2[2]);
+        const customer = m2[3].trim();
+        const cash = Math.round(parseNum(m2[4]));
+        const key = `${customer.toLowerCase()}::${cash}`;
+        if (!existingKeys.has(key) && kg > 0 && cash > 0) {
+          results.push({
+            logId: log.id,
+            time: log.time,
+            customer,
+            product,
+            kg,
+            cash,
+          });
+        }
+      }
+      if (results.length >= 20) break;
+    }
+    return results;
+  }, [state.auditLogs, todaySurplusInvoices]);
+
+  const handleOpenRecoveredSaleInvoice = (entry: {
+    logId: string;
+    time: string;
+    customer: string;
+    product: string;
+    kg: number;
+    cash: number;
+  }) => {
+    const avgPrice = entry.kg > 0 ? Math.round((entry.cash / entry.kg) * 100) / 100 : entry.cash;
+    const exactMatch = Math.abs(avgPrice * entry.kg - entry.cash) <= 0.5;
+    const item = exactMatch
+      ? { product: entry.product, kg: entry.kg, pricePerKg: avgPrice }
+      : {
+          product: `${entry.product} (${entry.kg.toLocaleString('th-TH')} กก.)`,
+          kg: 1,
+          pricePerKg: entry.cash,
+        };
+    const record = createSurplusInvoiceRecord(
+      entry.customer,
+      [item],
+      `ดึงจากประวัติขาย ${entry.time}`,
+      true
+    );
+    setActiveConfirmInvoice({ invoice: record, approved: true });
+    showToast(`ดึงบิล ${entry.customer} (${entry.cash.toLocaleString('th-TH')} บ.) พร้อมส่ง LINE แล้ว!`);
+  };
 
   const createSurplusInvoiceRecord = (
     customerName: string,
@@ -219,6 +326,7 @@ export const DailySurplus: React.FC = () => {
     };
     if (persist) {
       writeInvoices([record, ...existing]);
+      setSurplusInvoicesTick((t) => t + 1);
     }
     return record;
   };
@@ -243,6 +351,25 @@ export const DailySurplus: React.FC = () => {
     const record = createSurplusInvoiceRecord(customerName, items, note, true);
     setActiveConfirmInvoice({ invoice: record, approved: true });
     showToast(`อนุมัติขายให้ ${customerName} แล้ว · สร้างใบแจ้งหนี้ ${record.invoiceNo} พร้อมส่ง LINE!`);
+  };
+
+  const handleSellSingleProductAndShowInvoice = (
+    bidIds: string[],
+    customerName: string,
+    product: string,
+    kg: number,
+    pricePerKg: number
+  ) => {
+    const ok = sellProductToBid(bidIds, product);
+    if (!ok) return;
+    const record = createSurplusInvoiceRecord(
+      customerName,
+      [{ product, kg, pricePerKg }],
+      undefined,
+      true
+    );
+    setActiveConfirmInvoice({ invoice: record, approved: true });
+    showToast(`ขาย ${product} ให้ ${customerName} แล้ว · เปิดใบแจ้งหนี้พร้อมส่ง LINE!`);
   };
 
   // Add bid form (single or multi-item bundle)
@@ -634,8 +761,71 @@ export const DailySurplus: React.FC = () => {
   };
 
   const handleExecutePlan = () => {
+    const legs = optimalSurplusPlan.plannedSaleLegs;
+    if (legs.length === 0) {
+      executeRecommendedPlan();
+      return;
+    }
+    // Group legs by customer before executing so each customer gets one clean invoice
+    const byCustomer = new Map<
+      string,
+      { customer: string; items: { product: string; kg: number; pricePerKg: number }[] }
+    >();
+    legs.forEach((leg) => {
+      const key = leg.customer.trim().toLowerCase();
+      const group = byCustomer.get(key) || { customer: leg.customer.trim(), items: [] };
+      leg.items.forEach((it) => {
+        if (it.kg > 0) {
+          group.items.push({ product: it.product, kg: it.kg, pricePerKg: it.pricePerKg });
+        }
+      });
+      byCustomer.set(key, group);
+    });
+
     executeRecommendedPlan();
-    setSurplusTab('stock');
+
+    const createdList: InvoiceRecord[] = [];
+    const existing = readInvoices();
+    const pay = readCompanyPaymentInfo();
+    const todayIso = getTodayIso();
+    const nowIso = new Date().toISOString();
+    let seqPool = [...existing];
+    byCustomer.forEach((group) => {
+      if (group.items.length === 0) return;
+      const rec: InvoiceRecord = {
+        id: createInvoiceId(),
+        invoiceNo: generateNextInvoiceNo(seqPool, todayIso),
+        issueDate: todayIso,
+        dueDate: todayIso,
+        customerName: group.customer || 'ลูกค้า',
+        items: group.items.map((it) => ({
+          id: createInvoiceItemId(),
+          description: it.product,
+          shiftNote: 'ของเหลือรายวัน',
+          qtyKg: Number(it.kg) || 0,
+          unitPrice: Number(it.pricePerKg) || 0,
+        })),
+        discountBaht: 0,
+        vatMode: 'none',
+        note: pay.defaultNote,
+        status: 'รอโอน',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      seqPool = [rec, ...seqPool];
+      createdList.push(rec);
+    });
+
+    if (createdList.length > 0) {
+      writeInvoices(seqPool);
+      setSurplusInvoicesTick((t) => t + 1);
+      setActiveConfirmInvoice({ invoice: createdList[0], approved: true });
+      showToast(
+        createdList.length > 1
+          ? `ปิดการขายแล้ว! สร้างใบแจ้งหนี้ ${createdList.length} ราย กดส่ง LINE ได้ทันที`
+          : `ปิดการขายให้ ${createdList[0].customerName} แล้ว! ส่งใบแจ้งหนี้ LINE ได้ทันที`
+      );
+    }
   };
 
   const selectedImportInfo = getSaleDayInfo(importDayIdx);
@@ -1174,6 +1364,80 @@ export const DailySurplus: React.FC = () => {
           onSelect={setSurplusTab}
           ariaLabel="ขั้นตอนขายของเหลือประจำวัน"
         />
+
+        {/* Persistent Sold Bills Strip — ALWAYS accessible across all Surplus tabs */}
+        {(todaySurplusInvoices.length > 0 || recoveredSalesFromLogs.length > 0) && (
+          <section className="rounded-2xl bg-emerald-50/95 dark:bg-emerald-950/50 border-2 border-emerald-400/80 dark:border-emerald-500/50 px-4 py-3 flex flex-col gap-2.5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-display text-[14px] font-extrabold text-emerald-900 dark:text-emerald-100">
+                ✓ บิลของเหลือที่ขายแล้ว (
+                {todaySurplusInvoices.length + recoveredSalesFromLogs.length} รายการ) —
+                กดเปิดเพื่อส่งรูป/ใบแจ้งหนี้ให้ลูกค้า
+              </div>
+              <button
+                type="button"
+                onClick={() => setScreen('invoice')}
+                className="font-label text-[12px] font-bold text-emerald-700 dark:text-emerald-300 underline cursor-pointer"
+              >
+                ดูประวัติใบแจ้งหนี้ทั้งหมด →
+              </button>
+            </div>
+            {todaySurplusInvoices.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {todaySurplusInvoices.map((inv) => {
+                  const sumBaht = Math.round(
+                    inv.items.reduce((s, it) => s + it.qtyKg * it.unitPrice, 0)
+                  );
+                  return (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => setActiveConfirmInvoice({ invoice: inv, approved: true })}
+                      className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border-2 border-emerald-400 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 text-slate-900 dark:text-white font-label text-[12.5px] font-bold flex items-center gap-2 cursor-pointer shadow-xs transition-transform hover:scale-[1.02]"
+                    >
+                      <span>{inv.customerName}</span>
+                      <span className="font-mono text-rose-600 dark:text-rose-300 tabular-nums">
+                        {sumBaht.toLocaleString('th-TH')} บ.
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[11px]">
+                        ส่ง LINE →
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {recoveredSalesFromLogs.length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <div className="font-label text-[11.5px] font-bold text-amber-800 dark:text-amber-300">
+                  ดึงจากรายการที่เคยกดขายไปแล้ว (กดเพื่อสร้างใบแจ้งหนี้ส่งลูกค้าย้อนหลัง):
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {recoveredSalesFromLogs.map((entry) => (
+                    <button
+                      key={entry.logId}
+                      type="button"
+                      onClick={() => handleOpenRecoveredSaleInvoice(entry)}
+                      className="px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border-2 border-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-slate-900 dark:text-white font-label text-[12.5px] font-bold flex items-center gap-2 cursor-pointer shadow-xs transition-transform hover:scale-[1.02]"
+                    >
+                      <span>{entry.customer}</span>
+                      <span className="text-[11px] font-normal text-slate-600 dark:text-slate-300">
+                        {entry.kg.toLocaleString('th-TH')} กก.
+                      </span>
+                      <span className="font-mono text-rose-600 dark:text-rose-300 tabular-nums">
+                        {entry.cash.toLocaleString('th-TH')} บ.
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-extrabold">
+                        ออกบิลส่ง LINE →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* TAB 1: สรุป & ลงของเหลือ */}
         {surplusTab === 'stock' && (
           <section aria-labelledby="tab-stock" className="flex flex-col gap-gutter-lg">
@@ -3341,11 +3605,17 @@ export const DailySurplus: React.FC = () => {
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                sellProductToBid(offer.bidIds, pc.product)
+                                                handleSellSingleProductAndShowInvoice(
+                                                  offer.bidIds,
+                                                  offer.customer,
+                                                  pc.product,
+                                                  offer.kg,
+                                                  offer.pricePerKg
+                                                )
                                               }
-                                              className="min-h-[28px] px-2.5 rounded-sm border border-light-outline-variant dark:border-dark-outline-variant hover:border-brand-red font-label text-[11px] text-brand-red dark:text-dark-primary whitespace-nowrap"
+                                              className="min-h-[28px] px-2.5 rounded-sm bg-emerald-600 text-white hover:bg-emerald-700 font-label text-[11px] font-bold whitespace-nowrap cursor-pointer"
                                             >
-                                              ขายตัวนี้
+                                              ขาย &amp; ออกบิล
                                             </button>
                                           )}
                                         </div>
