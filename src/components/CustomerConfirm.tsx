@@ -1037,6 +1037,20 @@ export const CustomerConfirm: React.FC = () => {
             type="button"
             whileHover={{ scale: 1.04 }}
             whileTap={{ scale: 0.94 }}
+            disabled={!activeCustomer}
+            onClick={() => {
+              if (activeCustomer) setSelectedConfirmCustomer(activeCustomer);
+              setScreen('invoice');
+            }}
+            className="px-3.5 py-2 rounded-2xl bg-gradient-to-r from-teal-500 to-emerald-500 text-white font-label text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-45 cursor-pointer"
+          >
+            <CuteIcon name="doc" size={18} />
+            <span>ออกใบแจ้งหนี้</span>
+          </motion.button>
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
             disabled={isDownloadingAllProdPdf}
             onClick={() => void handleDownloadAllProductionPdf()}
             className="px-3 py-2 rounded-2xl glass-card-amber text-amber-900 dark:text-amber-100 font-label text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-45"

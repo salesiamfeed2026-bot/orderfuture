@@ -7,6 +7,7 @@ import { DailySurplus } from './components/DailySurplus';
 import { DarkLampLogin } from './components/DarkLampLogin';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
+import { InvoiceView } from './components/InvoiceView';
 import { PreorderDesktop } from './components/PreorderDesktop';
 import { PreorderHub } from './components/PreorderHub';
 import { SystemSettings } from './components/SystemSettings';
@@ -39,6 +40,9 @@ const ScreenRouter: React.FC = () => {
       break;
     case 'customer-confirm':
       content = <CustomerConfirm />;
+      break;
+    case 'invoice':
+      content = <InvoiceView />;
       break;
     case 'settings':
       content = <SystemSettings />;

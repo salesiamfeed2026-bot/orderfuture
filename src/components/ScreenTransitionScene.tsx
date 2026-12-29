@@ -396,6 +396,7 @@ export const ScreenTransitionScene: React.FC<ScreenTransitionSceneProps> = ({
       case 'daily-control':
         return <TruckZoomTransition isDark={isDark} />;
       case 'customer-confirm':
+      case 'invoice':
         return <EnvelopeConfirmTransition isDark={isDark} />;
       case 'settings':
         return <SettingsGearTransition isDark={isDark} />;

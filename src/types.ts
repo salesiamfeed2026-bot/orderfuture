@@ -7,6 +7,7 @@ export type ScreenId =
   | 'preorder-desktop'
   | 'daily-surplus'
   | 'customer-confirm'
+  | 'invoice'
   | 'settings';
 
 export type WorkMode = 'all' | 'weekly' | 'daily';

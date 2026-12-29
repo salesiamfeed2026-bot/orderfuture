@@ -131,6 +131,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const secondaryNav: NavItem[] = [
     {
+      key: 'invoice',
+      id: 'invoice',
+      label: 'ใบแจ้งหนี้ (โอนเงิน)',
+      chicken: 'confirm',
+      idleClass:
+        'bg-gradient-to-r from-teal-100/85 via-emerald-50/75 to-amber-100/75 text-teal-950 border border-teal-300/80 hover:border-emerald-400 dark:from-teal-950/60 dark:via-emerald-950/45 dark:to-amber-950/40 dark:text-teal-100 dark:border-teal-500/35',
+      activeClass:
+        'bg-gradient-to-r from-teal-500 via-emerald-500 to-amber-500 shadow-[0_10px_26px_-6px_rgba(20,184,166,0.65)] jewel-selected-shine text-white border border-white/80',
+      iconBg: 'bg-gradient-to-br from-teal-200 to-amber-200 dark:from-teal-500/40 dark:to-amber-500/40',
+    },
+    {
       key: 'desktop',
       id: 'preorder-desktop',
       label: 'ตารางคอมพ์ 14 กะ',
