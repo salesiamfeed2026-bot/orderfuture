@@ -52,6 +52,51 @@ const COMMON_EXTRA_PARTS: { name: string; defaultPrice: number }[] = [
   { name: 'เนื้อน่องติดหนัง', defaultPrice: 64 },
 ];
 
+const PICKUP_SHIFT_OPTIONS = ['กะเช้า (A)', 'กะดึก (B)', 'รอบบ่าย', 'รอบเย็น'] as const;
+
+function getTomorrowIso(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function formatPickupDateThai(isoDate: string): string {
+  if (!isoDate) return '';
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const [y, m, d] = parts;
+  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y + 543}`;
+}
+
+function buildPickupNote(
+  pickupDate: string,
+  pickupShift: string,
+  rawNote: string
+): string | undefined {
+  const parts: string[] = [];
+  if (pickupDate) {
+    const label = formatPickupDateThai(pickupDate);
+    parts.push(`รับสินค้า: ${label}${pickupShift ? ` ${pickupShift}` : ''}`);
+  } else if (pickupShift) {
+    parts.push(`รับสินค้า: ${pickupShift}`);
+  }
+  const trimmed = rawNote.trim();
+  if (trimmed) parts.push(trimmed);
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
+
+function extractPickupFromNote(note?: string): { pickupWindow?: string; noteBody: string } {
+  if (!note) return { noteBody: '' };
+  const match = note.match(/^รับสินค้า:\s*([^·]+?)(?:\s*·\s*(.*))?$/);
+  if (!match) return { noteBody: note };
+  return {
+    pickupWindow: match[1].trim(),
+    noteBody: (match[2] || '').trim(),
+  };
+}
+
 export const DailySurplus: React.FC = () => {
   const {
     state,
@@ -185,6 +230,7 @@ export const DailySurplus: React.FC = () => {
   const [activeConfirmInvoice, setActiveConfirmInvoice] = useState<{
     invoice: InvoiceRecord;
     approved: boolean;
+    initialMode?: 'confirm' | 'invoice';
   } | null>(null);
   const [surplusInvoicesTick, setSurplusInvoicesTick] = useState(0);
 
@@ -220,6 +266,8 @@ export const DailySurplus: React.FC = () => {
 
     for (const log of state.auditLogs) {
       const msg = (log.message || '').trim();
+      // Stop at full app reset marker so pre-reset ghost bills never reappear
+      if (msg.includes('รีเซ็ตระบบเริ่มใหม่ทั้งหมด')) break;
       // Pattern 1: executeSurplusBid -> ปิดการขายของเหลือให้ <customer> (<kg> กก. · <cash> บ.)
       const m1 = msg.match(
         /^ปิดการขายของเหลือให้\s+(.+?)\s*\(([\d,]+(?:\.\d+)?)\s*กก\.\s*·\s*([\d,]+(?:\.\d+)?)\s*บ\.\)$/
@@ -304,12 +352,14 @@ export const DailySurplus: React.FC = () => {
     const pay = readCompanyPaymentInfo();
     const todayIso = getTodayIso();
     const nowIso = new Date().toISOString();
+    const parsedPickup = extractPickupFromNote(note);
     const record: InvoiceRecord = {
       id: createInvoiceId(),
       invoiceNo: generateNextInvoiceNo(existing, todayIso),
       issueDate: todayIso,
       dueDate: todayIso,
       customerName: customerName.trim() || 'ลูกค้า',
+      pickupWindow: parsedPickup.pickupWindow,
       items: items.map((it) => ({
         id: createInvoiceItemId(),
         description: it.product,
@@ -319,7 +369,9 @@ export const DailySurplus: React.FC = () => {
       })),
       discountBaht: 0,
       vatMode: 'none',
-      note: note ? `${pay.defaultNote} · ${note}` : pay.defaultNote,
+      note: parsedPickup.noteBody
+        ? `${pay.defaultNote} · ${parsedPickup.noteBody}`
+        : pay.defaultNote,
       status: 'รอโอน',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -334,10 +386,11 @@ export const DailySurplus: React.FC = () => {
   const handlePreviewSurplusInvoice = (
     customerName: string,
     items: { product: string; kg: number; pricePerKg: number }[],
-    note?: string
+    note?: string,
+    initialMode: 'confirm' | 'invoice' = 'confirm'
   ) => {
     const record = createSurplusInvoiceRecord(customerName, items, note, false);
-    setActiveConfirmInvoice({ invoice: record, approved: false });
+    setActiveConfirmInvoice({ invoice: record, approved: false, initialMode });
   };
 
   const handleApproveBidAndShowInvoice = (
@@ -349,7 +402,7 @@ export const DailySurplus: React.FC = () => {
     const ok = executeSurplusBid(bidIds);
     if (!ok) return;
     const record = createSurplusInvoiceRecord(customerName, items, note, true);
-    setActiveConfirmInvoice({ invoice: record, approved: true });
+    setActiveConfirmInvoice({ invoice: record, approved: true, initialMode: 'invoice' });
     showToast(`อนุมัติขายให้ ${customerName} แล้ว · สร้างใบแจ้งหนี้ ${record.invoiceNo} พร้อมส่ง LINE!`);
   };
 
@@ -368,7 +421,7 @@ export const DailySurplus: React.FC = () => {
       undefined,
       true
     );
-    setActiveConfirmInvoice({ invoice: record, approved: true });
+    setActiveConfirmInvoice({ invoice: record, approved: true, initialMode: 'invoice' });
     showToast(`ขาย ${product} ให้ ${customerName} แล้ว · เปิดใบแจ้งหนี้พร้อมส่ง LINE!`);
   };
 
@@ -377,6 +430,8 @@ export const DailySurplus: React.FC = () => {
   const [bidProduct, setBidProduct] = useState('อกไก่');
   const [bidKg, setBidKg] = useState('');
   const [bidPrice, setBidPrice] = useState('');
+  const [bidPickupDate, setBidPickupDate] = useState<string>(() => getTomorrowIso());
+  const [bidPickupShift, setBidPickupShift] = useState<string>('กะเช้า (A)');
   const [bidNote, setBidNote] = useState('');
   const [bidIsBundle, setBidIsBundle] = useState(false);
   const [draftBidItems, setDraftBidItems] = useState<SurplusBidItem[]>([]);
@@ -648,11 +703,12 @@ export const DailySurplus: React.FC = () => {
       ];
     }
 
+    const combinedNote = buildPickupNote(bidPickupDate, bidPickupShift, bidNote);
     addSurplusBid({
       customer: cust,
       items,
       isBundle: bidIsBundle,
-      note: bidNote.trim() || undefined,
+      note: combinedNote,
     });
     setBidCustomer('');
     setBidKg('');
@@ -660,6 +716,9 @@ export const DailySurplus: React.FC = () => {
     setBidNote('');
     setBidIsBundle(false);
     setDraftBidItems([]);
+    showToast(
+      `บันทึกออเดอร์ ${cust} แล้ว! กด "1. ส่งคอนเฟิร์มลูกค้า" ที่การ์ดด้านล่างได้ทันที`
+    );
   };
 
   const existingBidCustomers = useMemo(() => {
@@ -2470,9 +2529,41 @@ export const DailySurplus: React.FC = () => {
                   type="text"
                   value={bidNote}
                   onChange={(e) => setBidNote(e.target.value)}
-                  placeholder="โน้ตต่อรอง"
+                  placeholder="โน้ตต่อรอง (ถ้ามี)"
                   className="min-h-[44px] px-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-body text-body-md"
                 />
+              </div>
+
+              {/* Pickup Date & Shift Selector (saved directly with the order!) */}
+              <div className="rounded-xl bg-sky-50/90 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-700/60 p-3 flex flex-col gap-2">
+                <div className="font-label text-[12px] font-extrabold text-sky-900 dark:text-sky-200">
+                  วันที่ &amp; กะที่ลูกค้ารับสินค้า (จะไปขึ้นบนใบคอนเฟิร์มและใบแจ้งหนี้อัตโนมัติ)
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    value={bidPickupDate}
+                    onChange={(e) => setBidPickupDate(e.target.value)}
+                    aria-label="วันที่รับสินค้า"
+                    className="h-10 px-3 rounded-xl bg-white dark:bg-slate-900 border border-sky-300 dark:border-slate-600 font-label text-[13px] font-bold text-slate-900 dark:text-white"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {PICKUP_SHIFT_OPTIONS.map((shiftLabel) => (
+                      <button
+                        key={shiftLabel}
+                        type="button"
+                        onClick={() => setBidPickupShift(shiftLabel)}
+                        className={`h-9 px-3 rounded-xl font-label text-[12px] font-bold cursor-pointer transition-colors ${
+                          bidPickupShift === shiftLabel
+                            ? 'bg-sky-600 text-white shadow-sm'
+                            : 'bg-white dark:bg-slate-800 border border-sky-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-sky-100'
+                        }`}
+                      >
+                        {shiftLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2842,14 +2933,26 @@ export const DailySurplus: React.FC = () => {
                       ))}
                     </div>
 
-                    {bid.note && (
-                      <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        โน้ต: {bid.note}
-                      </p>
-                    )}
+                    {(() => {
+                      const parsed = extractPickupFromNote(bid.note);
+                      return (
+                        <>
+                          {parsed.pickupWindow && (
+                            <div className="inline-flex items-center gap-1.5 self-start px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 border border-sky-300 dark:border-sky-700 font-label text-[11.5px] font-bold text-sky-800 dark:text-sky-200">
+                              <span>รับสินค้า: {parsed.pickupWindow}</span>
+                            </div>
+                          )}
+                          {parsed.noteBody && (
+                            <p className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              โน้ต: {parsed.noteBody}
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()}
 
-                    {bid.items.length > 1 && (
-                      <div className="flex items-center justify-end pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+                      {bid.items.length > 1 ? (
                         <button
                           type="button"
                           onClick={() => toggleSurplusBidBundle(bid.id)}
@@ -2857,8 +2960,40 @@ export const DailySurplus: React.FC = () => {
                         >
                           {bid.isBundle ? 'ปลดล็อกเป็นแยกขายรายตัวได้' : 'ตั้งเป็นรับทั้งชุด'}
                         </button>
+                      ) : (
+                        <span />
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handlePreviewSurplusInvoice(
+                              bid.customer,
+                              bid.items,
+                              bid.note,
+                              'confirm'
+                            )
+                          }
+                          className="min-h-[34px] px-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-400 text-emerald-800 dark:text-emerald-200 font-label text-[12px] font-bold cursor-pointer hover:bg-emerald-100 whitespace-nowrap"
+                        >
+                          1. ส่งคอนเฟิร์มลูกค้า
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleApproveBidAndShowInvoice(
+                              [bid.id],
+                              bid.customer,
+                              bid.items,
+                              bid.note
+                            )
+                          }
+                          className="min-h-[34px] px-3 rounded-xl bg-gradient-to-r from-rose-500 to-orange-500 text-white font-label text-[12px] font-bold cursor-pointer hover:opacity-95 shadow-sm whitespace-nowrap"
+                        >
+                          2. ยืนยันขาย &amp; ส่งใบแจ้งหนี้
+                        </button>
                       </div>
-                    )}
+                    </div>
                   </article>
                 );
               })}
@@ -3194,12 +3329,13 @@ export const DailySurplus: React.FC = () => {
                                   kg: it.kg,
                                   pricePerKg: it.offeredPrice,
                                 })),
-                                cust.bid.note
+                                cust.bid.note,
+                                'confirm'
                               )
                             }
-                            className="min-h-[32px] px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 font-label text-label-sm font-bold whitespace-nowrap cursor-pointer hover:bg-emerald-100"
+                            className="min-h-[32px] px-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-400 dark:border-emerald-600 text-emerald-800 dark:text-emerald-200 font-label text-label-sm font-bold whitespace-nowrap cursor-pointer hover:bg-emerald-100"
                           >
-                            ใบคอนเฟิร์ม / แจ้งหนี้
+                            1. ส่งคอนเฟิร์มลูกค้า
                           </button>
                           <button
                             type="button"
@@ -3223,9 +3359,9 @@ export const DailySurplus: React.FC = () => {
                                   cust.bid.note
                                 )
                               }
-                              className="min-h-[32px] px-3 rounded-sm bg-brand-red text-white hover:bg-light-primary font-label text-label-sm font-bold whitespace-nowrap cursor-pointer"
+                              className="min-h-[32px] px-3 rounded-lg bg-gradient-to-r from-rose-500 to-orange-500 text-white hover:opacity-95 font-label text-label-sm font-bold whitespace-nowrap cursor-pointer shadow-sm"
                             >
-                              อนุมัติขาย &amp; ออกบิล
+                              2. ยืนยันขาย &amp; ส่งใบแจ้งหนี้
                             </button>
                           )}
                         </div>
@@ -4348,7 +4484,13 @@ export const DailySurplus: React.FC = () => {
       <SurplusConfirmInvoiceModal
         invoice={activeConfirmInvoice?.invoice || null}
         approved={!!activeConfirmInvoice?.approved}
+        initialMode={activeConfirmInvoice?.initialMode || 'confirm'}
+        productSuggestions={productOptions}
         onClose={() => setActiveConfirmInvoice(null)}
+        onInvoiceUpdated={(updated) => {
+          setActiveConfirmInvoice((prev) => (prev ? { ...prev, invoice: updated } : null));
+          setSurplusInvoicesTick((t) => t + 1);
+        }}
         onOpenFullInvoice={() => {
           setActiveConfirmInvoice(null);
           setScreen('invoice');

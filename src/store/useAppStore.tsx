@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -23,6 +24,7 @@ import type {
   ApprovalRequestType,
   ApprovalStatus,
   ArchivedWeekSummary,
+  AuditLogEntry,
   DailyControlTabId,
   DiscountRules,
   PendingOrder,
@@ -1474,7 +1476,7 @@ interface AppContextValue {
   // Backup / Restore
   exportBackupJson: () => string;
   restoreBackupJson: (raw: string) => boolean;
-  resetDemoData: () => void;
+  resetDemoData: () => Promise<void>;
   // Derived metrics
   totalWeeklyProductionKg: number;
   totalChannelsDeductedKg: number;
@@ -6431,11 +6433,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const resetDemoData = () => {
+  const resetDemoData = async () => {
     const emptyShiftProd = buildEmptyProduction(state.products);
     const emptyProdCh = buildEmptyProductChannelMap(state.products, state.channels);
     const emptyDedByDay = buildEmptyDeductionsByDay(state.products, state.channels);
     const resetWeek = getCurrentSundayIso();
+    const resetLogEntry: AuditLogEntry = {
+      id: makeDocId('log'),
+      time: formatNowTime(),
+      message: 'รีเซ็ตระบบเริ่มใหม่ทั้งหมดจาก 0',
+    };
 
     const clearedState: AppState = {
       ...INITIAL_STATE,
@@ -6455,40 +6462,127 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       deductionsByDay: emptyDedByDay,
       deductionsByShift: { A: emptyProdCh, B: emptyProdCh },
       reservations: [],
+      pendingOrders: [],
+      approvals: [],
+      surplusLots: [],
+      surplusBids: [],
+      archivedWeeks: [],
+      auditLogs: [resetLogEntry],
     };
 
-    const resIds = allReservationsRef.current.map((r) => r.id);
-    const poIds = (state.pendingOrders || []).map((o) => o.id);
-    const lotIds = state.surplusLots.map((l) => l.id);
-    const bidIds = state.surplusBids.map((b) => b.id);
-    const weekIds = Array.from(cloudKnownWeekIdsRef.current);
+    const resIds = new Set(allReservationsRef.current.map((r) => r.id));
+    const poIds = new Set((state.pendingOrders || []).map((o) => o.id));
+    const lotIds = new Set(state.surplusLots.map((l) => l.id));
+    const bidIds = new Set(state.surplusBids.map((b) => b.id));
+    const approvalIds = new Set((state.approvals || []).map((a) => a.id));
+    const weekIds = new Set(Array.from(cloudKnownWeekIdsRef.current));
+    const dailyPlanIds = new Set<string>();
 
-    allReservationsRef.current = [];
-    setAllReservations([]);
+    // Also include any IDs already persisted in local daily control plans
     try {
-      localStorage.setItem(ALL_RES_STORAGE_KEY, '[]');
+      const rawPlans = localStorage.getItem('siam_poultry_daily_control_plans_v1');
+      if (rawPlans) {
+        const parsedPlans = JSON.parse(rawPlans) as Record<string, unknown>;
+        Object.keys(parsedPlans || {}).forEach((k) => dailyPlanIds.add(k));
+      }
     } catch {
       // ignore
     }
+
+    if (user && workspaceId && workspaceOwnerId) {
+      const isOwnerOrAdmin =
+        user.uid === workspaceOwnerId || user.email === 'salesiamfeed2026@gmail.com';
+      const collectIds = async (subName: string, target: Set<string>) => {
+        try {
+          const snap = await getDocs(collection(db, 'workspaces', workspaceId, subName));
+          snap.docs.forEach((d) => target.add(d.id));
+        } catch {
+          // ignore read error for optional collections
+        }
+      };
+
+      await Promise.all([
+        collectIds('reservations', resIds),
+        collectIds('pendingOrders', poIds),
+        collectIds('surplusLots', lotIds),
+        collectIds('surplusBids', bidIds),
+        ...(isOwnerOrAdmin
+          ? [
+              collectIds('weeks', weekIds),
+              collectIds('dailyPlans', dailyPlanIds),
+              collectIds('approvals', approvalIds),
+            ]
+          : []),
+      ]);
+
+      const wsRef = doc(db, `workspaces/${workspaceId}`);
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+      ops.push((batch) =>
+        batch.update(wsRef, {
+          ...buildWorkspaceDocPayload(clearedState, workspaceOwnerId),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      ops.push((batch) =>
+        batch.set(doc(db, 'workspaces', workspaceId, 'auditLogs', resetLogEntry.id), {
+          ...buildAuditLogDocPayload(resetLogEntry, workspaceOwnerId),
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      resIds.forEach((id) =>
+        ops.push((batch) => batch.delete(doc(db, 'workspaces', workspaceId, 'reservations', id)))
+      );
+      poIds.forEach((id) =>
+        ops.push((batch) => batch.delete(doc(db, 'workspaces', workspaceId, 'pendingOrders', id)))
+      );
+      lotIds.forEach((id) =>
+        ops.push((batch) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusLots', id)))
+      );
+      bidIds.forEach((id) =>
+        ops.push((batch) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusBids', id)))
+      );
+      if (isOwnerOrAdmin) {
+        weekIds.forEach((id) =>
+          ops.push((batch) => batch.delete(doc(db, 'workspaces', workspaceId, 'weeks', id)))
+        );
+        dailyPlanIds.forEach((id) =>
+          ops.push((batch) => batch.delete(doc(db, 'workspaces', workspaceId, 'dailyPlans', id)))
+        );
+        approvalIds.forEach((id) =>
+          ops.push((batch) => batch.delete(doc(db, 'workspaces', workspaceId, 'approvals', id)))
+        );
+      }
+
+      // Commit in safe chunks of 400 ops (Firestore max is 500 per batch)
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 400).forEach((applyOp) => applyOp(batch));
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspaceId}`);
+        }
+      }
+    }
+
+    allReservationsRef.current = [];
+    setAllReservations([]);
     cloudKnownWeekIdsRef.current.clear();
     setState(clearedState);
     setSelectedConfirmCustomer('');
 
-    if (user && workspaceId && workspaceOwnerId) {
-      const wsRef = doc(db, `workspaces/${workspaceId}`);
-      const batch = writeBatch(db);
-      batch.update(wsRef, {
-        ...buildWorkspaceDocPayload(clearedState, workspaceOwnerId),
-        updatedAt: serverTimestamp(),
-      });
-      resIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'reservations', id)));
-      poIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'pendingOrders', id)));
-      lotIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusLots', id)));
-      bidIds.forEach((id) => batch.delete(doc(db, 'workspaces', workspaceId, 'surplusBids', id)));
-      weekIds.forEach((wid) => batch.delete(doc(db, 'workspaces', workspaceId, 'weeks', wid)));
-      void batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, `workspaces/${workspaceId}`));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(clearedState));
+      localStorage.setItem(ALL_RES_STORAGE_KEY, '[]');
+      localStorage.setItem('siam_poultry_invoices_v1', '[]');
+      localStorage.setItem('siam_poultry_daily_control_plans_v1', '{}');
+    } catch {
+      // ignore storage errors
     }
-    showToast('ล้างข้อมูลทั้งหมดเรียบร้อย พร้อมเริ่มใช้งานจริง');
+
+    showToast('รีเซ็ตข้อมูลทั้งหมดเริ่มจาก 0 เรียบร้อยแล้ว!');
   };
 
   // Derived metrics across the whole system (excluding closed/holiday shifts)

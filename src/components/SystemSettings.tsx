@@ -64,6 +64,8 @@ export const SystemSettings: React.FC = () => {
   const [newChanName, setNewChanName] = useState('');
   const [pinInput, setPinInput] = useState(state.pin);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [resetPasswordInput, setResetPasswordInput] = useState('');
+  const [isResettingApp, setIsResettingApp] = useState(false);
   const [teamPasscodeDraft, setTeamPasscodeDraft] = useState('');
   const [joinPasscodeDraft, setJoinPasscodeDraft] = useState('');
   const [joinDeviceLabel, setJoinDeviceLabel] = useState('');
@@ -908,41 +910,112 @@ export const SystemSettings: React.FC = () => {
           />
         </section>
 
-        {/* Clear All Data & Start Fresh */}
-        <div className="flex flex-wrap items-center justify-end gap-2 pb-6">
-          {!confirmClearAll ? (
+        {/* Danger Zone: Full App Reset (Start from 0) protected by password 'reset' */}
+        <section className="rounded-3xl bg-rose-50/95 dark:bg-rose-950/40 border-2 border-rose-400/80 dark:border-rose-600/60 p-5 flex flex-col gap-3 shadow-sm mb-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="font-display text-[17px] font-extrabold text-rose-800 dark:text-rose-200">
+                รีเซ็ตแอปเริ่มใหม่จาก 0
+              </h2>
+              <p className="font-body text-[13px] text-rose-900/80 dark:text-rose-100/80 mt-0.5">
+                ล้างยอดจอง คิวรอลง แผนผลิต 14 กะ &amp; รายวัน ของเหลือ ข้อเสนอลูกค้า คำขออนุมัติราคา และประวัติใบแจ้งหนี้ทั้งหมด เพื่อเริ่มต้นใช้งานใหม่สะอาดเอี่ยม (ต้องใส่รหัสผ่าน <strong>reset</strong>)
+              </p>
+              <p className="font-label text-[11.5px] text-emerald-800 dark:text-emerald-300 mt-1.5 font-bold">
+                ✓ ข้อมูลที่ยังเก็บไว้: บัญชีเข้าสู่ระบบ · รายชื่อสินค้า/ช่องทาง · เลขบัญชี KBANK 038-153-1341 · รหัส PIN
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => setConfirmClearAll(true)}
-              className="min-h-[44px] px-4 rounded-md border border-light-error/60 text-light-error dark:text-dark-error hover:bg-light-error-container/40 font-label text-label-sm transition-colors"
+              onClick={() => {
+                setResetPasswordInput('');
+                setConfirmClearAll(true);
+              }}
+              className="min-h-[44px] px-5 rounded-2xl bg-gradient-to-r from-rose-600 to-red-600 text-white font-label text-[13px] font-extrabold shadow-md hover:opacity-95 active:scale-[0.98] transition-transform cursor-pointer whitespace-nowrap shrink-0"
             >
-              ล้างข้อมูลทั้งหมด (เริ่มใหม่ว่างเปล่า)
+              รีเซ็ตแอปทั้งหมด (เริ่มจาก 0)
             </button>
-          ) : (
-            <>
-              <span className="font-label text-label-sm text-light-error dark:text-dark-error">
-                ยืนยันล้างยอดจอง คิวรอลง และของเหลือทั้งหมด?
-              </span>
-              <button
-                type="button"
-                onClick={() => setConfirmClearAll(false)}
-                className="min-h-[40px] px-3 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-sm"
-              >
-                ยกเลิก
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  resetDemoData();
-                  setConfirmClearAll(false);
-                }}
-                className="min-h-[40px] px-4 rounded-md bg-light-error text-light-on-primary font-label text-label-sm"
-              >
-                ยืนยันล้างข้อมูล
-              </button>
-            </>
-          )}
-        </div>
+          </div>
+        </section>
+
+        {confirmClearAll && (
+          <div
+            className="fixed inset-0 z-[100] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => {
+              if (!isResettingApp) {
+                setConfirmClearAll(false);
+                setResetPasswordInput('');
+              }
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border-2 border-rose-400 shadow-2xl p-6 flex flex-col gap-4"
+            >
+              <div>
+                <h3 className="font-display text-[20px] font-extrabold text-rose-700 dark:text-rose-400">
+                  ยืนยันรีเซ็ตแอปเริ่มจาก 0
+                </h3>
+                <p className="font-body text-[13px] text-slate-600 dark:text-slate-300 mt-1">
+                  ข้อมูลการขายทั้งหมดทั้งในเครื่องและบนคลาวด์จะถูกล้างเป็นศูนย์และไม่สามารถกู้คืนได้ กรุณาพิมพ์คำว่า{' '}
+                  <strong className="font-mono text-rose-600 dark:text-rose-400">reset</strong>{' '}
+                  เพื่อยืนยัน
+                </p>
+              </div>
+
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-[12px] font-bold text-slate-700 dark:text-slate-200">
+                  ใส่รหัสยืนยัน (พิมพ์: reset)
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  disabled={isResettingApp}
+                  value={resetPasswordInput}
+                  onChange={(e) => setResetPasswordInput(e.target.value)}
+                  placeholder="พิมพ์ reset ที่นี่"
+                  className="h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border-2 border-rose-300 dark:border-rose-600/60 font-mono text-[15px] font-bold text-slate-900 dark:text-white tracking-wide focus:outline-none focus:border-rose-600"
+                />
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isResettingApp}
+                  onClick={() => {
+                    setConfirmClearAll(false);
+                    setResetPasswordInput('');
+                  }}
+                  className="h-10 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-label text-[13px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    isResettingApp || resetPasswordInput.trim().toLowerCase() !== 'reset'
+                  }
+                  onClick={async () => {
+                    if (resetPasswordInput.trim().toLowerCase() !== 'reset') return;
+                    setIsResettingApp(true);
+                    try {
+                      await resetDemoData();
+                      setConfirmClearAll(false);
+                      setResetPasswordInput('');
+                      setTimeout(() => {
+                        window.location.reload();
+                      }, 450);
+                    } finally {
+                      setIsResettingApp(false);
+                    }
+                  }}
+                  className="h-10 px-5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-label text-[13px] font-extrabold cursor-pointer shadow-md disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {isResettingApp ? 'กำลังล้างข้อมูล...' : 'ยืนยันรีเซ็ตเริ่มจาก 0'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

@@ -717,6 +717,19 @@ export const InvoiceView: React.FC = () => {
                   </label>
                 </div>
 
+                <label className="flex flex-col gap-1">
+                  <span className="font-label text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+                    ช่วงเวลารับสินค้า (ถ้ามี)
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="เช่น วันนี้ 29 ธ.ค. รอบบ่าย / พรุ่งนี้เช้า 06:00 น."
+                    value={draft.pickupWindow || ''}
+                    onChange={(e) => setDraft({ ...draft, pickupWindow: e.target.value })}
+                    className="h-10 px-3 rounded-xl bg-white/95 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-label text-[13px]"
+                  />
+                </label>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="flex flex-col gap-1">
                     <span className="font-label text-[12px] font-semibold text-slate-600 dark:text-slate-300">
@@ -1087,6 +1100,12 @@ export const InvoiceView: React.FC = () => {
                           {formatThaiDateLabel(draft.dueDate)}
                         </span>
                       </div>
+                      {draft.pickupWindow && (
+                        <div className="flex justify-between gap-2 pt-1 border-t border-slate-200">
+                          <span className="text-sky-700 font-bold">รับสินค้า:</span>
+                          <span className="font-bold text-sky-800">{draft.pickupWindow}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 

@@ -20,6 +20,7 @@ export interface InvoiceRecord {
   customerAddress?: string;
   customerTaxId?: string;
   weekStartDate?: string;
+  pickupWindow?: string;
   items: InvoiceLineItem[];
   discountBaht: number;
   vatMode: InvoiceVatMode;
@@ -306,6 +307,7 @@ export function buildInvoiceLineText(
     `🧾 ใบแจ้งหนี้ (${invoice.invoiceNo})`,
     `${payment.companyName}${payment.branchName ? ` (${payment.branchName})` : ''}`,
     `ลูกค้า: ${invoice.customerName || '-'}`,
+    ...(invoice.pickupWindow ? [`ช่วงเวลารับสินค้า: ${invoice.pickupWindow}`] : []),
     `วันที่ออก: ${formatThaiDateLabel(invoice.issueDate)} | ครบกำหนดโอน: ${formatThaiDateLabel(invoice.dueDate)}`,
     '--------------------',
     ...(itemLines.length > 0 ? itemLines : ['• ยังไม่มีรายการสินค้า']),
@@ -321,5 +323,35 @@ export function buildInvoiceLineText(
     `(${numberToThaiBahtText(totals.grandTotal)})`,
     ...(bankLines.length > 0 ? ['', 'ช่องทางโอนเงิน:', ...bankLines] : []),
     ...(invoice.note ? ['', `หมายเหตุ: ${invoice.note}`] : []),
+  ].join('\n');
+}
+
+export function buildConfirmLineText(
+  invoice: InvoiceRecord,
+  payment: CompanyPaymentInfo
+): string {
+  const totals = calculateInvoiceTotals(invoice.items, invoice.discountBaht, invoice.vatMode);
+  const itemLines = invoice.items
+    .filter((i) => i.description.trim() || i.qtyKg > 0)
+    .map((item, idx) => {
+      const lineTotal = (Number(item.qtyKg) || 0) * (Number(item.unitPrice) || 0);
+      const shiftSuffix = item.shiftNote ? ` (${item.shiftNote})` : '';
+      return `${idx + 1}. ${item.description}${shiftSuffix}\n   ${item.qtyKg.toLocaleString('th-TH')} กก. × ${formatBaht(item.unitPrice)} บ. = ${formatBaht(lineTotal)} บ.`;
+    });
+
+  return [
+    `✅ ใบคอนเฟิร์มคำสั่งซื้อ`,
+    `${payment.companyName}${payment.branchName ? ` (${payment.branchName})` : ''}`,
+    `ลูกค้า: ${invoice.customerName || '-'}`,
+    `วันที่ยืนยัน: ${formatThaiDateLabel(invoice.issueDate)}`,
+    `ช่วงเวลารับสินค้า: ${invoice.pickupWindow || 'รอนัดหมายรับสินค้า'}`,
+    '--------------------',
+    ...(itemLines.length > 0 ? itemLines : ['• ยังไม่มีรายการสินค้า']),
+    '--------------------',
+    `รวมน้ำหนัก: ${totals.totalKg.toLocaleString('th-TH')} กก.`,
+    `ยอดรวมสุทธิ: ${formatBaht(totals.grandTotal)} บาท`,
+    `(${numberToThaiBahtText(totals.grandTotal)})`,
+    '',
+    'กรุณาตรวจสอบรายการสินค้าและเวลารับสินค้า หากถูกต้องแจ้งยืนยันในแชทได้เลยครับ',
   ].join('\n');
 }
